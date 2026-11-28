@@ -93,7 +93,7 @@ export default function LaunchControl() {
   }
   function holdEnd() { clearInterval(holdT.current); setHold(0); }
 
-  const sub = s.stage === 'cards' ? (s.cardIndex < 0 ? 'المقدّمة' : `${cards[s.cardIndex]?.name || ''} · ${toAr(s.cardIndex + 1)} من ${toAr(cards.length)}`) : '';
+  const sub = s.stage === 'cards' ? (s.cardIndex < 0 ? 'المقدّمة' : `${cards[s.cardIndex]?.name || ''} — الكرت ${toAr(s.cardIndex + 1)} من ${toAr(cards.length)}`) : '';
   const soundTxt = !pr.sound?.alive ? 'غير متّصل' : pr.sound.playing ? `يشغّل ${pr.sound.playing}` : 'جاهز';
 
   return (
@@ -134,14 +134,14 @@ export default function LaunchControl() {
         <div className="panel">
           <div className="pt">سؤال الانتظار</div>
           <button type="button" className={`b ${s.pollOpen ? 'on' : ''}`} disabled={busy} onClick={() => send('poll', { open: !s.pollOpen })}>{s.pollOpen ? 'أغلق التصويت' : 'افتح التصويت'}</button>
-          <div className="stat">{(c.poll?.options || []).map((o: any) => `${o.label}: ${toAr(k.poll?.[o.key] || 0)}`).join(' · ')}</div>
+          <div className="stat">{(c.poll?.options || []).map((o: any) => `${o.label}: ${toAr(k.poll?.[o.key] || 0)}`).join('، ')}</div>
         </div>
       )}
       {['predict', 'predict_closed', 'result', 'draw'].includes(s.stage) && (
         <div className="panel">
           <div className="pt">النبوءات: {toAr(k.predictions || 0)}</div>
-          <div className="stat">{opts.map(o => `${o.label}: ${toAr(k.byChoice?.[o.key] || 0)}`).join(' · ')}</div>
-          {s.winner && <div className="stat">الفائز: <b>{s.winner.name}</b> · <span dir="ltr">{s.winner.phone}</span></div>}
+          <div className="stat">{opts.map(o => `${o.label}: ${toAr(k.byChoice?.[o.key] || 0)}`).join('، ')}</div>
+          {s.winner && <div className="stat">الفائز: <b>{s.winner.name}</b> — <span dir="ltr">{s.winner.phone}</span></div>}
           {s.stage === 'draw' && <button type="button" className="b" disabled={busy} onClick={() => twice('redraw', () => send('draw', { redraw: true }))}>{armed === 'redraw' ? 'اضغط للتأكيد' : 'أعد السحب (يستبعد الفائز)'}</button>}
         </div>
       )}
@@ -160,7 +160,9 @@ export default function LaunchControl() {
         <button type="button" className="b warn" style={{ width: '100%', marginTop: 8 }} disabled={busy} onClick={() => twice('reset', () => send('reset', { wipe }))}>
           {armed === 'reset' ? 'اضغط مرّة ثانية: يرجع كلّ شيء للبداية' : 'ارجع للبداية (للتجارب)'}
         </button>
-        <div className="stat" style={{ marginTop: 10 }}>التلفازات: <span dir="ltr">/launch/tv</span> · الصوت: <span dir="ltr">/launch/sound</span> · الضيوف: <span dir="ltr">/launch</span></div>
+        <div className="stat links" style={{ marginTop: 10 }}>
+          <div>التلفازات: <span dir="ltr">/launch/tv</span></div><div>الصوت: <span dir="ltr">/launch/sound</span></div><div>الضيوف: <span dir="ltr">/launch</span></div>
+        </div>
       </details>
     </div>
   );

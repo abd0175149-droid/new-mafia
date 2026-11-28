@@ -15,6 +15,13 @@ type Pred = { choice: string; name: string; phone: string };
 function load<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } }
 function save(k: string, v: any) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* */ } }
 const first = (n: string) => String(n || '').trim().split(/\s+/)[0] || '';
+/** ما يُكتب أسفل الشاشة حين لا ينتظر الضيفَ ردٌّ */
+const QUIET: Record<string, string> = {
+  idle: 'انتظر كسر الختم… عينك على الشاشة', countdown: 'انتظر كسر الختم… عينك على الشاشة',
+  break: 'نجوى تحكي… تابع الشاشة', cards: 'الكروت تنكشف… تابع الشاشة', lineup: 'الكروت تنكشف… تابع الشاشة',
+  predict: 'نبوءتك مختومة… النتيجة بعد أوّل لعبة', predict_closed: 'النتيجة بعد أوّل لعبة',
+  result: 'السحب بعد قليل… عينك على الشاشة', draw: 'عينك على الشاشة', end: 'شكراً إنّك كنت معنا الليلة',
+};
 
 export default function LaunchGuest() {
   const { state: s, serverNow, error } = useLaunch<any>(1500, false, 'guest');
@@ -25,6 +32,10 @@ export default function LaunchGuest() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);      // الضيف عند آخر المحادثة (ما صعد ليقرأ)
+  const autoAt = useRef(0);        // وقت آخر تمرير آليّ: نتجاهل أحداث التمرير التي يولّدها
+  const firstScroll = useRef(true);
+  const [fresh, setFresh] = useState(false);
   const buzzed = useRef<Record<string, boolean>>({});
 
   useEffect(() => { setPoll(load('launch_poll', null)); setPred(load('launch_predict', null)); }, []);
@@ -136,10 +147,31 @@ export default function LaunchGuest() {
   }, [s, now, e, st, poll, pred, draft, won, drawDone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const count = view.m.length + (view.typing ? 1 : 0);
-  useEffect(() => { const el = scroller.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); }, [count]);
+  const toBottom = (smooth: boolean) => {
+    const el = scroller.current; if (!el) return;
+    autoAt.current = Date.now(); stick.current = true; setFresh(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  };
+  // يلحق آخر رسالة: عند كلّ رسالة جديدة، وعند اكتمال صورة كبّرت رسالتها — إلّا إن صعد الضيف بنفسه ليقرأ
+  useEffect(() => {
+    const el = scroller.current; if (!el) return;
+    const onScroll = () => {
+      if (Date.now() - autoAt.current < 1500) return;
+      const near = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+      stick.current = near; if (near) setFresh(false);
+    };
+    const onLoad = () => { if (stick.current) { autoAt.current = Date.now(); el.scrollTop = el.scrollHeight; } };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    el.addEventListener('load', onLoad, true);
+    return () => { el.removeEventListener('scroll', onScroll); el.removeEventListener('load', onLoad, true); };
+  }, []);
+  useEffect(() => {
+    if (!count) return;
+    if (stick.current) { toBottom(!firstScroll.current); firstScroll.current = false; } else setFresh(true);
+  }, [count]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── أسفل الشاشة: أزرار ردّ جاهزة، أو خانة كتابة ──
-  let composer: React.ReactNode = <div className="cmp-quiet">{s ? 'نجوى تحكي… تابع الشاشة' : ''}</div>;
+  let composer: React.ReactNode = <div className="cmp-quiet">{s ? QUIET[s.stage] || 'تابع الشاشة' : ''}</div>;
   if (s && st < at('break') && s.poll?.open && !poll) composer = <div className="qr-btns">{(s.poll.options || []).map((o: any) => <button key={o.key} type="button" onClick={() => vote(o.key)}>{o.label}</button>)}</div>;
   if (s && s.stage === 'predict' && !pred) {
     if (!draft.choice) composer = <div className="qr-btns">{(s.predict?.options || []).map((o: any) => <button key={o.key} type="button" onClick={() => setDraft({ choice: o.key })}>{o.label}</button>)}</div>;
@@ -165,6 +197,7 @@ export default function LaunchGuest() {
         {view.m.map(x => <div key={x.id} className={`ch-m ${x.me ? 'me' : ''} ${x.cls || ''}`}>{x.body}</div>)}
         {view.typing && <div className="ch-m typing" aria-label="نجوى تكتب"><i /><i /><i /></div>}
         {err && <div className="ch-err">{err}</div>}
+        {fresh && <button type="button" className="ch-new" onClick={() => toBottom(true)}>رسالة جديدة ↓</button>}
       </div>
       <footer className="ch-cmp">{composer}</footer>
     </div>

@@ -28,7 +28,7 @@ function Countdown({ s, now }: { s: any; now: number }) {
         <div className="big ls-gold">الختم يُكسر</div>
         <div className="clock">{left == null ? 'الساعة ٨' : left > 0 ? countdown(left) : 'الآن'}</div>
       </div>
-      <Qr t1="امسح… واستلم ورقتك المختومة" t2="تُفتح على جوّالك لحظة كسر الختم" />
+      <Qr t1="امسح… واستلم ورقتك" t2="ورقة مختومة تُفتح على جوّالك لحظة كسر الختم" />
       {poll && (
         <div className="cd-poll">
           <div className="q">{s.poll.question}</div>
@@ -41,7 +41,7 @@ function Countdown({ s, now }: { s: any; now: number }) {
               </div>
             );
           })}
-          <div className="votes">{toAr(total)} صوتاً · صوّت من الرمز</div>
+          <div className="votes">عدد الأصوات: {toAr(total)} — صوّت من الرمز</div>
         </div>
       )}
     </>
@@ -67,7 +67,7 @@ function Break({ s, e }: { s: any; e: number }) {
           : <img className="seal fadein" src="/launch/seal-broken.webp" alt="" style={{ width: big ? '18vw' : '7vw', transition: 'width 1.2s ease' }} />}
         {e >= 2 && s.title && <div className="wordmark ls-gold fadein" style={{ fontSize: big ? '7.5vw' : '3.8vw', transition: 'font-size 1.2s ease' }}>{s.title}</div>}
         {verse.length > 0 && <div className="verse" style={{ marginTop: '1.5vh' }}>{verse.map((l, i) => <span key={i}>{l.text}</span>)}</div>}
-        {t > endT && s.motto && <div className="motto fadein" style={{ marginTop: '2.5vh' }}>{s.motto}</div>}
+        {t > endT && s.motto && <div className="motto fadein">{s.motto}</div>}
       </div>
       {last && last.kind !== 'verse' && t <= endT && <div className="caption" key={last.t}>{last.text}</div>}
     </>
@@ -168,7 +168,7 @@ function Draw({ s, e }: { s: any; e: number }) {
   return (
     <div className="center">
       <div className="tonight">{done ? 'صاحب النبوءة' : 'السحب بين من صدقت نبوءتهم'}</div>
-      <div className={`spin ${done ? 'ls-gold fadein' : ''}`} style={{ marginTop: '3vh' }} key={done ? 'w' : 's'}>{name}</div>
+      <div className={`spin ${done ? 'ls-gold fadein' : ''}`} key={done ? 'w' : 's'}>{name}</div>
       {done && <div className="prize fadein">{s.predict?.prize || 'مبروك'}</div>}
     </div>
   );
@@ -195,7 +195,7 @@ export default function LaunchTV() {
           <img className="seal" src="/launch/seal-broken.webp" alt="" style={{ width: '14vw' }} />
           {s.title && <div className="wordmark ls-gold">{s.title}</div>}
           {s.motto && <div className="motto">{s.motto}</div>}
-          {s.end?.text && <div className="caption" style={{ position: 'static', marginTop: '4vh' }}>{s.end.text}</div>}
+          {s.end?.text && <div className="caption" style={{ position: 'static', marginTop: '5vh' }}>{s.end.text}</div>}
         </div>
       )}
     </div>
