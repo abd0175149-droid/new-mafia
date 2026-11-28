@@ -49,8 +49,9 @@ export default function LaunchGuest() {
   }, []);
   const hideIosHint = () => { setIosHint(false); try { localStorage.setItem('launch_ios_hint', '0'); } catch { /* */ } };
   const [storyOpen, setStoryOpen] = useState(false);
-  // شريط الحكاية يتغيّر ارتفاعه مع كلّ سطر: المحادثة تبقى عند آخرها ما دام الضيف لم يصعد ليقرأ
-  const keepBottom = () => { const el = scroller.current; if (el && stick.current) { autoAt.current = Date.now(); el.scrollTop = el.scrollHeight; } };
+  // نصٌّ يكبر داخل فقاعة (شريط الحكاية، كلمات الراوي): المحادثة تبقى عند آخرها ما دام الضيف لم يصعد ليقرأ.
+  // لا نلمس autoAt هنا: فلو صعد الضيف بإصبعه تُحسب حركته فوراً ويتوقّف اللحاق.
+  const keepBottom = () => { const el = scroller.current; if (el && stick.current && Date.now() - autoAt.current > 700) el.scrollTop = el.scrollHeight; };
 
   useEffect(() => { setPoll(load('launch_poll', null)); setPred(load('launch_predict', null)); }, []);
   // جولة جديدة (رجع الليدر للبداية ومسح الأصوات والنبوءات): ننسى ما حفظه الجوّال من الجولة السابقة
@@ -153,16 +154,21 @@ export default function LaunchGuest() {
 
     // الكروت: نصّ الراوي يظهر مع صوته كلمةً كلمة (لا كلمة قبل أن تُقال)
     const introEl = s.stage === 'cards' && s.cardIndex === -1 ? e - CUE.intro : Infinity;
-    n('ci', s.cardsIntro?.text ? <SyncText text={s.cardsIntro.text} wt={s.cardsIntro.wt} el={introEl} /> : 'خمسة كروت جديدة تدخل المدينة…');
+    n('ci', s.cardsIntro?.text ? <SyncText text={s.cardsIntro.text} wt={s.cardsIntro.wt} el={introEl} reserve={false} /> : 'خمسة كروت جديدة تدخل المدينة…');
     (s.cards || []).forEach((c: Card, k: number) => {
       const el = s.stage === 'cards' && k === s.cardIndex ? e - CUE.card : Infinity;
       const nN = words(c.name).length, sN = words(c.slogan).length;
+      // الكرت مقلوبٌ حتّى يقول الراوي اسمه (في صورته اسمه وقدرته مكتوبان)، ثمّ النصّ يكبر مع الكلام
+      const named = saidAll(c.wt, 0, nN, el);
       n('c' + c.key, (
         <div className="crd">
-          <img src={cardSrc(c.image)} alt={c.name} />
-          <b className={`sw${saidAll(c.wt, 0, nN, el) ? ' on' : ''}`}>{c.name}</b>
-          <q><SyncText text={c.slogan} wt={c.wt} from={nN} el={el} /></q>
-          <p><SyncText text={c.text} wt={c.wt} from={nN + sN} el={el} /></p>
+          <div className="crd-face">
+            <img src={cardSrc(c.image)} alt={named ? c.name : ''} className={`sw${named ? ' on' : ''}`} />
+            <span className={`crd-back${named ? ' off' : ''}`} aria-hidden><img src="/launch/logo-gold.svg" alt="" /></span>
+          </div>
+          {named && <b className="sw on in">{c.name}</b>}
+          {saidAll(c.wt, nN, 1, el) && <q><SyncText text={c.slogan} wt={c.wt} from={nN} el={el} reserve={false} /></q>}
+          {saidAll(c.wt, nN + sN, 1, el) && <p><SyncText text={c.text} wt={c.wt} from={nN + sN} el={el} reserve={false} /></p>}
         </div>
       ), 'card');
     });
@@ -214,7 +220,10 @@ export default function LaunchGuest() {
     const onLoad = () => { if (stick.current) { autoAt.current = Date.now(); el.scrollTop = el.scrollHeight; } };
     el.addEventListener('scroll', onScroll, { passive: true });
     el.addEventListener('load', onLoad, true);
-    return () => { el.removeEventListener('scroll', onScroll); el.removeEventListener('load', onLoad, true); };
+    // كلمةٌ ظهرت داخل فقاعة لا تغيّر عدد الرسائل: نراقب تغيّر المحتوى نفسه
+    const mo = new MutationObserver(() => { if (stick.current && Date.now() - autoAt.current > 700) el.scrollTop = el.scrollHeight; });
+    mo.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => { el.removeEventListener('scroll', onScroll); el.removeEventListener('load', onLoad, true); mo.disconnect(); };
   }, []);
   useEffect(() => {
     if (!count) return;

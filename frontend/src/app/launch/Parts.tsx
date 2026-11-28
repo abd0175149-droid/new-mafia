@@ -10,11 +10,14 @@ import type { Line } from './useLaunch';
 
 export const words = (s?: string | null) => String(s || '').split(/\s+/).filter(Boolean);
 
-/** نصٌّ كلمةً كلمة: from = موضع أوّل كلماته في wt؛ el = الثواني منذ بدء المقطع (Infinity = انتهى) */
-export function SyncText({ text, wt, from = 0, el }: { text?: string | null; wt?: number[] | null; from?: number; el: number }) {
+/** نصٌّ كلمةً كلمة: from = موضع أوّل كلماته في wt؛ el = الثواني منذ بدء المقطع (Infinity = انتهى).
+ *  reserve: الكلمات القادمة تحجز مكانها مخفيّة (التلفاز: لا إطار يكشف الفراغ)؛ وبدونه يكبر النصّ كالكتابة (فقاعة الجوّال). */
+export function SyncText({ text, wt, from = 0, el, reserve = true }: { text?: string | null; wt?: number[] | null; from?: number; el: number; reserve?: boolean }) {
   const w = words(text);
   if (!wt || !Number.isFinite(el)) return <>{text}</>;
-  return <>{w.map((x, i) => <span key={i} className={`sw${(wt[from + i] ?? 0) <= el ? ' on' : ''}`}>{x}{i < w.length - 1 ? ' ' : ''}</span>)}</>;
+  const said = (i: number) => (wt[from + i] ?? 0) <= el;
+  if (!reserve) return <>{w.filter((_, i) => said(i)).map((x, i, a) => <span key={i} className="sw on in">{x}{i < a.length - 1 ? ' ' : ''}</span>)}</>;
+  return <>{w.map((x, i) => <span key={i} className={`sw${said(i) ? ' on' : ''}`}>{x}{i < w.length - 1 ? ' ' : ''}</span>)}</>;
 }
 
 /** هل قيلت كلّ كلمات هذا المقطع من النصّ؟ (للاسم: يظهر كاملاً حين تُقال آخر كلمة فيه) */
@@ -57,7 +60,8 @@ export function Prompter({ lines, t, onSize }: { lines: Line[]; t: number; onSiz
     setGeo(o => (Math.abs(o.top - g.top) < 0.5 && Math.abs(o.h - g.h) < 0.5 && Math.abs(o.ft - g.ft) < 0.5 ? o : g));
   }, [i, rev, lines.length]);
 
-  const mask = `linear-gradient(to bottom, transparent 0, #000 ${geo.ft}px, #000 calc(100% - ${geo.fb}px), transparent 100%)`;
+  // نصفا السطرين المجاورين ظاهران ويخفتان نحو الحافّة (لا يختفيان تماماً)
+  const mask = `linear-gradient(to bottom, rgba(0,0,0,.18) 0, #000 ${geo.ft}px, #000 calc(100% - ${geo.fb}px), rgba(0,0,0,.18) 100%)`;
   return (
     <div className={`pr${ready ? ' ready' : ''}`} ref={box} style={geo.h ? { height: geo.h, WebkitMaskImage: mask, maskImage: mask } : undefined}>
       <div className="pr-in" ref={inner} style={{ transform: `translateY(${-geo.top}px)` }}>
