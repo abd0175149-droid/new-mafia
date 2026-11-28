@@ -39,6 +39,14 @@ export default function LaunchGuest() {
   const buzzed = useRef<Record<string, boolean>>({});
 
   useEffect(() => { setPoll(load('launch_poll', null)); setPred(load('launch_predict', null)); }, []);
+  // جولة جديدة (رجع الليدر للبداية ومسح الأصوات والنبوءات): ننسى ما حفظه الجوّال من الجولة السابقة
+  useEffect(() => {
+    const run = s?.run; if (!run) return;
+    let old: string | null = null; try { old = localStorage.getItem('launch_run'); } catch { /* */ }
+    if (old === run) return;
+    try { localStorage.setItem('launch_run', run); localStorage.removeItem('launch_poll'); localStorage.removeItem('launch_predict'); } catch { /* */ }
+    setPoll(null); setPred(null); setDraft({}); setInput(''); setErr('');
+  }, [s?.run]);
   // الشاشة لا تنطفئ أثناء الليلة (حين يسمح المتصفّح)
   useEffect(() => {
     let lock: any = null;

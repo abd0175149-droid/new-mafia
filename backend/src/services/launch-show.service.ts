@@ -24,7 +24,7 @@ const rows = (r: any): any[] => r?.rows ?? (Array.isArray(r) ? r : []);
 
 interface Row {
   stage: Stage; seq: number; stage_at: string; card_index: number; poll_open: boolean;
-  answer: string | null; winner: any; content: any; updated_at: string; last_action: string | null;
+  answer: string | null; winner: any; content: any; updated_at: string; last_action: string | null; run_id: string | null;
 }
 
 let cache: { at: number; row: Row } | null = null;
@@ -45,6 +45,9 @@ export async function ensureLaunchTables(db: any) {
   )`);
   await db.execute(sql`INSERT INTO launch_show (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
   await db.execute(sql`ALTER TABLE launch_show ADD COLUMN IF NOT EXISTS last_action VARCHAR(16)`);
+  // رقم الجولة: يتغيّر مع «ارجع للبداية + امسح» فتنسى الجوّالات ما حفظته من التجربة السابقة
+  await db.execute(sql`ALTER TABLE launch_show ADD COLUMN IF NOT EXISTS run_id VARCHAR(16)`);
+  await db.execute(sql`UPDATE launch_show SET run_id = substr(md5(random()::text), 1, 12) WHERE run_id IS NULL`);
   await db.execute(sql`CREATE TABLE IF NOT EXISTS launch_poll_votes (
     device_id VARCHAR(64) PRIMARY KEY, choice VARCHAR(24) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`);
@@ -57,7 +60,7 @@ export async function ensureLaunchTables(db: any) {
 async function load(fresh = false): Promise<Row> {
   if (!fresh && cache && Date.now() - cache.at < CACHE_MS) return cache.row;
   const db = getDB(); if (!db) throw new Error('قاعدة البيانات غير متّصلة');
-  const [r] = rows(await db.execute(sql`SELECT stage, seq, stage_at, card_index, poll_open, answer, winner, content, updated_at, last_action FROM launch_show WHERE id = 1`));
+  const [r] = rows(await db.execute(sql`SELECT stage, seq, stage_at, card_index, poll_open, answer, winner, content, updated_at, last_action, run_id FROM launch_show WHERE id = 1`));
   if (!r) throw new Error('عرض الإطلاق غير مهيّأ');
   cache = { at: Date.now(), row: r };
   return r;
@@ -112,7 +115,7 @@ export async function publicState(previewKey?: string) {
   const k = await cachedCounts();
   const out: any = {
     stage: allowed ? r.stage : (st >= rank('countdown') ? 'countdown' : r.stage), seq: allowed ? r.seq : 0, stageAt: new Date(r.stage_at).getTime(), now: Date.now(),
-    cardIndex: r.card_index,
+    cardIndex: r.card_index, run: r.run_id || null,
     breakAt: c.breakAt || null, qrUrl: c.qrUrl || null,
     poll: { open: !!r.poll_open, question: c.poll?.question || null, options: c.poll?.options || [], counts: k.poll },
   };
@@ -230,7 +233,10 @@ export async function control(action: string, body: any) {
     }
     case 'reset': {
       const db = getDB(); if (!db) throw new Error('قاعدة البيانات غير متّصلة');
-      if (body?.wipe) { await db.execute(sql`DELETE FROM launch_poll_votes`); await db.execute(sql`DELETE FROM launch_predictions`); }
+      if (body?.wipe) {
+        await db.execute(sql`DELETE FROM launch_poll_votes`); await db.execute(sql`DELETE FROM launch_predictions`);
+        await db.execute(sql`UPDATE launch_show SET run_id = substr(md5(random()::text), 1, 12) WHERE id = 1`);
+      }
       await write({ stage: 'idle', card_index: -1, poll_open: false, answer: null, winner: null }, true, 'reset');
       break;
     }
