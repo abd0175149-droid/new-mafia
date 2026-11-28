@@ -234,6 +234,8 @@
 .rc .answers .hint{text-align:center;font:500 14px/1.4 var(--text);color:var(--muted)}
 .rc .answers .two{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:4px}
 .rc .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.rc .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.rc .panel.restart{border-color:rgba(227,154,91,.55)}
 .rc .panel{background:#17120d;border:1px solid rgba(201,162,74,.2);border-radius:10px;padding:12px;display:grid;gap:8px}
 .rc .panel .pt{font:700 16px/1.2 var(--disp);color:var(--gold)}
 .rc .adv{border-top:1px solid rgba(201,162,74,.2);padding-top:10px;margin-top:auto}

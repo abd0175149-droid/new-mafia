@@ -34,7 +34,7 @@ export default function LaunchControl() {
   const armT = useRef<any>(null);
   const [hold, setHold] = useState(0);
   const holdT = useRef<any>(null);
-  const [wipe, setWipe] = useState(false);
+  const [restart, setRestart] = useState(false);
   useEffect(() => () => { clearTimeout(armT.current); clearInterval(holdT.current); }, []);
 
   async function send(action: string, extra: any = {}) {
@@ -65,6 +65,8 @@ export default function LaunchControl() {
   const pr = s.presence || {};
   const now = serverNow();
   const lock = clipLock(s);
+  // من ٣ ساعات قبل الكسر صارت الليلة حقيقيّة: المسح يحذف نبوءات الضيوف
+  const liveNight = !!c.breakAt && now >= new Date(c.breakAt).getTime() - 3 * 3600_000;
   const locked = !!lock && now < lock.until;
 
   // الخطوة التالية
@@ -122,12 +124,23 @@ export default function LaunchControl() {
           </button>
           <div className="nxl">{locked ? 'اضغط مطوّلاً ثانيتين للتجاوز' : next.label}{!locked && next.confirm ? ' · ضغطتان' : ''}</div>
         </div>
-      ) : <div className="gowrap"><div className="gob lock"><span className="l1">انتهت الليلة</span></div></div>}
+      ) : <div className="gowrap"><button type="button" className="gob lock" style={{ cursor: 'pointer' }} onClick={() => setRestart(true)}><span className="l1">انتهت الليلة</span><span className="l2">اضغط للبدء من جديد</span></button></div>}
 
-      <div className="row2">
+      <div className="row3">
         <button type="button" className="b" disabled={busy || s.stage === 'idle'} onClick={() => twice('back', () => send('back'))}>{armed === 'back' ? 'اضغط للتأكيد' : 'رجوع'}</button>
         <button type="button" className="b" disabled={busy || !hasClip} onClick={() => twice('replay', () => send('replay'))}>{armed === 'replay' ? 'اضغط للتأكيد' : 'إعادة المقطع'}</button>
+        <button type="button" className={`b ${restart ? 'on' : ''}`} disabled={busy} onClick={() => setRestart(r => !r)}>من البداية</button>
       </div>
+      {restart && (
+        <div className="panel restart">
+          <div className="pt">الرجوع لأوّل الليلة</div>
+          <div className="stat">كلّ الشاشات والجوّالات ترجع لما قبل العدّ التنازليّ. النبوءات المحفوظة الآن: <b>{toAr(k.predictions || 0)}</b></div>
+          {liveNight && <div className="err" style={{ marginTop: 0 }}>انتبه: هذه ليلة الإطلاق. المسح يحذف أصوات الضيوف ونبوءاتهم الحقيقيّة.</div>}
+          <button type="button" className="b warn" disabled={busy} onClick={() => { setRestart(false); send('reset', { wipe: true }); }}>تجربة جديدة: امسح الأصوات والنبوءات</button>
+          <button type="button" className="b" disabled={busy} onClick={() => { setRestart(false); send('reset', { wipe: false }); }}>للبداية مع الإبقاء على النبوءات</button>
+          <button type="button" className="b" onClick={() => setRestart(false)}>إلغاء</button>
+        </div>
+      )}
       {err && <div className="err">{err}</div>}
 
       {s.stage === 'countdown' && (
@@ -154,12 +167,6 @@ export default function LaunchControl() {
               onClick={() => twice('go-' + st, () => send('goto', { stage: st }))}>{armed === 'go-' + st ? 'اضغط للتأكيد' : STAGE_AR[st]}</button>
           ))}
         </div>
-        <label className="stat" style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10 }}>
-          <input type="checkbox" checked={wipe} onChange={ev => setWipe(ev.target.checked)} /> امسح الأصوات والنبوءات أيضاً
-        </label>
-        <button type="button" className="b warn" style={{ width: '100%', marginTop: 8 }} disabled={busy} onClick={() => twice('reset', () => send('reset', { wipe }))}>
-          {armed === 'reset' ? 'اضغط مرّة ثانية: يرجع كلّ شيء للبداية' : 'ارجع للبداية (للتجارب)'}
-        </button>
         <div className="stat links" style={{ marginTop: 10 }}>
           <div>التلفازات: <span dir="ltr">/launch/tv</span></div><div>الصوت: <span dir="ltr">/launch/sound</span></div><div>الضيوف: <span dir="ltr">/launch</span></div>
         </div>
