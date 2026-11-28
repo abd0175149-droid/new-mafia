@@ -26,8 +26,10 @@ export function useLaunch<T = any>(pollMs = 800, staff = false, role?: 'tv' | 'g
       if (role === 'sound') { q.set('r', 'sound'); q.set('p', playRef.current?.() || ''); }
       else if (role) { q.set('r', role); q.set('c', deviceId()); }
       const qs = q.toString() ? `?${q}` : '';
+      // جوّال الضيف يرسل رمز الأدمن إن وُجد (تجربة الدخول من التطبيق قبل يوم الإطلاق)؛ غيره يبقى عامّاً
+      const adm = role === 'guest' ? adminToken() : '';
       const r = await fetch(`${API}/api/launch-show/${staff ? 'control/state' : 'state'}${qs}`, {
-        cache: 'no-store', headers: staff ? { Authorization: `Bearer ${staffToken()}` } : undefined,
+        cache: 'no-store', headers: staff ? { Authorization: `Bearer ${staffToken()}` } : adm ? { Authorization: `Bearer ${adm}` } : undefined,
       });
       const t1 = Date.now();
       if (r.status === 401 || r.status === 403) { setError('auth'); return; }
@@ -38,6 +40,7 @@ export function useLaunch<T = any>(pollMs = 800, staff = false, role?: 'tv' | 'g
         bestRtt.current = Math.min(bestRtt.current, rtt);
         offset.current = b.now - (t0 + t1) / 2;
       }
+      if (typeof b.pk === 'string') runtimeKey = b.pk;
       setError(null);
       setState(b);
     } catch (e: any) { setError(e?.message || 'تعذّر الاتّصال'); }
@@ -55,9 +58,39 @@ export function useLaunch<T = any>(pollMs = 800, staff = false, role?: 'tv' | 'g
   return { state, error, serverNow, refresh: pull };
 }
 
-/** مفتاح المعاينة من رابط الشاشة (?k=…) — للتجربة قبل يوم الإطلاق فقط */
+/** مفتاح المعاينة من رابط الشاشة (?k=…) — للتجربة قبل يوم الإطلاق فقط.
+ *  وللأدمن داخل التطبيق يصل من الخادم نفسه (pk) لأنّ رابط التطبيق بلا مفتاح. */
+let runtimeKey = '';
 export function previewKey() {
-  try { return new URLSearchParams(window.location.search).get('k') || ''; } catch { return ''; }
+  try { return new URLSearchParams(window.location.search).get('k') || runtimeKey; } catch { return runtimeKey; }
+}
+
+/** رمز لوحة التحكّم إن كان صاحبه أدمن (يُحفظ عند دخول لاعبٍ مرتبطٍ بحساب موظّف) */
+export function adminToken() {
+  try {
+    const t = localStorage.getItem('token') || '';
+    const u = JSON.parse(localStorage.getItem('user') || 'null');
+    return t && u?.role === 'admin' ? t : '';
+  } catch { return ''; }
+}
+
+/** حساب اللاعب المسجّل في هذا الجهاز (التطبيق المثبّت أو أندرويد يزرعه في الصفحة) */
+export function playerAccount(): { playerId: number; name: string; phone: string; token: string } | null {
+  try {
+    const a = JSON.parse(localStorage.getItem('mafia_player_auth') || 'null');
+    return a?.token && a?.playerId ? a : null;
+  } catch { return null; }
+}
+
+/** فُتحت الصفحة من داخل تطبيق اللاعب؟ (من بطاقة الرئيسيّة أو من شاشة أندرويد) */
+export function inApp() {
+  try { return new URLSearchParams(window.location.search).get('from') === 'app' || !!(window as any).MafiaApp; } catch { return false; }
+}
+
+/** الرجوع إلى التطبيق: أندرويد يُغلق شاشته، والويب المثبّت يعود للرئيسيّة */
+export function backToApp() {
+  try { const ch = (window as any).MafiaApp; if (ch?.postMessage) { ch.postMessage('close'); return; } } catch { /* */ }
+  window.location.assign('/player/home');
 }
 export function previewQuery() { const k = previewKey(); return k ? `?k=${encodeURIComponent(k)}` : ''; }
 export const cardSrc = (src: string) => src + previewQuery();

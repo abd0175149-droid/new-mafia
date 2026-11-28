@@ -103,14 +103,18 @@ function revealedCards(r: Row): number {
   return rank(r.stage) > rank('cards') ? n : 0;
 }
 
+const ENTRY_BEFORE = 12 * 3600_000;
+const ENTRY_AFTER = 6 * 3600_000;
+
 /** ما يراه العموم (التلفاز والهاتف): مقتطعٌ حسب المرحلة */
-export async function publicState(previewKey?: string) {
+export async function publicState(previewKey?: string, opts: { admin?: boolean } = {}) {
   const r = await load();
   const c = r.content || {};
   // قبل يوم الإطلاق: التجربة بمحتوى حقيقيّ لا تُكشف إلّا لشاشةٍ معها مفتاح المعاينة (المحفوظ في المحتوى، لا في الكود)
+  // أو لحساب أدمن (يجرّب الدخول من تطبيق اللاعب حيث لا رابط بمفتاح)
   const breakAt = c.breakAt ? new Date(c.breakAt).getTime() : 0;
   const early = !!breakAt && Date.now() < breakAt - 3 * 3600_000;
-  const allowed = !early || (!!c.previewKey && previewKey === c.previewKey);
+  const allowed = !early || (!!c.previewKey && previewKey === c.previewKey) || !!opts.admin;
   const st = allowed ? rank(r.stage) : Math.min(rank(r.stage), rank('countdown'));
   const k = await cachedCounts();
   const out: any = {
@@ -118,7 +122,11 @@ export async function publicState(previewKey?: string) {
     cardIndex: r.card_index, run: r.run_id || null,
     breakAt: c.breakAt || null, qrUrl: c.qrUrl || null,
     poll: { open: !!r.poll_open, question: c.poll?.question || null, options: c.poll?.options || [], counts: k.poll },
+    // باب الدخول من تطبيق اللاعب (الويب المثبّت وأندرويد): يوم الإطلاق، من ١٢ ساعة قبل الكسر إلى ٦ ساعات بعده
+    entry: { open: !!breakAt && Date.now() >= breakAt - ENTRY_BEFORE && Date.now() <= breakAt + ENTRY_AFTER },
   };
+  // الأدمن داخل التطبيق: مفتاح المعاينة يصله من الخادم لتظهر صور الكروت في التجربة (لا يُكتب في التطبيق ولا الكود)
+  if (opts.admin && early && c.previewKey) out.pk = c.previewKey;
   if (st >= rank('break')) {
     out.title = c.title || null; out.motto = c.motto || null;
     out.prophecy = c.prophecy ? { lead: c.prophecy.lead ?? 4, lines: c.prophecy.lines || [] } : null;
@@ -278,6 +286,24 @@ export async function predict(input: { name: any; phone: any; choice: any; devic
     ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, choice = EXCLUDED.choice, device_id = EXCLUDED.device_id, updated_at = now()`);
   countCache = null;
   return { phone, choice };
+}
+
+/** نبوءة لاعبٍ داخل التطبيق: الاسم والرقم من حسابه، لا يكتب شيئاً.
+ *  رقمٌ غير أردنيّ يُحفظ بأرقامه كما هي (أو بمعرّف الحساب) فلا يُرفض لاعبٌ مسجّل. */
+export async function predictAs(acct: { playerId: number; name: string; phone: string }, choice: any, deviceId?: any) {
+  const digits = String(acct.phone || '').replace(/\D/g, '');
+  const phone = normPhone(acct.phone) || (digits.length >= 8 ? digits.slice(-15) : `p${acct.playerId}`);
+  const name = String(acct.name || '').trim().replace(/\s+/g, ' ').slice(0, 40) || 'لاعب';
+  const r = await load();
+  if (r.stage !== 'predict') throw Object.assign(new Error('باب النبوءات مغلق الآن'), { status: 409 });
+  const keys = (r.content?.predict?.options || []).map((o: any) => o.key);
+  const ch = String(choice || '');
+  if (!keys.includes(ch)) throw Object.assign(new Error('اختر نبوءتك'), { status: 400 });
+  const db = getDB(); if (!db) throw new Error('قاعدة البيانات غير متّصلة');
+  await db.execute(sql`INSERT INTO launch_predictions (phone, name, choice, device_id) VALUES (${phone}, ${name}, ${ch}, ${String(deviceId || '').slice(0, 64) || null})
+    ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, choice = EXCLUDED.choice, device_id = EXCLUDED.device_id, updated_at = now()`);
+  countCache = null;
+  return { phone, name, choice: ch };
 }
 
 /** صورة كرت — فقط بعد كشفه */

@@ -19,6 +19,7 @@ import '../../core/location/location_service.dart';
 import '../../core/notifications/inbox_service.dart';
 import '../../core/storage/session_store.dart';
 import '../staff/admin_webview_screen.dart';
+import '../launch/launch_entry_card.dart';
 import '../../models/fnb.dart';
 import '../../models/home.dart';
 import '../../models/player.dart';
@@ -202,6 +203,8 @@ class _HomeScreenState extends State<HomeScreen> {
             else ...[
               // 🕴️ لمن أجّل جولة «الليلة الأولى» أو توقّف في منتصفها
               const GuideHomeBanner(),
+              // 🎬 باب ليلة الإطلاق — يوم الإطلاق وحده (والأدمن دائماً للتجربة)
+              const LaunchEntryCard(),
               GuideTarget(id: 'home-card', child: _ProfileCard(profile: _profile!)),
               const SizedBox(height: 16),
               _StatsGrid(stats: _profile!.stats),

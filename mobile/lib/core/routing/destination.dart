@@ -64,9 +64,11 @@ class Destination {
     if (!s.startsWith('/')) return const Destination(DestinationKind.none, '');
 
     final path = s.split('?').first;
+    // 🎬 `/launch` (ليلة الإطلاق) صار للتطبيق شاشةٌ تعرضها بجلسة اللاعب
     final owned = _ownedPrefixes.any(path.startsWith) ||
         path == '/player' ||
-        path == '/join';
+        path == '/join' ||
+        path == '/launch';
     if (owned) return Destination(DestinationKind.internal, s);
 
     // `/venue/orders`، `/leader`، `/display` … واجهاتنا لكن ليست التطبيق

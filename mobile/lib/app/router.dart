@@ -13,6 +13,7 @@ import '../features/game/game_session_controller.dart';
 import '../features/games/games_screen.dart';
 import '../features/history/history_screen.dart';
 import '../features/home/home_screen.dart';
+import '../features/launch/launch_screen.dart';
 import '../features/order/order_screen.dart';
 import '../features/profile/profile_screen.dart';
 import '../features/rank/rank_screen.dart';
@@ -47,6 +48,9 @@ abstract final class Routes {
   static const history = '/player/history';
   static const loyalty = '/player/loyalty';
   static const debugPush = '/player/debug-push';
+
+  /// 🎬 ليلة الإطلاق — مسار الويب نفسه، فإشعارٌ أو رمزٌ بـ`/launch` يفتحها داخل التطبيق
+  static const launch = '/launch';
 
   /// عامّة دائماً — لا حارس ولا بوّابة ولا انتظار جلسة.
   static const publicPaths = <String>[login, debugPush];
@@ -167,6 +171,12 @@ GoRouter buildRouter(AppConfig config) {
       GoRoute(
         path: Routes.login,
         builder: (_, __) => const AuthScreen(),
+      ),
+
+      // 🎬 ليلة الإطلاق — خارج الغلاف: صفحةٌ كاملة بلا شريط تبويبات
+      GoRoute(
+        path: Routes.launch,
+        builder: (_, __) => const LaunchScreen(),
       ),
 
       // 🔴 سجلّ المباريات **مسارٌ** لا شاشةً تُدفع من الملفّ الشخصيّ وحده:

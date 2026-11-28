@@ -5,19 +5,33 @@
 // ══════════════════════════════════════════════════════
 
 import { Router, type Request, type Response } from 'express';
-import { authenticate, adminOnly } from '../middleware/auth.js';
+import jwt from 'jsonwebtoken';
+import { env } from '../config/env.js';
+import { authenticate, adminOnly, type JwtPayload } from '../middleware/auth.js';
+import { isStaffTokenRevoked } from '../middleware/token-revocation.js';
+import { authenticatePlayer } from '../middleware/player-auth.middleware.js';
 import { rateLimit } from '../middleware/rate-limit.js';
-import { publicState, staffState, control, vote, predict, cardAsset, audioFile, normPhone, touch, touchSound } from '../services/launch-show.service.js';
+import { publicState, staffState, control, vote, predict, predictAs, cardAsset, audioFile, normPhone, touch, touchSound } from '../services/launch-show.service.js';
 
 const router = Router();
 const noStore = (res: Response) => res.set('Cache-Control', 'no-store, max-age=0');
 const fail = (res: Response, e: any) => res.status(e?.status || 500).json({ error: e?.message || 'خطأ' });
 const DEVICE = /^[\w-]{8,64}$/;
 
+/** رمز أدمن صالح في الطلب؟ (اختياريّ: غيابه أو فساده لا يردّ الطلب، يبقى عامّاً) */
+function isAdminReq(req: Request): boolean {
+  const h = req.headers.authorization;
+  if (!h || !h.startsWith('Bearer ')) return false;
+  try {
+    const d = jwt.verify(h.slice(7), env.JWT_SECRET) as JwtPayload;
+    return d?.role === 'admin' && !isStaffTokenRevoked(d as any);
+  } catch { return false; }
+}
+
 router.get('/state', async (req: Request, res: Response) => {
   noStore(res);
   touch(String(req.query.r || ''), String(req.query.c || ''));
-  try { res.json(await publicState(String(req.query.k || ''))); } catch (e) { fail(res, e); }
+  try { res.json(await publicState(String(req.query.k || ''), { admin: isAdminReq(req) })); } catch (e) { fail(res, e); }
 });
 
 // قاعةٌ كاملة على شبكة واحدة: حدّ العنوان واسع، والضيق على الجهاز أو الرقم
@@ -33,6 +47,13 @@ const predictLimit = rateLimit({ windowMs: 60_000, max: 600, keyPrefix: 'launch-
 router.post('/predict', predictLimit, async (req: Request, res: Response) => {
   noStore(res);
   try { res.json({ success: true, ...(await predict(req.body || {})) }); } catch (e) { fail(res, e); }
+});
+
+// لاعبٌ داخل التطبيق (الويب المثبّت أو أندرويد): ضغطة واحدة، والاسم والرقم من حسابه
+const predictMeLimit = rateLimit({ windowMs: 60_000, max: 600, keyPrefix: 'launch-predict-me', identity: req => String(req.playerAccount?.playerId || ''), identityMax: 8 });
+router.post('/predict/me', authenticatePlayer, predictMeLimit, async (req: Request, res: Response) => {
+  noStore(res);
+  try { res.json({ success: true, ...(await predictAs(req.playerAccount as any, req.body?.choice, req.body?.deviceId)) }); } catch (e) { fail(res, e); }
 });
 
 router.get('/asset/card/:key', async (req: Request, res: Response) => {

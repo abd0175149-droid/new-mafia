@@ -2,15 +2,16 @@
 // 📱 صفحة الضيف في ليلة الإطلاق — «رسائل نجوى»: محادثة تصل رسائلها مع كلّ مرحلة من الليلة.
 // قبل الكسر ورقة مختومة وعدّ تنازليّ، ثمّ الحكاية سطراً سطراً مع صوت نجوى، ثمّ الكروت، ثمّ نبوءة الضيف
 // (نجوى تسأله عن اسمه ورقمه داخل المحادثة). بلا تطبيق ولا دخول، وبلا صوت على الجوّال.
+// ومن داخل تطبيق اللاعب (الويب المثبّت أو أندرويد): زرّ رجوع للتطبيق، والنبوءة بضغطة واحدة باسم حسابه.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLaunch, countdown, toAr, deviceId, API, cardSrc, type Line, type Card } from './useLaunch';
+import { useLaunch, countdown, toAr, deviceId, API, cardSrc, playerAccount, inApp, backToApp, type Line, type Card } from './useLaunch';
 
 const RANK = ['idle', 'countdown', 'break', 'cards', 'lineup', 'predict', 'predict_closed', 'result', 'draw', 'end'];
 const at = (s: string) => RANK.indexOf(s);
 const SPIN_S = 7;
 
 type Msg = { id: string; me?: boolean; cls?: string; body: React.ReactNode };
-type Pred = { choice: string; name: string; phone: string };
+type Pred = { choice: string; name: string; phone: string; app?: boolean };
 
 function load<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } }
 function save(k: string, v: any) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* */ } }
@@ -37,6 +38,8 @@ export default function LaunchGuest() {
   const firstScroll = useRef(true);
   const [fresh, setFresh] = useState(false);
   const buzzed = useRef<Record<string, boolean>>({});
+  const [app, setApp] = useState(false);
+  useEffect(() => { setApp(inApp()); }, []);
 
   useEffect(() => { setPoll(load('launch_poll', null)); setPred(load('launch_predict', null)); }, []);
   // جولة جديدة (رجع الليدر للبداية ومسح الأصوات والنبوءات): ننسى ما حفظه الجوّال من الجولة السابقة
@@ -73,6 +76,20 @@ export default function LaunchGuest() {
   async function vote(k: string) {
     setPoll(k); save('launch_poll', k);
     try { await fetch(`${API}/api/launch-show/poll`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceId: deviceId(), choice: k }) }); } catch { /* */ }
+  }
+  /** اختيار النبوءة: لاعبٌ مسجّل يختمها بضغطة باسم حسابه، والضيف تسأله نجوى عن اسمه ورقمه */
+  async function choose(choice: string) {
+    const acct = playerAccount();
+    if (!acct) { setDraft({ choice }); return; }
+    setBusy(true); setErr('');
+    try {
+      const r = await fetch(`${API}/api/launch-show/predict/me`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${acct.token}` }, body: JSON.stringify({ choice, deviceId: deviceId() }) });
+      const b = await r.json().catch(() => ({}));
+      // جلسة انتهت أو حساب غير صالح: نكمل كضيف (الاسم والرقم في المحادثة)
+      if (r.status === 401) { setDraft({ choice }); return; }
+      if (!r.ok) throw new Error(b.error || 'ما وصلتني نبوءتك، جرّب مرّة ثانية');
+      const p = { choice, name: b.name || acct.name, phone: b.phone || acct.phone, app: true }; setPred(p); save('launch_predict', p);
+    } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
   }
   async function submit(phone: string) {
     if (!draft.choice || !draft.name) return;
@@ -131,8 +148,8 @@ export default function LaunchGuest() {
     n('pp', 'والآن… نبوءتك أنت.');
     n('pq2', <b>{p.question}</b>);
     if (pred) {
-      me('mc', label(pred.choice)); me('mn', pred.name);
-      n('ok', <>ختمتها عندي: «{label(pred.choice)}».{p.prize ? <span className="sub">{p.prize}</span> : null}</>);
+      me('mc', label(pred.choice)); if (!pred.app) me('mn', pred.name);
+      n('ok', <>{pred.app ? `ختمتها عندي باسمك يا ${first(pred.name)}` : 'ختمتها عندي'}: «{label(pred.choice)}».{p.prize ? <span className="sub">{p.prize}</span> : null}</>);
     } else if (s.stage === 'predict') {
       if (draft.choice) { me('mc', label(draft.choice)); n('askn', 'وقبل ما أختمها… شو اسمك؟'); }
       if (draft.name) { me('mn', draft.name); n('askp', 'ورقمك؟ عشان نوصلك إذا فزت.'); }
@@ -182,7 +199,7 @@ export default function LaunchGuest() {
   let composer: React.ReactNode = <div className="cmp-quiet">{s ? QUIET[s.stage] || 'تابع الشاشة' : ''}</div>;
   if (s && st < at('break') && s.poll?.open && !poll) composer = <div className="qr-btns">{(s.poll.options || []).map((o: any) => <button key={o.key} type="button" onClick={() => vote(o.key)}>{o.label}</button>)}</div>;
   if (s && s.stage === 'predict' && !pred) {
-    if (!draft.choice) composer = <div className="qr-btns">{(s.predict?.options || []).map((o: any) => <button key={o.key} type="button" onClick={() => setDraft({ choice: o.key })}>{o.label}</button>)}</div>;
+    if (!draft.choice) composer = <div className="qr-btns">{(s.predict?.options || []).map((o: any) => <button key={o.key} type="button" disabled={busy} onClick={() => choose(o.key)}>{o.label}</button>)}</div>;
     else {
       const asking = !draft.name ? 'name' : 'phone';
       composer = (
@@ -197,6 +214,7 @@ export default function LaunchGuest() {
   return (
     <div className="ch">
       <header className="ch-top">
+        {app && <button type="button" className="ch-back" onClick={backToApp} aria-label="رجوع إلى التطبيق"><svg viewBox="0 0 24 24" aria-hidden><path d="M9 5l7 7-7 7" /></svg></button>}
         <span className="ava" aria-hidden>ن</span>
         <div><b>نجوى</b><small>{error && !s ? 'جارٍ الاتّصال…' : view.typing ? 'تكتب…' : 'متّصلة الآن'}</small></div>
         <img src="/launch/logo-gold.svg" alt="نادي المافيا" className="ch-logo" />

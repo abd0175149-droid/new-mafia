@@ -162,6 +162,8 @@
 .ch{position:fixed;inset:0;display:flex;flex-direction:column;background:radial-gradient(120% 60% at 50% 0%,#211a13,#0d0a08 70%);color:var(--bone)}
 .ch-top{display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 10px max(14px,env(safe-area-inset-left));background:rgba(22,17,12,.96);border-bottom:1px solid rgba(201,162,74,.22);flex:none}
 .ch-top .ava{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font:700 22px/1 var(--disp);color:var(--gold2);background:radial-gradient(circle at 50% 35%,#4a3826,#160f09);border:1px solid rgba(201,162,74,.5);flex:none}
+.ch-top .ch-back{width:36px;height:36px;margin-inline-end:-2px;border-radius:50%;display:grid;place-items:center;flex:none;border:1px solid rgba(201,162,74,.35);background:rgba(28,23,18,.9);cursor:pointer;padding:0}
+.ch-top .ch-back svg{width:18px;height:18px;fill:none;stroke:var(--gold2);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 .ch-top b{display:block;font:700 18px/1.1 var(--disp);color:var(--gold2)}
 .ch-top small{font:500 12.5px/1.2 var(--text);color:var(--muted)}
 .ch-logo{width:30px;margin-right:auto;opacity:.8}

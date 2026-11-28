@@ -43,6 +43,12 @@ void main() {
       expect(kind('/player/home'), DestinationKind.internal);
       expect(kind('/player/join?code=AB12&invite=1'), DestinationKind.internal);
       expect(kind('/join/AB12'), DestinationKind.internal);
+      // 🎬 ليلة الإطلاق: إشعار «ادخل» وروابطها تفتح شاشتها داخل التطبيق
+      expect(kind('/launch'), DestinationKind.internal);
+      expect(kind('/launch?from=app'), DestinationKind.internal);
+      expect(kind('https://club.masaros.net/launch'), DestinationKind.internal);
+      // لكنّ صفحات العرض الأخرى ليست للتطبيق
+      expect(kind('/launch/tv'), DestinationKind.ourWebOnly);
     });
 
     test('واجهاتنا الأخرى تُفتح في المتصفّح لا داخل التطبيق', () {

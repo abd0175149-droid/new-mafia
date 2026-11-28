@@ -90,6 +90,10 @@
                 <data android:scheme="https"
                       android:host="club-mafia.grade.sbs"
                       android:pathPrefix="/join/"/>
+                <!-- 🎬 ليلة الإطلاق: رمز الشاشة /launch يفتح شاشتها داخل التطبيق (بعد التحقّق نفسه) -->
+                <data android:scheme="https"
+                      android:host="club.masaros.net"
+                      android:path="/launch"/>
             </intent-filter>
         </activity>
         <!-- ══════════════════════════════════════════════
