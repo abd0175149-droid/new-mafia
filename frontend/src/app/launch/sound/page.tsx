@@ -4,7 +4,7 @@
 // ويبلّغ جهاز التحكّم أنّه حيّ وماذا يشغّل الآن. الرجوع لا يشغّل شيئاً، وإعادة المقطع تعيده.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useLaunch, staffToken, API } from '../useLaunch';
+import { useLaunch, staffToken, API, CUE } from '../useLaunch';
 
 type Cue = { key: string; at: number; label: string };
 
@@ -80,8 +80,9 @@ export default function LaunchSound() {
       if (c.prophecy?.audio) cues.push({ key: c.prophecy.audio, at: T + Number(c.prophecy.lead ?? 4) * 1000, label: 'نجوى' });
     }
     if (s.stage === 'cards') {
-      if (s.cardIndex === -1 && c.cardsIntro?.audio) cues.push({ key: c.cardsIntro.audio, at: T + 800, label: 'الراوي: المقدّمة' });
-      else if (s.cardIndex >= 0 && c.cards?.[s.cardIndex]?.audio) cues.push({ key: c.cards[s.cardIndex].audio, at: T + 1000, label: `الراوي: ${c.cards[s.cardIndex].name}` });
+      // التوقيت نفسه تحسب منه الشاشات ظهور كلمات الراوي (CUE) — لا تغيّر واحداً دون الآخر
+      if (s.cardIndex === -1 && c.cardsIntro?.audio) cues.push({ key: c.cardsIntro.audio, at: T + CUE.intro * 1000, label: 'الراوي: المقدّمة' });
+      else if (s.cardIndex >= 0 && c.cards?.[s.cardIndex]?.audio) cues.push({ key: c.cards[s.cardIndex].audio, at: T + CUE.card * 1000, label: `الراوي: ${c.cards[s.cardIndex].name}` });
     }
     if (s.stage === 'draw') {
       if (c.sfx?.draw) cues.push({ key: c.sfx.draw, at: T, label: 'السحب' });

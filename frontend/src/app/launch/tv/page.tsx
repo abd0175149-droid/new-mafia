@@ -1,7 +1,8 @@
 'use client';
 // 📺 شاشة التلفاز في ليلة الإطلاق — تتبع حالة السيرفر، والتوقيت كلّه من stageAt بساعة السيرفر
 import { useMemo } from 'react';
-import { useLaunch, countdown, toAr, cardSrc, type Line, type Card } from '../useLaunch';
+import { useLaunch, countdown, toAr, cardSrc, CUE, type Line, type Card } from '../useLaunch';
+import { SyncText, saidAll, words } from '../Parts';
 
 const SPIN_S = 7;
 
@@ -92,12 +93,14 @@ function Cards({ s, e }: { s: any; e: number }) {
       <>
         <div className="center" style={{ paddingBottom: '18vh' }}>
           <div className="big ls-gold fadein" style={{ fontSize: '6vw' }}>{toAr(total)} كروت جديدة</div>
-          {s.cardsIntro?.text && <div className="caption" style={{ position: 'static', marginTop: '4vh', maxWidth: '70vw' }}>{s.cardsIntro.text}</div>}
+          {s.cardsIntro?.text && <div className="caption" style={{ position: 'static', marginTop: '4vh', maxWidth: '70vw' }}><SyncText text={s.cardsIntro.text} wt={s.cardsIntro.wt} el={e - CUE.intro} /></div>}
         </div>
         {row}
       </>
     );
   }
+  const el = e - CUE.card;
+  const nN = words(cur.name).length, sN = words(cur.slogan).length;
   return (
     <>
       <div className="cardstage">
@@ -107,11 +110,12 @@ function Cards({ s, e }: { s: any; e: number }) {
             <div className="back cardback"><img src="/launch/logo-gold.svg" alt="" /></div>
           </div>
         </div>
+        {/* نصّ الراوي يظهر مع صوته: الاسم حين يُقال كاملاً، ثمّ الشعار والوصف كلمةً كلمة */}
         <div className="cinfo" key={cur.key + '-i'}>
-          <div className="nm ls-gold fadein" style={{ animationDelay: '.6s' }}>{cur.name}</div>
-          <div className="sl fadein" style={{ animationDelay: '1.1s' }}>{cur.slogan}</div>
-          <div className="tx fadein" style={{ animationDelay: '1.8s' }}>{cur.text}</div>
-          {cur.entry && <div className="en fadein" style={{ animationDelay: '2.4s' }}>{cur.entry}</div>}
+          <div className={`nm ls-gold sw${saidAll(cur.wt, 0, nN, el) ? ' on' : ''}`}>{cur.name}</div>
+          <div className="sl"><SyncText text={cur.slogan} wt={cur.wt} from={nN} el={el} /></div>
+          <div className="tx"><SyncText text={cur.text} wt={cur.wt} from={nN + sN} el={el} /></div>
+          {cur.entry && saidAll(cur.wt, 0, nN + sN + words(cur.text).length, el) && <div className="en fadein">{cur.entry}</div>}
         </div>
       </div>
       {row}

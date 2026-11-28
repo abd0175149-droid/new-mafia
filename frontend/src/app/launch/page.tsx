@@ -4,7 +4,8 @@
 // (نجوى تسأله عن اسمه ورقمه داخل المحادثة). بلا تطبيق ولا دخول، وبلا صوت على الجوّال.
 // ومن داخل تطبيق اللاعب (الويب المثبّت أو أندرويد): زرّ رجوع للتطبيق، والنبوءة بضغطة واحدة باسم حسابه.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLaunch, countdown, toAr, deviceId, API, cardSrc, playerAccount, inApp, backToApp, type Line, type Card } from './useLaunch';
+import { useLaunch, countdown, toAr, deviceId, API, cardSrc, playerAccount, inApp, backToApp, iosBrowser, CUE, type Line, type Card } from './useLaunch';
+import { Prompter, SyncText, saidAll, words } from './Parts';
 
 const RANK = ['idle', 'countdown', 'break', 'cards', 'lineup', 'predict', 'predict_closed', 'result', 'draw', 'end'];
 const at = (s: string) => RANK.indexOf(s);
@@ -39,7 +40,17 @@ export default function LaunchGuest() {
   const [fresh, setFresh] = useState(false);
   const buzzed = useRef<Record<string, boolean>>({});
   const [app, setApp] = useState(false);
-  useEffect(() => { setApp(inApp()); }, []);
+  // آيفون في سفاري بلا حساب: سطرٌ صغير يدلّه على التطبيق المثبّت (يُخفى بضغطة ويُحفظ)
+  const [iosHint, setIosHint] = useState(false);
+  useEffect(() => {
+    setApp(inApp());
+    let off = false; try { off = localStorage.getItem('launch_ios_hint') === '0'; } catch { /* */ }
+    setIosHint(iosBrowser() && !playerAccount() && !off);
+  }, []);
+  const hideIosHint = () => { setIosHint(false); try { localStorage.setItem('launch_ios_hint', '0'); } catch { /* */ } };
+  const [storyOpen, setStoryOpen] = useState(false);
+  // شريط الحكاية يتغيّر ارتفاعه مع كلّ سطر: المحادثة تبقى عند آخرها ما دام الضيف لم يصعد ليقرأ
+  const keepBottom = () => { const el = scroller.current; if (el && stick.current) { autoAt.current = Date.now(); el.scrollTop = el.scrollHeight; } };
 
   useEffect(() => { setPoll(load('launch_poll', null)); setPred(load('launch_predict', null)); }, []);
   // جولة جديدة (رجع الليدر للبداية ومسح الأصوات والنبوءات): ننسى ما حفظه الجوّال من الجولة السابقة
@@ -129,17 +140,32 @@ export default function LaunchGuest() {
     // كسر الختم والحكاية
     n('broken', <div className="env-b"><img src="/launch/seal-broken.webp" alt="" /><span>انكسر الختم</span></div>, 'media');
     if (s.title) n('title', <span className="ttl">{s.title}</span>, 'gold');
+    // الحكاية: شريطٌ يمرّ مع صوت نجوى (السطر الحاليّ + نصف الذي قبله + نصف الذي بعده)؛ وبعد انتهائها تُقرأ كاملة بضغطة
     const lines: Line[] = s.prophecy?.lines || [];
     const live = s.stage === 'break';
     const t = live ? e - Number(s.prophecy?.lead ?? 4) : 1e9;
-    const shown = lines.filter(l => l.t <= t);
-    shown.forEach((l, i) => n('l' + i, l.text, l.kind === 'verse' ? 'verse' : ''));
-    if (live && shown.length < lines.length && t > -1.5) typing = true;
+    if (lines.length && t >= (lines[0]?.t ?? 0)) {
+      n('story', storyOpen && !live
+        ? <div className="pr-all">{lines.map((l, k) => <div key={k} className={`ln${l.kind === 'verse' ? ' v' : ''}`}>{l.text}</div>)}</div>
+        : <><Prompter lines={lines} t={t} onSize={keepBottom} />{!live && <button type="button" className="pr-more" onClick={() => setStoryOpen(true)}>اقرأ الحكاية كاملة</button>}</>, 'story');
+    } else if (live && t > -1.5) typing = true;
     if (st < at('cards')) return { m, typing };
 
-    // الكروت
-    n('ci', s.cardsIntro?.text || 'خمسة كروت جديدة تدخل المدينة…');
-    (s.cards || []).forEach((c: Card) => n('c' + c.key, <div className="crd"><img src={cardSrc(c.image)} alt={c.name} /><b>{c.name}</b><q>{c.slogan}</q><p>{c.text}</p></div>, 'card'));
+    // الكروت: نصّ الراوي يظهر مع صوته كلمةً كلمة (لا كلمة قبل أن تُقال)
+    const introEl = s.stage === 'cards' && s.cardIndex === -1 ? e - CUE.intro : Infinity;
+    n('ci', s.cardsIntro?.text ? <SyncText text={s.cardsIntro.text} wt={s.cardsIntro.wt} el={introEl} /> : 'خمسة كروت جديدة تدخل المدينة…');
+    (s.cards || []).forEach((c: Card, k: number) => {
+      const el = s.stage === 'cards' && k === s.cardIndex ? e - CUE.card : Infinity;
+      const nN = words(c.name).length, sN = words(c.slogan).length;
+      n('c' + c.key, (
+        <div className="crd">
+          <img src={cardSrc(c.image)} alt={c.name} />
+          <b className={`sw${saidAll(c.wt, 0, nN, el) ? ' on' : ''}`}>{c.name}</b>
+          <q><SyncText text={c.slogan} wt={c.wt} from={nN} el={el} /></q>
+          <p><SyncText text={c.text} wt={c.wt} from={nN + sN} el={el} /></p>
+        </div>
+      ), 'card');
+    });
     if (s.stage === 'cards' && (s.cards || []).length < (s.cardsTotal || 5) && e > 0.5) typing = true;
     if (st < at('predict')) return { m, typing };
 
@@ -169,7 +195,7 @@ export default function LaunchGuest() {
     } else typing = true;
     if (st >= at('end') && s.end?.text) n('end', s.end.text);
     return { m, typing };
-  }, [s, now, e, st, poll, pred, draft, won, drawDone]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [s, now, e, st, poll, pred, draft, won, drawDone, storyOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const count = view.m.length + (view.typing ? 1 : 0);
   const toBottom = (smooth: boolean) => {
@@ -219,6 +245,12 @@ export default function LaunchGuest() {
         <div><b>نجوى</b><small>{error && !s ? 'جارٍ الاتّصال…' : view.typing ? 'تكتب…' : 'متّصلة الآن'}</small></div>
         <img src="/launch/logo-gold.svg" alt="نادي المافيا" className="ch-logo" />
       </header>
+      {iosHint && (
+        <div className="ch-hint">
+          <span>عندك تطبيق النادي على شاشة جوّالك؟ افتحه من هناك: «ليلة الإطلاق» بأعلى الرئيسيّة، وتختم نبوءتك باسمك.</span>
+          <button type="button" onClick={hideIosHint} aria-label="إخفاء">✕</button>
+        </div>
+      )}
       <div className="ch-list" ref={scroller}>
         {view.m.map(x => <div key={x.id} className={`ch-m ${x.me ? 'me' : ''} ${x.cls || ''}`}>{x.body}</div>)}
         {view.typing && <div className="ch-m typing" aria-label="نجوى تكتب"><i /><i /><i /></div>}

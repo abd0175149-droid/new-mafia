@@ -82,9 +82,19 @@ export function playerAccount(): { playerId: number; name: string; phone: string
   } catch { return null; }
 }
 
-/** فُتحت الصفحة من داخل تطبيق اللاعب؟ (من بطاقة الرئيسيّة أو من شاشة أندرويد) */
+/** الصفحة تعمل داخل التطبيق المثبّت من المتصفّح (أندرويد يفتحه حين يُمسح رمز التلفاز إن كان مثبّتاً) */
+export function standalone() {
+  try { return window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true; } catch { return false; }
+}
+
+/** فُتحت الصفحة من داخل تطبيق اللاعب؟ (بطاقة الرئيسيّة، أو شاشة أندرويد، أو التطبيق المثبّت نفسه) */
 export function inApp() {
-  try { return new URLSearchParams(window.location.search).get('from') === 'app' || !!(window as any).MafiaApp; } catch { return false; }
+  try { return new URLSearchParams(window.location.search).get('from') === 'app' || !!(window as any).MafiaApp || standalone(); } catch { return false; }
+}
+
+/** آيفون في سفاري (لا التطبيق المثبّت): الرمز لا يفتح التطبيق هناك أبداً، وسفاري لا يعرف حساب التطبيق */
+export function iosBrowser() {
+  try { return /iPhone|iPad|iPod/.test(navigator.userAgent) && !standalone(); } catch { return false; }
 }
 
 /** الرجوع إلى التطبيق: أندرويد يُغلق شاشته، والويب المثبّت يعود للرئيسيّة */
@@ -114,4 +124,7 @@ export function countdown(ms: number) {
 }
 
 export type Line = { t: number; text: string; kind?: 'narr' | 'verse' };
-export type Card = { key: string; name: string; slogan: string; text: string; entry: string; image: string };
+export type Card = { key: string; name: string; slogan: string; text: string; entry: string; image: string; wt?: number[] | null };
+
+/** متى يبدأ لابتوب الصوت مقاطع الراوي بعد ضغطة الليدر (ثوانٍ من stageAt) — الشاشات تحسب منها ظهور الكلمات */
+export const CUE = { intro: 0.8, card: 1.0 };

@@ -132,9 +132,11 @@ export async function publicState(previewKey?: string, opts: { admin?: boolean }
     out.prophecy = c.prophecy ? { lead: c.prophecy.lead ?? 4, lines: c.prophecy.lines || [] } : null;
   }
   if (st >= rank('cards')) {
-    out.cardsIntro = c.cardsIntro ? { text: c.cardsIntro.text || '' } : null;
+    // wt: أوقات ظهور الكلمات (ثوانٍ من بدء مقطع الراوي) — النصّ يظهر مع الصوت لا قبله
+    out.cardsIntro = c.cardsIntro ? { text: c.cardsIntro.text || '', wt: Array.isArray(c.cardsIntro.wt) ? c.cardsIntro.wt : null } : null;
     out.cards = cardsOf(c).slice(0, revealedCards(r)).map((x: any) => ({
       key: x.key, name: x.name, slogan: x.slogan, text: x.text, entry: x.entry, image: `/api/launch-show/asset/card/${encodeURIComponent(x.key)}`,
+      wt: Array.isArray(x.wt) ? x.wt : null,
     }));
     out.cardsTotal = cardsOf(c).length;
   }
