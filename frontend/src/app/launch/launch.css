@@ -21,6 +21,8 @@
 .tv .cd-qr img{width:17vw;height:17vw;background:var(--bone);padding:1vw;border-radius:.5vw;display:block}
 .tv .cd-qr .t1{font:700 1.9vw/1.25 var(--disp);color:var(--gold2);margin-top:1.6vh}
 .tv .cd-qr .t2{font:500 1.3vw/1.4 var(--text);color:var(--muted);margin-top:.6vh}
+.tv .cd-qr .t3{font:500 1.2vw/1.45 var(--text);color:var(--muted);margin-top:1.4vh;padding-top:1.2vh;border-top:1px solid rgba(201,162,74,.22)}
+.tv .cd-qr .t3 b{color:var(--gold2);font-weight:700}
 .tv .cd-poll{position:absolute;right:4.5vw;top:50%;transform:translateY(-50%);width:28vw;text-align:right}
 .tv .cd-poll .q{font:700 2vw/1.35 var(--disp);color:var(--gold2);margin-bottom:1.6vh}
 .tv .cd-poll .votes{font:600 1.3vw/1 var(--text);color:var(--muted);margin-top:1.4vh}

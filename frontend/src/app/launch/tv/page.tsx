@@ -13,6 +13,8 @@ function Qr({ t1, t2 }: { t1: string; t2: string }) {
     <div className="cd-qr">
       <img src="/launch/qr-launch.svg" alt="" />
       <div className="t1">{t1}</div><div className="t2">{t2}</div>
+      {/* الآيفون لا يفتح التطبيق المثبّت من رمزٍ أبداً (قيد أبل) ⇒ من عنده التطبيق يفتحه بنفسه */}
+      <div className="t3">معك تطبيق النادي؟ افتحه واضغط <b>«ليلة الإطلاق»</b></div>
     </div>
   );
 }
