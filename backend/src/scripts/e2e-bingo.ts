@@ -1,0 +1,140 @@
+// 🎱 فحص البنجو على الخادم بحسابات الاختبار (is_test_account) — لا يمسّ لاعباً حقيقيّاً، ويمسح أثره كلّه.
+// docker compose exec -T backend npx tsx src/scripts/e2e-bingo.ts
+import 'dotenv/config';
+import { sql } from 'drizzle-orm';
+import { connectDB } from '../config/db.js';
+import {
+  ensureBingoTables, startBingoTicker, createGame, hostAction, join, claim, meState, liveState, hostState,
+  savePrize, redeemVoucher, findVoucher, BingoError,
+} from '../services/bingo.service.js';
+import { LINES } from '../services/bingo-rules.js';
+
+const db: any = await connectDB();
+const rows = (r: any): any[] => r?.rows ?? (Array.isArray(r) ? r : []);
+let pass = 0, fail = 0;
+const ok = (c: any, m: string) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail++; console.log('  ✗ ' + m); } };
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+async function throws(fn: () => Promise<any>, code: string, m: string) {
+  try { await fn(); ok(false, m + ' (لم يُرفض)'); } catch (e: any) { ok(e instanceof BingoError && (!code || e.code === code), `${m} — ${e.message}`); }
+}
+
+await ensureBingoTables(db);
+startBingoTicker();
+const testers = rows(await db.execute(sql`SELECT id, name, phone FROM players WHERE is_test_account = true AND deleted_at IS NULL ORDER BY id LIMIT 3`));
+if (testers.length < 3) { console.error(`يلزم ٣ حسابات اختبار (is_test_account) — وُجد ${testers.length}. أوقفت الفحص.`); process.exit(2); }
+const [A, B, C] = testers.map(t => ({ playerId: t.id, name: t.name, phone: t.phone }));
+console.log('حسابات الاختبار:', testers.map(t => `${t.id}`).join('، '));
+
+let gameId = 0, prizeId = 0;
+try {
+  prizeId = (await savePrize({ kind: 'drink', title: 'فحص — مشروب', validDays: 3, active: false })).id;
+  const g = await createGame({
+    title: 'فحص البنجو الآليّ', isTest: true,
+    settings: { claimWindowSec: 5, revealDelayMs: 500, countdownSec: 0, joinUntilDraw: 3, maxStrikes: 2, lockSec: 5, autoSeconds: 4 },
+    stages: [{ pattern: 'line', prizeId }, { pattern: 'two_lines', newCard: false, prizeText: 'فحص — هديّة' }, { pattern: 'full', newCard: true }],
+  }, null);
+  gameId = g.id;
+  ok(g.status === 'setup' && g.stages.length === 3 && g.stages[1].newCard === false && g.stages[2].newCard === true, 'لعبة بثلاث مراحل: نفس الورقة ثمّ ورقة جديدة');
+
+  // ── الأبواب والدخول
+  await throws(() => join(gameId, A, { deviceId: 'e2e-dev-A-000000' }), 'CLOSED', 'لا دخول قبل فتح الأبواب');
+  const opened = await hostAction(gameId, 'open');
+  const code = opened.state.host.hallCode;
+  ok(/^\d{4}$/.test(code), `رمز القاعة ${code}`);
+  await throws(() => join(gameId, A, { deviceId: 'e2e-dev-A-000000', code: '0000' === code ? '1111' : '0000' }), 'CODE_WRONG', 'رمز خاطئ مرفوض');
+  await throws(() => join(gameId, A, { deviceId: 'e2e-dev-A-000000' }), 'CODE_REQUIRED', 'بلا رمز مرفوض');
+  await join(gameId, A, { deviceId: 'e2e-dev-A-000000', code });
+  await join(gameId, B, { deviceId: 'e2e-dev-B-000000', code });
+  await throws(() => join(gameId, C, { deviceId: 'e2e-dev-A-000000', code }), 'DEVICE_USED', 'جوّال واحد لحسابين مرفوض');
+  await join(gameId, C, { deviceId: 'e2e-dev-C-000000', code });
+  let live = await liveState(gameId);
+  ok(live.joined === 3 && live.names.length === 3, 'ثلاثة دخلوا، والشاشة ترى أسماءهم الأولى');
+  ok(!JSON.stringify(live).includes(String(A.phone)), 'لا أرقام هواتف في الحالة العامّة');
+
+  // ── التوليد والسحب
+  await throws(() => hostAction(gameId, 'start'), '', 'لا سحب قبل توليد الأوراق');
+  await hostAction(gameId, 'deal');
+  const meA = await meState(gameId, A.playerId), meB = await meState(gameId, B.playerId), meC = await meState(gameId, C.playerId);
+  ok(meA.cards.length === 1 && meB.cards.length === 1 && meC.cards.length === 1, 'ورقة لكلّ داخل');
+  ok(JSON.stringify(meA.cards[0].grid) !== JSON.stringify(meB.cards[0].grid), 'ورقتان مختلفتان');
+  await hostAction(gameId, 'start');
+  live = await liveState(gameId);
+  ok(live.game!.phase === 'drawing' && live.draws.length === 1, 'بدأ السحب برقم أوّل');
+
+  // نرتّب الأرقام بأنفسنا: صفّ A الأوّل وصفّ B الأوّل ظهرا قبل ثوانٍ (لنتحكّم بمن اكتمل ومتى)
+  const gA: number[] = meA.cards[0].grid, gB: number[] = meB.cards[0].grid;
+  const rowA = LINES[0].map(i => gA[i]).filter(Boolean), rowB = LINES[0].map(i => gB[i]).filter(Boolean);
+  const order = Array.from(new Set([...rowA, ...rowB]));
+  await db.execute(sql`DELETE FROM bingo_draws WHERE game_id = ${gameId}`);
+  const t0 = Date.now() - 20_000;
+  for (let i = 0; i < order.length; i++) {
+    await db.execute(sql`INSERT INTO bingo_draws (game_id, deal_no, seq, number, reveal_at) VALUES (${gameId}, 1, ${i + 1}, ${order[i]}, ${new Date(t0 + i * 1000).toISOString()}::timestamptz)`);
+  }
+  const completeA = t0 + (order.indexOf(rowA[rowA.length - 1]) >= 0 ? Math.max(...rowA.map(n => order.indexOf(n))) * 1000 : 0);
+  const completeB = t0 + Math.max(...rowB.map(n => order.indexOf(n))) * 1000;
+
+  // ── ضغطة خاطئة: نمط غير مكتمل
+  const bad: any = await claim(gameId, C.playerId, { cardId: meC.cards[0].id, marks: [], pressAt: Date.now(), rtt: 80 });
+  ok(bad.outcome === 'invalid' && bad.strikes === 1, 'ضغطة بلا نمط مكتمل: خاطئة، والإنذار ١');
+  const bad2: any = await claim(gameId, C.playerId, { cardId: meC.cards[0].id, marks: [], pressAt: Date.now(), rtt: 80 });
+  ok(bad2.outcome === 'invalid' && bad2.lockedUntil, 'الخاطئة الثانية تقفل الزرّ');
+  await throws(() => claim(gameId, C.playerId, { cardId: meC.cards[0].id, marks: [], pressAt: Date.now(), rtt: 80 }), 'LOCKED', 'الزرّ مقفل');
+  ok((await liveState(gameId)).game!.phase === 'drawing', 'الخاطئة لا تفتح نافذة المقارنة');
+
+  // ── الفوز بلحظة الضغط: B يصل أوّلاً، و A ضغط قبله ووصل بعده
+  const now = Date.now();
+  const pressB = Math.max(completeB + 2000, now - 900), pressA = Math.max(completeA + 1500, now - 1600);
+  const rB: any = await claim(gameId, B.playerId, { cardId: meB.cards[0].id, marks: rowB, pressAt: pressB, rtt: 90 });
+  ok(rB.outcome === 'pending' && rB.closesAt > Date.now(), 'أوّل ضغطة صحيحة تفتح نافذة المقارنة');
+  ok((await liveState(gameId)).game!.phase === 'checking', 'السحب متوقّف أثناء المقارنة');
+  await throws(() => hostAction(gameId, 'draw'), '', 'الليدر لا يسحب أثناء المقارنة');
+  await wait(400);
+  const rA: any = await claim(gameId, A.playerId, { cardId: meA.cards[0].id, marks: rowA, pressAt: pressA, rtt: 120 });
+  ok(rA.outcome === 'pending', 'الضغطة الثانية تُجمع في النافذة نفسها');
+  const dup: any = await claim(gameId, A.playerId, { cardId: meA.cards[0].id, marks: rowA, pressAt: pressA, rtt: 120 });
+  ok(dup.dup === true, 'إعادة الإرسال لا تكرّر الضغطة');
+  await wait(6500);
+  live = await liveState(gameId);
+  const hs = await hostState(gameId);
+  const w = hs.host.winners[0];
+  ok(live.game!.phase === 'won', 'حُسمت المرحلة بعد إغلاق النافذة');
+  ok(w?.playerId === A.playerId, `الفائز من ضغط أوّلاً لا من وصل أوّلاً (فاز ${w?.playerId}، والمتوقّع ${A.playerId})`);
+  ok(!!w?.code, `قسيمة صدرت للفائز: ${w?.code}`);
+  const late: any = await claim(gameId, C.playerId, { cardId: meC.cards[0].id, marks: [], pressAt: Date.now(), rtt: 80 }).catch(e => ({ outcome: e.code }));
+  ok(['late', 'LOCKED'].includes(late.outcome), 'ضغطة بعد الحسم لا تُقبل');
+  const meA2 = await meState(gameId, A.playerId);
+  ok(meA2.vouchers.length === 1 && meA2.vouchers[0].title === 'فحص — مشروب', 'القسيمة في حساب الفائز');
+
+  // ── المرحلة الثانية بالورقة نفسها، والسحب التلقائيّ
+  await hostAction(gameId, 'next');
+  live = await liveState(gameId);
+  ok(live.game!.stageIdx === 1 && live.game!.phase === 'drawing' && live.game!.dealNo === 1, 'المرحلة الثانية تكمل بالأوراق والأرقام نفسها');
+  const before = live.draws.length;
+  await hostAction(gameId, 'auto', { on: true });
+  await wait(5600);
+  ok((await liveState(gameId)).draws.length > before, 'السحب التلقائيّ يسحب وحده');
+  await hostAction(gameId, 'auto', { on: false });
+
+  // ── الصرف مرّة واحدة
+  const v = await redeemVoucher(w.code, { id: 0, name: 'فحص آليّ' });
+  ok(!!v.redeemedAt, 'صُرفت القسيمة');
+  await throws(() => redeemVoucher(w.code, { id: 0, name: 'فحص آليّ' }), '', 'لا تُصرف مرّتين');
+  ok(!!(await findVoucher(w.code)).redeemedAt, 'الصرف محفوظ');
+
+  // ── الإنهاء ثمّ الإعادة من الصفر (للتجارب)
+  await hostAction(gameId, 'end');
+  ok((await liveState(gameId)).game!.status === 'ended', 'انتهت اللعبة');
+  await hostAction(gameId, 'reset');
+  live = await liveState(gameId);
+  ok(live.game!.status === 'setup' && live.joined === 0 && live.draws.length === 0, 'الإعادة من الصفر تمسح الداخلين والأرقام');
+} catch (e: any) {
+  fail++; console.error('✗ توقّف الفحص:', e?.message, e?.stack?.split('\n').slice(0, 3).join(' | '));
+} finally {
+  if (gameId) {
+    await db.execute(sql`DELETE FROM club_vouchers WHERE source = 'bingo' AND source_ref = ${gameId} AND is_test = true`);
+    await db.execute(sql`DELETE FROM bingo_games WHERE id = ${gameId}`);
+  }
+  if (prizeId) await db.execute(sql`DELETE FROM bingo_prizes WHERE id = ${prizeId}`);
+  console.log(`\n🎱 e2e-bingo: ${pass} ✓ ${fail ? fail + ' ✗' : ''} — مُسح أثر الفحص`);
+  process.exit(fail ? 1 : 0);
+}

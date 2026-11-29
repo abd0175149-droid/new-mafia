@@ -16,6 +16,7 @@ import { useLoyalty } from '@/hooks/useLoyalty';
 import { LoyaltyHomeBanner } from '@/components/LoyaltyStamps';
 import { GuideHomeBanner } from '@/components/guide/GuideEntries';
 import LaunchEntryCard from '@/components/LaunchEntryCard';
+import BingoEntryCard from '@/components/bingo/BingoEntryCard';
 
 // مجموعة الواتساب ليست حساب أعمال — رابط دعوة عاديّ لا يمسّه إجراء ميتا، فيبقى.
 // 🔴 المجموعةُ العامّة احتياطاً فقط: الخادمُ يقرّر أيَّ مجموعةٍ حسب مدينة
@@ -412,6 +413,8 @@ export default function HomePage() {
       <GuideHomeBanner />
       {/* 🎬 باب ليلة الإطلاق — يوم الإطلاق وحده (وللأدمن دائماً للتجربة) */}
       <LaunchEntryCard />
+      {/* 🎱 باب البنجو — حين تكون لعبة مفتوحة، ولمن فُتح له البنجو (المفتاح، أو حساب مرتبط بأدمن) */}
+      <BingoEntryCard />
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}

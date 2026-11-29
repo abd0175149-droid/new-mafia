@@ -34,7 +34,12 @@ export default function LoginPage() {
   //    وشرطٌ واحدٌ يغطّي المداخل الأربعة: الدخول · التسجيل · تغيير كلمة المرور
   //    الإجباريّ · متابعة المكافأة الترحيبيّة — كلُّها تنتهي بـsetPlayer.
   useEffect(() => {
-    if (!isLoading && player) router.replace('/player/home');
+    if (!isLoading && player) {
+      // 🎱 ?next= يعيد اللاعب إلى حيث جاء (البنجو) — مسارٌ داخليّ فقط، لا روابط خارجيّة
+      let next = '/player/home';
+      try { const n = new URLSearchParams(window.location.search).get('next') || ''; if (/^\/(bingo|player)(\/|\?|$)/.test(n)) next = n; } catch { /* الرئيسيّة */ }
+      router.replace(next);
+    }
   }, [player, isLoading, router]);
 
   const handleLogin = async () => {

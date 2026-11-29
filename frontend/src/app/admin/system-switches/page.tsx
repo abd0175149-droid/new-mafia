@@ -223,6 +223,18 @@ const SWITCHES: SwitchDef[] = [
       </>;
     },
   },
+  {
+    // 🎱 البنجو في واجهة اللاعب (قرار المالك 2026-11-29): لا يراه إلّا الحسابات المرتبطة بأدمن حتّى يُفتح للجميع من هنا
+    key: 'bingo', getPath: '/api/bingo/flag/admin', putPath: '/api/bingo/flag',
+    title: 'البنجو للاعبين',
+    hint: s => (s.enabled
+      ? 'يعمل للجميع — بطاقة البنجو في رئيسيّة التطبيق، وصفحة /bingo لكلّ لاعب'
+      : 'للتجربة فقط — لا يراه إلّا حسابات اللاعبين المرتبطة بأدمن'),
+    extra: s => <>
+      <span className="dash-sw-meta"><Badge tone="info">حسابات أدمن مرتبطة <N>{s.preview ?? 0}</N></Badge></span>
+      <span className="dash-sw-more">شاشة القاعة وجوّال الليدر لا يتأثّران بهذا المفتاح. الألعاب والجوائز والقسائم من «البنجو» في قائمة الألعاب.</span>
+    </>,
+  },
 ];
 
 export default function SystemSwitchesPage() {
