@@ -356,6 +356,8 @@ export async function join(gameId: number, player: { playerId: number; name?: st
   // الوجود في المكان: الموقع إن كانت اللعبة مربوطة بفعاليّة، وإلّا رمز القاعة الظاهر على الشاشة
   let via = 'code';
   const pre = await getGame(gameId); if (!pre) throw err('اللعبة غير موجودة', 404);
+  // الأبواب أوّلاً: قبل فتحها لا رمز على الشاشة، فلا معنى لطلبه
+  if (!['doors', 'live'].includes(pre.status)) throw err(pre.status === 'setup' ? 'الأبواب لم تُفتح بعد' : 'انتهت اللعبة', 400, 'CLOSED');
   if (pre.settings.requireCode && !preview) {
     let ok = false;
     if (input.fix && pre.activity_id) {
