@@ -99,3 +99,15 @@
 .bnhost .lk-tue header b{ color: #E7CD86 !important; }
 .bnhost .lk-tue .lk-sec,.bnhost .lk-tue .lk-big{ background: #1C1712; border-color: rgba(201,162,74,.28); }
 @media (prefers-reduced-motion: reduce){.bnhost .lk-chip.new,.bnhost .lk-big b.new,.bnhost .lk-spin,.bnhost .lk-sheet section,.bnhost .lk-hold:active i{ animation: none; transition: none; }}.bnhost{ --nav-h: 0px; }
+/* ورقة الفائز: بحجم ورقة لا بعرض الشاشة (كانت تملأ الشاشة على الحاسوب) */
+.bnhost .lk-wcard{ margin: 0 auto; width: 100%; max-width: 280px; display: flex; flex-direction: column; gap: 8px; }
+.bnhost .lk-wcard .lk-card{ padding: 8px; border-radius: 14px; background: #0b0a08; border: 1px solid #2a241c; gap: 4px; }
+.bnhost .lk-wcard .lk-card b{ font-size: 14px; padding-bottom: 2px; }
+.bnhost .lk-wcard .lk-card i{ font-size: 14px; border-radius: 7px; background: #0e0c0a; color: #4d463b; border-color: #1d1914; }
+.bnhost .lk-wcard .lk-card i.on{ background: #16130f; color: #cfc6b4; border-color: #3a3226; box-shadow: inset 0 -3px 0 -1px rgba(197,160,89,.45); }
+.bnhost .lk-wcard .lk-card i.w{ outline: 0; background: radial-gradient(circle at 50% 38%, #ecd398, #C5A059 60%, #8a6a2a); color: #110d08; border-color: #ecd398; font-weight: 800; }
+.bnhost .lk-wcard figcaption{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12px; color: #9a8f7e; }
+.bnhost .lk-wcard figcaption span{ display: inline-flex; align-items: center; gap: 5px; }
+.bnhost .lk-wcard figcaption i{ width: 12px; height: 12px; border-radius: 3px; display: inline-block; background: #16130f; border: 1px solid #3a3226; }
+.bnhost .lk-wcard figcaption i.w{ background: #C5A059; border-color: #ecd398; }
+.bnhost .lk-wcard figcaption b{ margin-inline-start: auto; color: #C5A059; font-variant-numeric: tabular-nums; }

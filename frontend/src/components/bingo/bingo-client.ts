@@ -78,12 +78,14 @@ export const monoNow = mono;
 
 // ── أنماط الفوز (للأيقونات الصغيرة) ─────────────────────
 const ROWS = [0, 1, 2, 3, 4].map(r => [0, 1, 2, 3, 4].map(c => r * 5 + c));
+const COLS = [0, 1, 2, 3, 4].map(c => [0, 1, 2, 3, 4].map(r => r * 5 + c));
+// الخطّ في البنجو عمودٌ رأسيّ فقط (قرار المالك 2026-11-30)
 export const PATTERN_ICON: Record<string, number[]> = {
-  line: ROWS[2], two_lines: [...ROWS[1], ...ROWS[3]], corners: [0, 4, 20, 24],
+  line: COLS[1], two_lines: [...COLS[1], ...COLS[3]], corners: [0, 4, 20, 24],
   x: [0, 6, 12, 18, 24, 4, 8, 16, 20], frame: [...ROWS[0], ...ROWS[4], 5, 10, 15, 9, 14, 19], full: Array.from({ length: 25 }, (_, i) => i),
 };
 export const PATTERN_HINT: Record<string, string> = {
-  line: 'أيّ صفّ أو عمود أو قطر', two_lines: 'أيّ خطّين في الورقة نفسها', corners: 'الخانات الأربع في الأطراف',
+  line: 'أيّ عمود كامل من أعلى الورقة إلى أسفلها', two_lines: 'أيّ عمودين كاملين في الورقة نفسها', corners: 'الخانات الأربع في الأطراف',
   x: 'القطران معاً', frame: 'الحافّة كلّها', full: 'كلّ خانات الورقة',
 };
 export const PRIZE_ICON: Record<string, string> = { entry: '🎟️', drink: '🥤', discount: '💸', gift: '🎁' };

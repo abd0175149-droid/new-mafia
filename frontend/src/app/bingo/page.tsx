@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import BingoCard, { localComplete, type CardView } from '@/components/bingo/BingoCard';
+import BingoOffers, { type Offers } from '@/components/bingo/BingoOffers';
 import { useBingoLive } from '@/components/bingo/useBingoLive';
 import {
   api, ApiError, AR, LET, PATTERN_HINT, PATTERN_ICON, PRIZE_ICON, clockInfo, deviceId, playerToken, serverNow, syncClock,
@@ -16,6 +17,7 @@ interface Me {
   gameId: number | null; joined?: boolean; name?: string; strikes?: number; lockedUntil?: number | null; waitNext?: boolean; nextFreshStage?: number | null;
   cards?: (CardView & { slot: number })[]; claims?: { id: number; stage: number; deal: number; outcome: string; reason: string; valid: boolean; pressAt: number; cardId: number }[];
   vouchers?: { code: string; kind: string; title: string; detail: string; sponsor: string; expiresAt: number | null; redeemedAt: number | null }[];
+  offers?: Offers | null;
 }
 type Overlay = null | { k: 'pending'; closesAt: number } | { k: 'invalid'; reason: string; strikes: number; max: number; lockedUntil: number | null } | { k: 'late' } | { k: 'err'; msg: string };
 
@@ -56,6 +58,18 @@ export default function BingoPlayerPage() {
   useEffect(() => { loadMe(); }, [loadMe, g?.seq, g?.id]);
 
   const flash = (t: string) => { setToast(t); setTimeout(() => setToast(''), 2400); };
+
+  // حركة التوزيع مرّة واحدة لكلّ ورقة في هذا الجهاز (لا تتكرّر مع كلّ تحديث)
+  const dealt = useRef<Map<number, boolean>>(new Map());
+  const firstSight = (cardId: number) => {
+    const m = dealt.current;
+    if (!m.has(cardId)) {
+      let fresh = true;
+      try { const k = `bingo:dealt:${g?.id}:${g?.run}:${cardId}`; if (sessionStorage.getItem(k)) fresh = false; else sessionStorage.setItem(k, '1'); } catch { /* بلا ذاكرة: نحرّك */ }
+      m.set(cardId, fresh);
+    }
+    return m.get(cardId)!;
+  };
 
   // ── التعليم: محفوظ في الجوّال لكلّ ورقة
   const markKey = (cardId: number) => `bingo:m:${g?.id}:${g?.run}:${cardId}`;
@@ -174,6 +188,14 @@ export default function BingoPlayerPage() {
 
   if (g.status === 'ended') return shell(<Ended />, 'انتهت اللعبة');
 
+  // قبل التوزيع: يختار ورقته من الأوراق المقترحة (في «الأبواب» وقبل كلّ مرحلة بورقة جديدة)
+  if (me.offers && ['doors', 'between'].includes(g.phase)) {
+    const nextLabel = g.phase === 'between' ? stage?.label : g.stages[0]?.label;
+    return shell(<><BingoOffers key={`${g.id}:${g.run}:${me.offers.deal}`} gameId={g.id} run={g.run} offers={me.offers} onError={flash} />
+      <div className="bn-chip g" style={{ alignSelf: 'center' }}>دخل {AR(s.joined)}</div><Vouchers /></>,
+      `${g.phase === 'between' ? `المرحلة ${AR(g.stageIdx + 1)} بورقة جديدة` : 'المرحلة الأولى'}${nextLabel ? ` — ${nextLabel}` : ''}`);
+  }
+
   // دخل ولا ورقة بعد
   if (!cards.length) {
     const sub = g.phase === 'doors' ? 'دخلت الغرفة' : me.waitNext ? 'تدخل مع المرحلة التالية' : 'بانتظار الأوراق';
@@ -211,7 +233,8 @@ export default function BingoPlayerPage() {
     {g.phase === 'between' && <div className="bn-tip">المرحلة التالية بورقة جديدة، تصلك بعد قليل.</div>}
     {cards.map(c => (
       <BingoCard key={c.id} card={c} marks={marksOf(c.id)} shownAt={shownAt} now={now} glowSec={g.settings.glowDelaySec}
-        onToggle={n => toggle(c.id, n)} winCells={g.phase === 'won' && iWon ? (doneCells(c) || null) : null} small={cards.length > 1} />
+        onToggle={n => toggle(c.id, n)} winCells={g.phase === 'won' && iWon ? (doneCells(c) || null) : null} small={cards.length > 1}
+        deal={firstSight(c.id)} />
     ))}
     <button type="button" className={`bn-claim ${readyCard && canPress ? 'ready' : ''}`} disabled={!canPress}
       onPointerDown={onPressStart} onClick={doClaim}>

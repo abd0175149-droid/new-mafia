@@ -13,7 +13,7 @@ import { authenticatePlayer, verifyPlayerToken } from '../middleware/player-auth
 import { rateLimit } from '../middleware/rate-limit.js';
 import { getDB } from '../config/db.js';
 import {
-  BINGO_FLAG, BingoError, bingoAccess, liveState, meState, join, claim, hostAction, hostState, currentGameId,
+  BINGO_FLAG, BingoError, bingoAccess, liveState, meState, join, claim, pickOffer, hostAction, hostState, currentGameId,
   listGames, gameDetail, createGame, updateGame, deleteGame, listPrizes, savePrize, myVouchers, findVoucher, redeemVoucher,
   type HostAction,
 } from '../services/bingo.service.js';
@@ -92,6 +92,15 @@ router.post('/claim', claimLimit, authenticatePlayer, gate, async (req: Request,
       rtt: Number(req.body?.rtt), offset: Number(req.body?.offset), deviceId: typeof req.body?.deviceId === 'string' ? req.body.deviceId.slice(0, 64) : undefined,
     })) });
   } catch (e) { fail(res, e); }
+});
+
+// تصفّح الأوراق الأربع واعتماد واحدة قبل التوزيع (التصفّح يُرسل بعد توقّف السحب، فالحدّ واسع)
+const pickLimit = rateLimit({ windowMs: 60_000, max: 3000, keyPrefix: 'bingo-pick', identity: req => String(verifyPlayerToken(String(req.headers.authorization || '').slice(7))?.playerId || ''), identityMax: 120 });
+router.post('/pick', pickLimit, authenticatePlayer, gate, async (req: Request, res: Response) => {
+  noStore(res);
+  const id = gid(req.body?.gameId);
+  if (!id) return res.status(400).json({ error: 'اللعبة غير محدّدة' });
+  try { res.json({ success: true, ...(await pickOffer(id, pidOf(req), Number(req.body?.idx), req.body?.final === true)) }); } catch (e) { fail(res, e); }
 });
 
 router.get('/vouchers/me', authenticatePlayer, gate, async (req: Request, res: Response) => {

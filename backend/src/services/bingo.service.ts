@@ -18,7 +18,7 @@ import { sql } from 'drizzle-orm';
 import { getDB } from '../config/db.js';
 import { flagOn } from './feature-flags.js';
 import {
-  newGrid, gridKey, nextNumber, completion, effectivePress, rankClaims, voucherCode, hallCode, runId,
+  newGrid, gridKey, validGrid, nextNumber, offerGrids, completion, effectivePress, rankClaims, voucherCode, hallCode, runId,
   cleanSettings, cleanStages, PATTERN_LABEL, type BingoSettings, type Stage, type Pattern,
 } from './bingo-rules.js';
 
@@ -55,6 +55,13 @@ export async function ensureBingoTables(db: any) {
     player_id INTEGER NOT NULL, slot INTEGER NOT NULL DEFAULT 1, no INTEGER NOT NULL, grid JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (game_id, deal_no, player_id, slot), UNIQUE (game_id, deal_no, no))`);
+  // الأوراق المقترحة قبل التوزيع (قرار المالك 2026-11-30): أربع يتصفّحها اللاعب ويختار واحدة،
+  // ومن لم يختر حين يضغط الليدر «ولّد الأوراق» تُعتمد له الورقة الظاهرة أمامه (shown_idx).
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS bingo_offers (
+    game_id INTEGER NOT NULL REFERENCES bingo_games(id) ON DELETE CASCADE, deal_no INTEGER NOT NULL, player_id INTEGER NOT NULL,
+    grids JSONB NOT NULL, shown_idx INTEGER NOT NULL DEFAULT 0, picked BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (game_id, deal_no, player_id))`);
   await db.execute(sql`CREATE TABLE IF NOT EXISTS bingo_draws (
     game_id INTEGER NOT NULL REFERENCES bingo_games(id) ON DELETE CASCADE, deal_no INTEGER NOT NULL, seq INTEGER NOT NULL,
     number INTEGER NOT NULL, reveal_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -326,10 +333,39 @@ export async function meState(gameId: number, playerId: number) {
       }));
   const waitNext = !!p && !cards.length && ['drawing', 'checking', 'won'].includes(g.phase);
   const nextFresh = g.stages.findIndex((s, i) => i > g.stage_idx && s.newCard);
+  const offers = p ? await offersFor(db, g, playerId) : null;
   return {
     joined: !!p, name: p?.name || null, waitNext, nextFreshStage: nextFresh >= 0 ? nextFresh : null, strikes: p?.strikes ?? 0, lockedUntil: ms(p?.locked_until),
-    cards: cards.map(c => ({ id: c.id, no: c.no, grid: c.grid, slot: c.slot })), claims, vouchers, now: Date.now(),
+    cards: cards.map(c => ({ id: c.id, no: c.no, grid: c.grid, slot: c.slot })), claims, vouchers, offers, now: Date.now(),
   };
+}
+
+/** الأوراق المقترحة للتوزيع القادم: تُعرض في «الأبواب» وبين المراحل بورقة جديدة فقط (قبل ظهور أيّ رقم من التوزيع القادم) */
+const offerOpen = (g: Game) => g.status !== 'ended' && ['doors', 'between'].includes(g.phase) && g.settings.cardChoices > 1;
+async function offersFor(db: any, g: Game, playerId: number) {
+  if (!offerOpen(g)) return null;
+  const deal = g.deal_no + 1;
+  let [o] = rows(await db.execute(sql`SELECT grids, shown_idx, picked FROM bingo_offers WHERE game_id = ${g.id} AND deal_no = ${deal} AND player_id = ${playerId}`));
+  if (!o) {
+    await db.execute(sql`INSERT INTO bingo_offers (game_id, deal_no, player_id, grids)
+      VALUES (${g.id}, ${deal}, ${playerId}, ${JSON.stringify(offerGrids(g.settings.cardChoices))}::jsonb) ON CONFLICT DO NOTHING`);
+    [o] = rows(await db.execute(sql`SELECT grids, shown_idx, picked FROM bingo_offers WHERE game_id = ${g.id} AND deal_no = ${deal} AND player_id = ${playerId}`));
+  }
+  return o ? { deal, grids: o.grids as number[][], shown: o.shown_idx, picked: o.picked } : null;
+}
+
+/** اللاعب يتصفّح الأوراق (final=false: الظاهرة أمامه الآن) أو يعتمد واحدة (final=true). يغيّرها حتّى يوزّع الليدر */
+export async function pickOffer(gameId: number, playerId: number, idx: number, final: boolean) {
+  const db = getDB(); if (!db) throw err('قاعدة البيانات غير متاحة', 503);
+  const g = await getGame(gameId); if (!g) throw err('اللعبة غير موجودة', 404);
+  if (!offerOpen(g)) throw err('وُزّعت الأوراق', 400, 'DEALT');
+  const i = Math.trunc(Number(idx));
+  if (!Number.isInteger(i) || i < 0 || i >= g.settings.cardChoices) throw err('ورقة غير معروفة');
+  // بعد الاعتماد يبقى الاعتماد كما هو مهما تصفّح، حتّى يعتمد ورقة أخرى
+  await db.execute(sql`UPDATE bingo_offers SET shown_idx = ${i}, picked = picked OR ${!!final}, updated_at = now()
+    WHERE game_id = ${gameId} AND deal_no = ${g.deal_no + 1} AND player_id = ${playerId} AND (${!!final} OR NOT picked)
+      AND jsonb_array_length(grids) > ${i}`);
+  return { ok: true };
 }
 
 /** يولّد أوراق لاعبٍ واحد للمرحلة الحاليّة (داخل معاملة) */
@@ -338,8 +374,12 @@ async function dealFor(t: any, g: Game, playerId: number) {
   const taken = new Set(rows(await t.execute(sql`SELECT grid FROM bingo_cards WHERE game_id = ${g.id} AND deal_no = ${g.deal_no}`)).map(r => gridKey(r.grid)));
   const [mx] = rows(await t.execute(sql`SELECT COALESCE(MAX(no), 0)::int AS m FROM bingo_cards WHERE game_id = ${g.id} AND deal_no = ${g.deal_no}`));
   let no = mx?.m ?? 0;
+  // الورقة الأولى من اختياره (أو الظاهرة أمامه)، إن عُرضت عليه أوراق لهذا التوزيع
+  const [o] = rows(await t.execute(sql`SELECT grids, shown_idx FROM bingo_offers WHERE game_id = ${g.id} AND deal_no = ${g.deal_no} AND player_id = ${playerId}`));
+  const chosen: number[] | null = o && Array.isArray(o.grids) ? (o.grids[o.shown_idx] ?? o.grids[0] ?? null) : null;
   for (let slot = have.length + 1; slot <= g.settings.cardsPerPlayer; slot++) {
-    let grid = newGrid(); for (let k = 0; k < 20 && taken.has(gridKey(grid)); k++) grid = newGrid();
+    let grid = slot === 1 && chosen && validGrid(chosen) && !taken.has(gridKey(chosen)) ? chosen : newGrid();
+    for (let k = 0; k < 20 && taken.has(gridKey(grid)); k++) grid = newGrid();
     taken.add(gridKey(grid)); no++;
     await t.execute(sql`INSERT INTO bingo_cards (game_id, deal_no, player_id, slot, no, grid)
       VALUES (${g.id}, ${g.deal_no}, ${playerId}, ${slot}, ${no}, ${JSON.stringify(grid)}::jsonb) ON CONFLICT DO NOTHING`);
@@ -566,7 +606,7 @@ export async function hostAction(gameId: number, action: HostAction, body: any =
       case 'reset': {
         // للتجارب: يمسح اللاعبين والأوراق والسحب والضغطات والفائزين، ويلغي قسائم اللعبة غير المصروفة
         await t.execute(sql`UPDATE club_vouchers SET cancelled_at = now() WHERE source = 'bingo' AND source_ref = ${gameId} AND redeemed_at IS NULL AND cancelled_at IS NULL`);
-        for (const tb of ['bingo_winners', 'bingo_claims', 'bingo_draws', 'bingo_cards', 'bingo_players'])
+        for (const tb of ['bingo_winners', 'bingo_claims', 'bingo_draws', 'bingo_cards', 'bingo_offers', 'bingo_players'])
           await t.execute(sql`DELETE FROM ${sql.raw(tb)} WHERE game_id = ${gameId}`);
         await t.execute(sql`UPDATE bingo_games SET status = 'setup', phase = 'setup', phase_at = now(), stage_idx = 0, deal_no = 0, auto = false,
           next_auto_at = NULL, window_closes_at = NULL, hall_code = NULL, opened_at = NULL, started_at = NULL, ended_at = NULL,
@@ -606,9 +646,12 @@ export async function hostState(gameId: number) {
   if (!live.game) throw err('اللعبة غير موجودة', 404);
   const g = (await getGame(gameId))!;
   const players = rows(await db.execute(sql`SELECT b.player_id, b.name, b.phone_tail, b.via, b.joined_at, b.strikes, b.locked_until,
-      (SELECT COUNT(*)::int FROM bingo_cards c WHERE c.game_id = b.game_id AND c.player_id = b.player_id AND c.deal_no = ${g.deal_no}) AS cards
+      (SELECT COUNT(*)::int FROM bingo_cards c WHERE c.game_id = b.game_id AND c.player_id = b.player_id AND c.deal_no = ${g.deal_no}) AS cards,
+      (SELECT o.picked FROM bingo_offers o WHERE o.game_id = b.game_id AND o.player_id = b.player_id AND o.deal_no = ${g.deal_no + 1}) AS picked
     FROM bingo_players b WHERE b.game_id = ${gameId} ORDER BY b.joined_at`)).map(p => ({
       playerId: p.player_id, name: p.name, tail: p.phone_tail, via: p.via, joinedAt: ms(p.joined_at), strikes: p.strikes, lockedUntil: ms(p.locked_until), cards: p.cards,
+      // اختيار الورقة للتوزيع القادم: true اعتمد، false يتصفّح (تُعتمد الظاهرة أمامه)، null لم يفتح الأوراق
+      picked: offerOpen(g) ? (p.picked ?? null) : null,
     }));
   const claims = rows(await db.execute(sql`SELECT cl.id, cl.stage_idx, cl.deal_no, cl.player_id, b.name, b.phone_tail, c.no, cl.press_at, cl.arrived_at, cl.complete_at,
       cl.clamped, cl.rtt_ms, cl.valid, cl.reason, cl.outcome
@@ -623,7 +666,7 @@ export async function hostState(gameId: number) {
     FROM bingo_winners w JOIN bingo_players b ON b.game_id = w.game_id AND b.player_id = w.player_id
     LEFT JOIN bingo_cards c ON c.id = w.card_id LEFT JOIN club_vouchers v ON v.id = w.voucher_id
     WHERE w.game_id = ${gameId} ORDER BY w.stage_idx`)).map(w => ({ stage: w.stage_idx, playerId: w.player_id, name: w.name, tail: w.phone_tail, cardNo: w.no, prize: w.prize, code: w.code }));
-  return { ...live, host: { players, claims, winners, settings: g.settings, hallCode: g.hall_code, activityId: g.activity_id } };
+  return { ...live, host: { players, claims, winners, settings: g.settings, hallCode: g.hall_code, activityId: g.activity_id, choosing: offerOpen(g) } };
 }
 
 // ── المؤقّتات: إغلاق النوافذ والسحب التلقائيّ ─────────────

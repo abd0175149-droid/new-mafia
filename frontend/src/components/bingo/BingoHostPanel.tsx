@@ -19,10 +19,14 @@ function Mini({ drawn }: { drawn: number[] }) {
   return <div className="lk-mini">{[0, 1, 2, 3, 4].map(r => <div className="r" key={r}><b>{'BINGO'[r]}</b>
     {Array.from({ length: 15 }, (_, c) => { const n = r * 15 + c + 1; return <i key={n} className={`${set.has(n) ? 'on' : ''} ${n === last ? 'last' : ''}`}>{n}</i>; })}</div>)}</div>;
 }
-function WCard({ grid, cells, drawn }: { grid: number[]; cells: number[]; drawn: number[] }) {
+// ورقة الفائز بحجم معقول: خانات النمط الفائز ذهبيّة، وباقي الأرقام المسحوبة منقّطة، وغير المسحوبة باهتة
+function WCard({ grid, cells, drawn, no }: { grid: number[]; cells: number[]; drawn: number[]; no?: number }) {
   const set = new Set(drawn), w = new Set(cells || []);
-  return <div className="lk-card">{'BINGO'.split('').map(l => <b key={l}>{l}</b>)}
-    {grid.map((n, i) => n === 0 ? <i key={i} className={`on ${w.has(i) ? 'w' : ''}`}>✦</i> : <i key={i} className={`${set.has(n) ? 'on' : ''} ${w.has(i) ? 'w' : ''}`}>{n}</i>)}</div>;
+  return <figure className="lk-wcard">
+    <div className="lk-card">{'BINGO'.split('').map(l => <b key={l}>{l}</b>)}
+      {grid.map((n, i) => <i key={i} className={w.has(i) ? 'w' : n === 0 || set.has(n) ? 'on' : ''}>{n === 0 ? '✦' : n}</i>)}</div>
+    <figcaption><span><i className="w" />النمط الفائز</span><span><i className="on" />سُحب ولم يدخل النمط</span>{no ? <b dir="ltr">#{String(no).padStart(2, '0')}</b> : null}</figcaption>
+  </figure>;
 }
 function Hold({ label, onDone }: { label: string; onDone: () => void }) {
   const [p, setP] = useState(0); const t = useRef<any>(null);
@@ -85,6 +89,11 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
   const steps = g.phase === 'setup' || g.phase === 'doors' ? 0 : g.status === 'ended' ? 2 : 1;
   const prize = (x: any) => x?.prize ? `${PRIZE_ICON[x.prize.kind] || '🎁'} ${x.prize.title}` : 'بلا جائزة';
   const nextStage = g.stages[g.stageIdx + 1];
+  // اختيار الورقة قبل التوزيع: ✓ اعتمد، … يتصفّح (تُعتمد الظاهرة أمامه)
+  const pickedN = (h.players || []).filter((p: any) => p.picked === true).length;
+  const playerChips = <div className="lk-chips">{h.players.length ? h.players.map((p: any) => <span key={p.playerId} className={`lk-chip ${p.picked === true ? 'ok' : ''}`}>
+    {h.choosing ? (p.picked === true ? '✓ ' : '… ') : ''}{p.name}{p.via === 'preview' ? ' · تجربة' : p.via === 'geo' ? ' 📍' : ''}</span>) : <span className="lk-hint">بانتظار أوّل الداخلين…</span>}</div>;
+  const pickHint = <p className="lk-hint">كلّ لاعب يختار ورقته من {AR(h.settings.cardChoices || 4)}. ✓ اعتمد ورقته، و… ما زال يتصفّح: حين تضغط التوليد تُعتمد له الورقة الظاهرة أمامه.</p>;
 
   let title = g.title, meta = `المرحلة ${g.stageIdx + 1} من ${g.stages.length} · ${stage?.label || ''}`;
   let body: React.ReactNode = null, pri: [string, string, string, boolean?] | null = null, sec2: [string, string] | null = null;
@@ -112,13 +121,16 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
       break;
     case 'doors':
       title = `${g.title} · الدخول مفتوح`; meta = `رمز القاعة ${h.hallCode || '—'}`;
-      body = <><div className="lk-stats"><div className="lk-stat on"><b>{st.joined}</b><small>دخلوا</small></div><div className="lk-stat"><b dir="ltr">{h.hallCode || '—'}</b><small>رمز القاعة</small></div></div>
-        {sec('من دخل', <div className="lk-chips">{h.players.length ? h.players.map((p: any) => <span key={p.playerId} className="lk-chip ok">{p.name}{p.via === 'preview' ? ' · تجربة' : p.via === 'geo' ? ' 📍' : ''}</span>) : <span className="lk-hint">بانتظار أوّل الداخلين…</span>}</div>)}{ladder}</>;
+      body = <><div className="lk-stats"><div className="lk-stat on"><b>{st.joined}</b><small>دخلوا</small></div>
+        {h.choosing && <div className="lk-stat"><b>{pickedN}</b><small>اعتمدوا ورقة</small></div>}
+        <div className="lk-stat"><b dir="ltr">{h.hallCode || '—'}</b><small>رمز القاعة</small></div></div>
+        {sec('من دخل', <>{playerChips}{h.choosing && pickHint}</>)}{ladder}</>;
       pri = [`ولّد أوراق المرحلة ${AR(1)}`, `${AR(st.joined)} داخلاً`, 'deal', st.joined === 0];
       break;
     case 'between':
       title = `${g.title} · المرحلة ${g.stageIdx + 1}`;
-      body = <>{ladder}{sec('التالية بورقة جديدة', <p className="lk-hint">تُولَّد أوراق جديدة لكلّ الداخلين ({AR(st.joined)})، ويبدأ السحب من الصفر.</p>)}</>;
+      body = <>{h.choosing && <div className="lk-stats"><div className="lk-stat on"><b>{st.joined}</b><small>داخلون</small></div><div className="lk-stat"><b>{pickedN}</b><small>اعتمدوا ورقة</small></div></div>}
+        {ladder}{sec('التالية بورقة جديدة', <><p className="lk-hint">تُولَّد أوراق جديدة لكلّ الداخلين ({AR(st.joined)})، ويبدأ السحب من الصفر.</p>{h.choosing && <>{playerChips}{pickHint}</>}</>)}</>;
       pri = [`ولّد أوراق المرحلة ${AR(g.stageIdx + 1)}`, stage?.label || '', 'deal'];
       break;
     case 'ready':
@@ -155,7 +167,7 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
       const race = stageClaims.filter(c => c.valid).sort((a, b) => a.pressAt - b.pressAt);
       title = `${g.title} · فائز`; meta = `${stage?.label} · ${prize(stage)}`;
       body = <>{sec(`فاز ${w?.name || ''}`, <>
-        {lw?.grid && <WCard grid={lw.grid} cells={lw.cells} drawn={shown} />}
+        {lw?.grid && <WCard grid={lw.grid} cells={lw.cells} drawn={shown} no={lw.cardNo} />}
         <div className="lk-kv"><span>الحساب</span><b>{w?.name} <span className="ltr">…{w?.tail}</span></b></div>
         <div className="lk-kv"><span>الورقة</span><b>#{String(w?.cardNo || '').padStart(2, '0')}</b></div>
         {lw?.afterMs != null && <div className="lk-kv"><span>ضغط بعد اكتمال ورقته</span><b>{(lw.afterMs / 1000).toFixed(1)} ث</b></div>}
@@ -178,7 +190,7 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
           {g.isTest && <span className="rounded-xl border px-2 py-0.5 text-[12px] font-bold text-[#E39A5B] border-[#5a3a1c]">تجربة</span>}
           <span className="rounded-xl border px-2 py-0.5 text-[13px] font-bold tabular-nums text-[#9a8f7e] border-[#2a241c]">👥 {st.joined}</span>
         </header>
-        <main className="cockpit-body flex-1 overflow-y-auto px-3 pt-2.5 pb-4 flex flex-col gap-2.5">
+        <main className="cockpit-body flex-1 overflow-y-auto px-3 pt-2.5 pb-4 flex flex-col gap-2.5 w-full max-w-[720px] mx-auto">
           <nav aria-label="خطوات الليلة" className="grid grid-cols-3 gap-1.5">{['الأبواب', 'المراحل', 'الختام'].map((t, k) => (
             <div key={t} className="flex flex-col gap-1 text-right"><i className={`block h-1 rounded ${k <= steps ? 'bg-[#C5A059]' : 'bg-[#2a241c]'}`} /><span className={`text-[12.5px] font-bold whitespace-nowrap ${k === steps ? 'text-[#C5A059]' : 'text-[#9a8f7e]'}`}>{k + 1} {t}</span></div>))}</nav>
           {err && <p className="lk-hint" role="alert" style={{ color: '#f0a3a6' }}>{err}</p>}

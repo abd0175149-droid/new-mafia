@@ -64,7 +64,7 @@ function GameEditor({ game, prizes, patterns, defaults, onSaved, onClose }: { ga
         <Setting title="مظهر شاشة القاعة" hint="ألوان النادي، أو ألوان ليلة الإطلاق"><Seg value={theme} onChange={setTheme} options={[['club', 'النادي'], ['launch', 'ليلة الإطلاق']] as const} label="المظهر" /></Setting>
 
         <h3 style={{ margin: '6px 0 0', fontSize: 16 }}>المراحل والجوائز</h3>
-        <p className="dash-sw-more" style={{ margin: 0 }}>تُلعب بالترتيب. لكلّ مرحلة نمطها وجائزتها. «ورقة جديدة» تولّد أوراقاً جديدة ويبدأ السحب من الصفر، و«بالورقة نفسها» تكمل على الأوراق والأرقام نفسها (مثل: خطّ ← خطّان ← ورقة كاملة).</p>
+        <p className="dash-sw-more" style={{ margin: 0 }}>تُلعب بالترتيب. لكلّ مرحلة نمطها وجائزتها. «ورقة جديدة» تولّد أوراقاً جديدة ويبدأ السحب من الصفر، و«بالورقة نفسها» تكمل على الأوراق والأرقام نفسها (مثل: عمود ← عمودان ← ورقة كاملة).</p>
         {stages.map((s, i) => {
           const done = locked && i <= cur;
           return (
@@ -102,6 +102,7 @@ function GameEditor({ game, prizes, patterns, defaults, onSaved, onClose }: { ga
           <Field label="ضغطات خاطئة قبل القفل" htmlFor="bs-maxStrikes">{num('maxStrikes', 1, 10)}</Field>
           <Field label="مدّة القفل (ث)" htmlFor="bs-lockSec">{num('lockSec', 0, 600)}</Field>
           <Field label="أوراق لكلّ لاعب" htmlFor="bs-cardsPerPlayer">{num('cardsPerPlayer', 1, 3)}</Field>
+          <Field label="أوراق يختار منها اللاعب" htmlFor="bs-cardChoices" hint="يتصفّحها بالسحب ويعتمد واحدة قبل التوزيع. ١ = بلا اختيار">{num('cardChoices', 1, 6)}</Field>
           <Field label="العدّ قبل أوّل رقم (ث)" htmlFor="bs-countdownSec">{num('countdownSec', 0, 10)}</Field>
           <Field label="ظهور الرقم بعد السحب (مللي ث)" htmlFor="bs-revealDelayMs" hint="ليصل كلّ الأجهزة قبل لحظة ظهوره">{num('revealDelayMs', 500, 4000)}</Field>
         </div>

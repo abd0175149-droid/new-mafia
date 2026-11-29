@@ -4,7 +4,7 @@ import 'dotenv/config';
 import { sql } from 'drizzle-orm';
 import { connectDB } from '../config/db.js';
 import {
-  ensureBingoTables, startBingoTicker, createGame, hostAction, join, claim, meState, liveState, hostState,
+  ensureBingoTables, startBingoTicker, createGame, hostAction, join, claim, meState, liveState, hostState, pickOffer,
   savePrize, redeemVoucher, findVoucher, BingoError,
 } from '../services/bingo.service.js';
 import { LINES } from '../services/bingo-rules.js';
@@ -51,11 +51,28 @@ try {
   ok(live.joined === 3 && live.names.length === 3, 'ثلاثة دخلوا، والشاشة ترى أسماءهم الأولى');
   ok(!JSON.stringify(live).includes(String(A.phone)), 'لا أرقام هواتف في الحالة العامّة');
 
+  // ── اختيار الورقة من أربع (قرار المالك 2026-11-30)
+  const oA = (await meState(gameId, A.playerId)).offers!, oB = (await meState(gameId, B.playerId)).offers!, oC = (await meState(gameId, C.playerId)).offers!;
+  ok(oA?.grids.length === 4 && oA.deal === 1 && !oA.picked, 'أربع أوراق مقترحة لكلّ داخل قبل التوزيع');
+  ok(JSON.stringify((await meState(gameId, A.playerId)).offers!.grids) === JSON.stringify(oA.grids), 'الأوراق المقترحة ثابتة بين القراءات');
+  await pickOffer(gameId, A.playerId, 2, true);            // A اعتمد الثالثة
+  await pickOffer(gameId, A.playerId, 0, false);           // ثمّ تصفّح الأولى بلا اعتماد: يبقى اعتماده
+  await pickOffer(gameId, B.playerId, 3, false);           // B يتصفّح الرابعة ولم يعتمد: تُعتمد الظاهرة
+  await throws(() => pickOffer(gameId, C.playerId, 7, true), '', 'ورقة خارج الأربع مرفوضة');
+  const hs0 = await hostState(gameId);
+  ok(hs0.host.choosing && hs0.host.players.find((p: any) => p.playerId === A.playerId)?.picked === true
+    && hs0.host.players.find((p: any) => p.playerId === B.playerId)?.picked === false, 'الليدر يرى من اعتمد ومن يتصفّح');
+
   // ── التوليد والسحب
   await throws(() => hostAction(gameId, 'start'), '', 'لا سحب قبل توليد الأوراق');
   await hostAction(gameId, 'deal');
   const meA = await meState(gameId, A.playerId), meB = await meState(gameId, B.playerId), meC = await meState(gameId, C.playerId);
   ok(meA.cards.length === 1 && meB.cards.length === 1 && meC.cards.length === 1, 'ورقة لكلّ داخل');
+  ok(JSON.stringify(meA.cards[0].grid) === JSON.stringify(oA.grids[2]), 'ورقة A هي التي اعتمدها');
+  ok(JSON.stringify(meB.cards[0].grid) === JSON.stringify(oB.grids[3]), 'ورقة B هي الظاهرة أمامه حين وُزّعت');
+  ok(JSON.stringify(meC.cards[0].grid) === JSON.stringify(oC.grids[0]), 'C لم يتصفّح: الأولى');
+  ok(meA.offers === null, 'لا أوراق مقترحة بعد التوزيع');
+  await throws(() => pickOffer(gameId, A.playerId, 1, true), 'DEALT', 'لا تغيير بعد التوزيع');
   ok(JSON.stringify(meA.cards[0].grid) !== JSON.stringify(meB.cards[0].grid), 'ورقتان مختلفتان');
   await hostAction(gameId, 'start');
   live = await liveState(gameId);

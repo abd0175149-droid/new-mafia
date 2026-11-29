@@ -21,13 +21,15 @@ export const letterOf = (n: number) => COLS[Math.min(4, Math.max(0, Math.floor((
 export const PATTERNS = ['line', 'two_lines', 'corners', 'x', 'frame', 'full'] as const;
 export type Pattern = typeof PATTERNS[number];
 export const PATTERN_LABEL: Record<Pattern, string> = {
-  line: 'خطّ', two_lines: 'خطّان', corners: 'الزوايا الأربع', x: 'شكل X', frame: 'الإطار', full: 'ورقة كاملة',
+  line: 'عمود', two_lines: 'عمودان', corners: 'الزوايا الأربع', x: 'شكل X', frame: 'الإطار', full: 'ورقة كاملة',
 };
 
 const ROWS = [0, 1, 2, 3, 4].map(r => [0, 1, 2, 3, 4].map(c => r * 5 + c));
 const COLUMNS = [0, 1, 2, 3, 4].map(c => [0, 1, 2, 3, 4].map(r => r * 5 + c));
 const DIAG1 = [0, 6, 12, 18, 24], DIAG2 = [4, 8, 12, 16, 20];
-export const LINES: number[][] = [...ROWS, ...COLUMNS, DIAG1, DIAG2];
+// قرار المالك 2026-11-30: «الخطّ» في البنجو عمودٌ رأسيّ فقط — لا صفّ أفقيّ ولا قطر.
+// القطر لا يُحسب إلّا في نمط «شكل X» (القطران معاً).
+export const LINES: number[][] = COLUMNS;
 const CORNERS = [0, 4, 20, 24];
 const XCELLS = [...new Set([...DIAG1, ...DIAG2])];
 const FRAME = [...new Set([...ROWS[0], ...ROWS[4], ...COLUMNS[0], ...COLUMNS[4]])];
@@ -76,6 +78,13 @@ export function validGrid(g: unknown): g is number[] {
     seen.add(n);
   }
   return true;
+}
+
+/** أوراقٌ مقترحة يختار اللاعب منها واحدة (مختلفة فيما بينها) */
+export function offerGrids(count: number, rnd: (n: number) => number = randomInt): number[][] {
+  const out: number[][] = [], seen = new Set<string>();
+  for (let k = 0; out.length < count && k < count * 20; k++) { const g = newGrid(rnd); if (!seen.has(gridKey(g))) { seen.add(gridKey(g)); out.push(g); } }
+  return out;
 }
 
 /** رقم عشوائيّ لم يُسحب بعد (null إن نفدت الأرقام) */
@@ -170,10 +179,12 @@ export interface BingoSettings {
   cardsPerPlayer: number;
   countdownSec: number;
   requireCode: boolean;
+  /** كم ورقة تُعرض على اللاعب ليختار منها قبل التوزيع (١ = بلا اختيار) */
+  cardChoices: number;
 }
 export const DEFAULT_SETTINGS: BingoSettings = {
   drawMode: 'press', autoSeconds: 8, claimWindowSec: 20, revealDelayMs: 1500, joinUntilDraw: 3,
-  glowDelaySec: 5, maxStrikes: 3, lockSec: 30, cardsPerPlayer: 1, countdownSec: 3, requireCode: true,
+  glowDelaySec: 5, maxStrikes: 3, lockSec: 30, cardsPerPlayer: 1, countdownSec: 3, requireCode: true, cardChoices: 4,
 };
 const clampInt = (v: any, lo: number, hi: number, d: number) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 export function cleanSettings(s: any): BingoSettings {
@@ -190,6 +201,7 @@ export function cleanSettings(s: any): BingoSettings {
     cardsPerPlayer: clampInt(s.cardsPerPlayer, 1, 3, d.cardsPerPlayer),
     countdownSec: clampInt(s.countdownSec, 0, 10, d.countdownSec),
     requireCode: s.requireCode !== false,
+    cardChoices: clampInt(s.cardChoices, 1, 6, d.cardChoices),
   };
 }
 

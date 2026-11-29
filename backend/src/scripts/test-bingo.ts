@@ -1,7 +1,7 @@
 // 🎱 اختبار قواعد البنجو الصافية (بلا قاعدة بيانات): npx tsx src/scripts/test-bingo.ts
 import {
   newGrid, validGrid, completion, effectivePress, rankClaims, nextNumber, cleanStages, cleanSettings, candidateSets,
-  MIN_REACT_MS, MAX_RTT_MS, RETRY_GRACE_MS, FREE, LINES,
+  MIN_REACT_MS, MAX_RTT_MS, RETRY_GRACE_MS, FREE, LINES, offerGrids,
 } from '../services/bingo-rules.js';
 
 let pass = 0, failN = 0;
@@ -16,30 +16,45 @@ ok(g0[0] >= 1 && g0[0] <= 15 && g0[4] >= 61 && g0[4] <= 75, 'B يسار و O ي�
 ok(!validGrid([...g0.slice(0, 24), 99]), 'رقم خارج مداه مرفوض');
 const dup = [...g0]; dup[5] = dup[0]; ok(!validGrid(dup), 'تكرار مرفوض');
 
-// ── الأنماط
-eq(LINES.length, 12, '١٢ خطّاً (٥ صفوف + ٥ أعمدة + قطران)');
-eq(candidateSets('two_lines').length, 66, '٦٦ زوجاً من الخطوط');
-// ورقة ثابتة للفحص
+// ── الأنماط (قرار المالك 2026-11-30: الخطّ عمودٌ رأسيّ فقط، والقطر في «شكل X» وحده)
+eq(LINES.length, 5, 'خمسة خطوط: الأعمدة الخمسة وحدها');
+eq(candidateSets('line').length, 5, 'نمط الخطّ = عمود');
+eq(candidateSets('two_lines').length, 10, 'عشرة أزواج من الأعمدة');
+// ورقة ثابتة للفحص — العمود B = 1..5، I = 16..20، N = 31 32 (0) 34 35، G = 46..50، O = 61..65
 const G = [1, 16, 31, 46, 61, 2, 17, 32, 47, 62, 3, 18, 0, 48, 63, 4, 19, 34, 49, 64, 5, 20, 35, 50, 65];
 ok(validGrid(G), 'ورقة الفحص صالحة');
 const rev = (pairs: [number, number][]) => new Map<number, number>(pairs);
-// الصفّ الأوّل: 1 16 31 46 61 ظهرت في 100..500
-const R1 = rev([[1, 100], [16, 200], [31, 300], [46, 400], [61, 500]]);
-eq(completion(G, [1, 16, 31, 46, 61], R1, 'line')?.at, 500, 'خطّ يكتمل بظهور آخر رقم');
-eq(completion(G, [1, 16, 31, 46], R1, 'line'), null, 'خطّ ناقص');
-eq(completion(G, [1, 16, 31, 46, 61, 99], R1, 'line')?.at, 500, 'تعليم خارج الورقة يُتجاهل');
-// تعليم رقم لم يظهر بعد لا يُحسب
-eq(completion(G, [1, 16, 31, 46, 61], rev([[1, 100], [16, 200], [31, 300], [46, 400]]), 'line'), null, 'رقم غير مسحوب لا يكمل');
+// العمود B: 1..5 ظهرت في 100..500
+const R1 = rev([[1, 100], [2, 200], [3, 300], [4, 400], [5, 500]]);
+eq(completion(G, [1, 2, 3, 4, 5], R1, 'line')?.at, 500, 'عمود يكتمل بظهور آخر رقم');
+eq(completion(G, [1, 2, 3, 4, 5], R1, 'line')?.cells, [0, 5, 10, 15, 20], 'خانات العمود رأسيّة');
+eq(completion(G, [1, 2, 3, 4], R1, 'line'), null, 'عمود ناقص');
+eq(completion(G, [1, 2, 3, 4, 5, 99], R1, 'line')?.at, 500, 'تعليم خارج الورقة يُتجاهل');
+eq(completion(G, [1, 2, 3, 4, 5], rev([[1, 100], [2, 200], [3, 300], [4, 400]]), 'line'), null, 'رقم غير مسحوب لا يكمل');
+// الصفّ الأفقيّ لا يُحسب خطّاً
+const RR = rev([[1, 100], [16, 200], [31, 300], [46, 400], [61, 500]]);
+eq(completion(G, [1, 16, 31, 46, 61], RR, 'line'), null, 'الصفّ الأفقيّ لا يُحسب');
 // الوسط مجّانيّ: العمود N = 31 32 (0) 34 35
 const RN = rev([[31, 10], [32, 20], [34, 30], [35, 40]]);
 eq(completion(G, [31, 32, 34, 35], RN, 'line')?.at, 40, 'عمود N بالوسط المجّانيّ');
-// القطر بأربعة أرقام + الوسط
+// القطر: لا يُحسب خطّاً، ويحتاج «شكل X» القطرين معاً
 const RD = rev([[1, 5], [17, 6], [49, 7], [65, 8]]);
-eq(completion(G, [1, 17, 49, 65], RD, 'line')?.cells, [0, 6, 12, 18, 24], 'قطر');
-// أفضل خطّ = الأبكر اكتمالاً
-const RB = rev([[1, 100], [16, 200], [31, 300], [46, 400], [61, 900], [2, 10], [17, 20], [32, 30], [47, 40], [62, 50]]);
-eq(completion(G, [1, 16, 31, 46, 61, 2, 17, 32, 47, 62], RB, 'line')?.at, 50, 'يُختار الخطّ الأبكر');
-eq(completion(G, [1, 16, 31, 46, 61, 2, 17, 32, 47, 62], RB, 'two_lines')?.at, 900, 'خطّان: الأبكر لاكتمال الاثنين');
+eq(completion(G, [1, 17, 49, 65], RD, 'line'), null, 'القطر لا يُحسب خطّاً');
+eq(completion(G, [1, 17, 49, 65], RD, 'x'), null, 'قطر واحد لا يكفي لشكل X');
+const RX = rev([[1, 5], [17, 6], [49, 7], [65, 8], [61, 9], [47, 10], [19, 11], [5, 12]]);
+eq(completion(G, [1, 17, 49, 65, 61, 47, 19, 5], RX, 'x')?.at, 12, 'شكل X بالقطرين');
+// أفضل عمود = الأبكر اكتمالاً
+const RB = rev([[1, 100], [2, 200], [3, 300], [4, 400], [5, 900], [16, 10], [17, 20], [18, 30], [19, 40], [20, 50]]);
+eq(completion(G, [1, 2, 3, 4, 5, 16, 17, 18, 19, 20], RB, 'line')?.at, 50, 'يُختار العمود الأبكر');
+eq(completion(G, [1, 2, 3, 4, 5, 16, 17, 18, 19, 20], RB, 'two_lines')?.at, 900, 'عمودان: الأبكر لاكتمال الاثنين');
+eq(completion(G, [1, 16, 31, 46, 61, 2, 17, 32, 47, 62], rev([[1, 1], [16, 2], [31, 3], [46, 4], [61, 5], [2, 6], [17, 7], [32, 8], [47, 9], [62, 10]]), 'two_lines'), null, 'صفّان أفقيّان لا يُحسبان');
+// الأوراق المقترحة
+const offs = offerGrids(4);
+eq(offs.length, 4, 'أربع أوراق مقترحة');
+ok(offs.every(validGrid), 'كلّها صالحة');
+eq(new Set(offs.map(x => x.join(','))).size, 4, 'مختلفة فيما بينها');
+eq(cleanSettings({}).cardChoices, 4, 'الاختيار من أربع افتراضيّاً');
+eq(cleanSettings({ cardChoices: 99 }).cardChoices, 6, 'حدّ أعلى للاختيار');
 const RC = rev([[1, 1], [61, 2], [5, 3], [65, 4]]);
 eq(completion(G, [1, 61, 5, 65], RC, 'corners')?.at, 4, 'الزوايا الأربع');
 eq(completion(G, [1, 61, 5], RC, 'corners'), null, 'ثلاث زوايا لا تكفي');
@@ -76,7 +91,7 @@ eq(new Set(drawn).size, 75, '٧٥ رقماً بلا تكرار'); eq(nextNumber(
 eq(cleanSettings({ claimWindowSec: 999 }).claimWindowSec, 60, 'النافذة لا تتجاوز ٦٠ ثانية');
 eq(cleanSettings({}).claimWindowSec, 20, 'النافذة ٢٠ ثانية افتراضيّاً');
 const st = cleanStages([{ pattern: 'line', newCard: false }, { pattern: 'two_lines', newCard: false }, { pattern: 'full', newCard: true }, { pattern: 'nope' }]);
-eq(st.map(s => s.pattern), ['line', 'two_lines', 'full', 'line'], 'نمط مجهول ⇒ خطّ');
+eq(st.map(s => s.pattern), ['line', 'two_lines', 'full', 'line'], 'نمط مجهول ⇒ عمود');
 eq(st.map(s => s.newCard), [true, false, true, false], 'المرحلة الأولى بورقة جديدة دائماً');
 eq(cleanStages([]).length, 1, 'لعبة بلا مراحل ⇒ مرحلة خطّ واحدة');
 

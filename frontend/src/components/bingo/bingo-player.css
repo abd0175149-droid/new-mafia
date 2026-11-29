@@ -195,3 +195,39 @@
 .bnpl .bn-toast{ position: fixed; left: 50%; top: 70px; transform: translateX(-50%); z-index: 500; background: #1a1712; border: 1px solid #C5A059; color: #efe9dc; font-size: 13px; padding: 8px 14px; border-radius: 12px; max-width: calc(100vw - 32px); text-align: center; }
 @media (prefers-reduced-motion: reduce){ .bnpl *{ animation-duration: .01ms !important; animation-iteration-count: 1 !important; } }
 .bnpl{ --nav-h: 16px; --nav-content-h: 0px; --safe-b: env(safe-area-inset-bottom, 0px); }
+/* ── اختيار الورقة من أربع: معرض يُسحب بالإصبع (قرار المالك 2026-11-30) ── */
+.bnpl .bn-offers{ display: flex; flex-direction: column; gap: 10px; }
+.bnpl .bn-offers-hd{ display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
+.bnpl .bn-otrack{ display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch; margin: 0 -14px; padding: 14px 0 8px; touch-action: pan-x pan-y; }
+.bnpl .bn-otrack::-webkit-scrollbar{ display: none; }
+.bnpl .bn-oslide{ flex: 0 0 100%; scroll-snap-align: center; scroll-snap-stop: always; padding: 0 14px; box-sizing: border-box; }
+.bnpl .bn-oslide .bn-card{ transition: transform .25s, box-shadow .25s; }
+.bnpl .bn-oslide[aria-selected="true"] .bn-card{ border-color: #C5A059; box-shadow: 0 0 0 1px rgba(197,160,89,.6), 0 18px 36px rgba(0,0,0,.6), 0 0 28px rgba(197,160,89,.18); }
+.bnpl .bn-c.still{ cursor: default; }
+.bnpl .bn-obadge{ position: absolute; top: -10px; left: 50%; transform: translateX(-50%); z-index: 2; direction: rtl; font: 800 12px/1 Tajawal, sans-serif;
+  color: #1a1206; background: linear-gradient(180deg, #ecd398, #C5A059); border-radius: 999px; padding: 5px 12px; box-shadow: 0 4px 12px rgba(0,0,0,.5); animation: bnpl-oPop .35s cubic-bezier(.2,.9,.3,1.4); }
+@keyframes bnpl-oPop{ from { transform: translateX(-50%) scale(.5); opacity: 0; } to { transform: translateX(-50%); opacity: 1; } }
+.bnpl .bn-odots{ display: flex; justify-content: center; gap: 4px; }
+.bnpl .bn-odots button{ width: 30px; height: 30px; display: grid; place-items: center; background: none; border: 0; padding: 0; }
+.bnpl .bn-odots button::before{ content: ''; width: 9px; height: 9px; border-radius: 5px; background: #3a3226; transition: width .2s, background .2s; }
+.bnpl .bn-odots button.on::before{ width: 24px; background: #C5A059; }
+.bnpl .bn-odots button.pk::after{ content: '✓'; position: absolute; transform: translateY(-13px); font-size: 10px; color: #C5A059; }
+.bnpl .bn-odots button{ position: relative; }
+.bnpl .bn-claim.done:disabled{ background: rgba(67,178,127,.14); color: #99dcba; border-color: rgba(67,178,127,.5); }
+.bnpl .bn-claim.done:disabled small{ color: #7fb79a; }
+
+/* ── حركة التوزيع: الأرقام تدور ثمّ تستقرّ عموداً بعد عمود، والورقة تنزلق إلى مكانها ── */
+.bnpl .bn-card.dealing{ animation: bnpl-dealIn .55s cubic-bezier(.2,.85,.25,1.1) both; }
+@keyframes bnpl-dealIn{ from { transform: translateY(46px) rotate(-3deg) scale(.94); opacity: 0; } to { transform: none; opacity: 1; } }
+.bnpl .bn-hd b{ transition: color .3s, text-shadow .3s; }
+.bnpl .bn-hd b.wait{ color: #3d3426; }
+.bnpl .bn-c.roll{ color: #6d6150; background: #0c0b09; border-color: #1d1a15; cursor: default; overflow: hidden; }
+.bnpl .bn-c.roll{ animation: bnpl-roll .11s linear infinite; }
+@keyframes bnpl-roll{ 0% { text-shadow: 0 -10px 0 rgba(109,97,80,.35); transform: translateY(0); } 50% { transform: translateY(-2px); } 100% { text-shadow: 0 10px 0 rgba(109,97,80,.35); transform: translateY(0); } }
+.bnpl .bn-c.land{ animation: bnpl-land .42s cubic-bezier(.2,.9,.3,1.45); border-color: #C5A059; }
+@keyframes bnpl-land{ 0% { transform: scale(1.22); color: #fff3cf; background: rgba(197,160,89,.38); box-shadow: 0 0 18px rgba(236,211,152,.55); }
+  100% { transform: none; background: #0f0f0f; box-shadow: none; } }
+.bnpl .bn-c.free.land{ animation: bnpl-landFree .5s cubic-bezier(.2,.9,.3,1.5); }
+@keyframes bnpl-landFree{ from { transform: scale(.3) rotate(-90deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce){ .bnpl .bn-card.dealing,.bnpl .bn-c.roll,.bnpl .bn-c.land,.bnpl .bn-obadge{ animation: none; } }
