@@ -52,8 +52,8 @@ export function TieDecision({ race, tieMs, prizeTitle, busy, act }: {
         const on = sel.includes(c.id);
         return <label key={c.id} className={`lk-row ${i === 0 ? 'ok' : ''} ${mode === 'many' ? 'pick' : ''}`}>
           {mode === 'many' ? <input type="checkbox" checked={on} onChange={() => toggle(c.id)} aria-label={`ضمّ ${c.name}`} /> : <span className="n">{AR(i + 1)}</span>}
-          <span className="t">{c.name} <span className="ltr">…{c.tail}</span><small>ورقة {card(c.cardNo)} · ضغط {t2(c.pressAt)} · وصل {t2(c.arrivedAt)}</small></span>
-          <span className="r">{i === 0 ? 'الأسرع' : `+${d.toFixed(2)} ث`}</span>
+          <span className="t">{c.name} <span className="ltr">…{c.tail}</span><small>ورقة <span className="ltr">{card(c.cardNo)}</span> · ضغط {t2(c.pressAt)} · وصل {t2(c.arrivedAt)}</small></span>
+          <span className="r">{i === 0 ? 'الأسرع' : <>بعده بـ <span className="ltr">{d.toFixed(2)}</span> ث</>}</span>
         </label>;
       })}
       <p className="lk-hint">بين الأولى والثانية {race[1] ? ((race[1].pressAt - first.pressAt) / 1000).toFixed(2) : '0'} ث، وهذا أقلّ من {(tieMs / 1000).toFixed(1)} ث. السحب متوقّف حتّى تقرّر، والشاشة تقول «الليدر يحسم».</p>

@@ -163,7 +163,7 @@ function Won({ s, shown, live }: { s: LiveState; shown: number[]; live: (x?: Rea
   const w = ws[0];
   const spin = useSpin(w?.how === 'draw' ? w.pool : null, g.phaseAt);
   if (!w) return <>{live()}</>;
-  if (spin) return <>{live(<div className="win"><div className="wt"><span className="stamp">قرعة</span><div className="who spin" key={spin}>{spin}</div>
+  if (spin) return <>{live(<div className="win"><div className="wt drawing"><span className="stamp">قرعة</span><div className="who spin" key={spin}>{spin}</div>
     <div className="what">قرعة بين {w.pool!.length}: {w.pool!.join('، ')}</div><div className="det">ضغطوا بفارق أجزاء من الثانية، والليدر اختار القرعة</div></div></div>)}</>;
   const shared = w.how === 'shared' && ws.length > 1;
   return <>{live(<div className="win"><Confetti /><div className="wt"><span className="stamp">BINGO</span>
