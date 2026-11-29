@@ -115,7 +115,7 @@ router.get('/host/state', authenticate, leaderOrAbove, async (req: Request, res:
   if (!id) return res.json({ success: true, game: null });
   try { res.json({ success: true, ...(await hostState(id)) }); } catch (e) { fail(res, e); }
 });
-const ACTIONS: HostAction[] = ['open', 'deal', 'start', 'draw', 'auto', 'next', 'end', 'reset', 'unlock'];
+const ACTIONS: HostAction[] = ['open', 'deal', 'start', 'draw', 'auto', 'next', 'end', 'reset', 'unlock', 'decide', 'console'];
 router.post('/host/action', authenticate, leaderOrAbove, async (req: Request, res: Response) => {
   noStore(res);
   const id = gid(req.body?.gameId);

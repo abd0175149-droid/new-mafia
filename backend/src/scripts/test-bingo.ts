@@ -1,7 +1,7 @@
 // 🎱 اختبار قواعد البنجو الصافية (بلا قاعدة بيانات): npx tsx src/scripts/test-bingo.ts
 import {
   newGrid, validGrid, completion, effectivePress, rankClaims, nextNumber, cleanStages, cleanSettings, candidateSets,
-  MIN_REACT_MS, MAX_RTT_MS, RETRY_GRACE_MS, FREE, LINES, offerGrids,
+  MIN_REACT_MS, MAX_RTT_MS, RETRY_GRACE_MS, FREE, LINES, offerGrids, nearness, closeClaims,
 } from '../services/bingo-rules.js';
 
 let pass = 0, failN = 0;
@@ -55,6 +55,19 @@ ok(offs.every(validGrid), 'كلّها صالحة');
 eq(new Set(offs.map(x => x.join(','))).size, 4, 'مختلفة فيما بينها');
 eq(cleanSettings({}).cardChoices, 4, 'الاختيار من أربع افتراضيّاً');
 eq(cleanSettings({ cardChoices: 99 }).cardChoices, 6, 'حدّ أعلى للاختيار');
+// القريبون من الفوز (للّيدر)
+eq(nearness(G, new Set([1, 2, 3, 4]), 'line'), { left: 1, need: [5] }, 'ينقصه رقم واحد لعمود B');
+eq(nearness(G, new Set([1, 2, 3, 16, 17, 18]), 'line'), { left: 2, need: [4, 5, 19, 20] }, 'ينقصه رقمان في عمودين');
+eq(nearness(G, new Set([31, 32, 34]), 'line'), { left: 1, need: [35] }, 'الوسط المجّانيّ يُحسب');
+eq(nearness(G, new Set([1, 2, 3, 4, 5]), 'line').left, 0, 'اكتمل');
+eq(nearness(G, new Set([1, 61, 5]), 'corners'), { left: 1, need: [65] }, 'زاوية ناقصة');
+eq(nearness(G, new Set([1, 16, 31, 46]), 'line').left, 3, 'الصفّ لا يكمل عموداً: أقربها N بثلاثة ناقصة');
+// الضغطات المتقاربة
+const rk = [{ id: 1, valid: true, pressAt: 1000, arrival: 1 }, { id: 2, valid: true, pressAt: 1600, arrival: 1 }, { id: 3, valid: true, pressAt: 2400, arrival: 1 }];
+eq(closeClaims(rk, 1000).map(c => c.id), [1, 2], 'المتقاربة ضمن ثانية');
+eq(closeClaims(rk, 0).map(c => c.id), [1], 'صفر = الأوّل وحده');
+eq(closeClaims(rk, 1500).map(c => c.id), [1, 2, 3], 'مدى أوسع يضمّ الثالث');
+eq(cleanSettings({}).tieMs, 1000, 'التقارب ثانية افتراضيّاً');
 const RC = rev([[1, 1], [61, 2], [5, 3], [65, 4]]);
 eq(completion(G, [1, 61, 5, 65], RC, 'corners')?.at, 4, 'الزوايا الأربع');
 eq(completion(G, [1, 61, 5], RC, 'corners'), null, 'ثلاث زوايا لا تكفي');

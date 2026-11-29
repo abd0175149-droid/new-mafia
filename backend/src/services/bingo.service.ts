@@ -14,11 +14,12 @@
 // • كلّ تغيير يرفع seq، فيعرف كلّ جهاز أنّ شيئاً تغيّر.
 // ══════════════════════════════════════════════════════
 
+import { randomInt } from 'crypto';
 import { sql } from 'drizzle-orm';
 import { getDB } from '../config/db.js';
 import { flagOn } from './feature-flags.js';
 import {
-  newGrid, gridKey, validGrid, nextNumber, offerGrids, completion, effectivePress, rankClaims, voucherCode, hallCode, runId,
+  newGrid, gridKey, validGrid, nextNumber, offerGrids, completion, effectivePress, rankClaims, closeClaims, nearness, voucherCode, hallCode, runId,
   cleanSettings, cleanStages, PATTERN_LABEL, type BingoSettings, type Stage, type Pattern,
 } from './bingo-rules.js';
 
@@ -77,7 +78,15 @@ export async function ensureBingoTables(db: any) {
   await db.execute(sql`CREATE TABLE IF NOT EXISTS bingo_winners (
     id SERIAL PRIMARY KEY, game_id INTEGER NOT NULL REFERENCES bingo_games(id) ON DELETE CASCADE, stage_idx INTEGER NOT NULL,
     claim_id INTEGER, player_id INTEGER NOT NULL, card_id INTEGER, prize JSONB, voucher_id INTEGER,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE (game_id, stage_idx))`);
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  // أكثر من فائز في المرحلة (قرار المالك 2026-11-30): تقاسم الجائزة، أو قرعة بين المتقاربين، وجوائز الترضية من الليدر.
+  // kind: win | consolation — how: first | shared | draw | leader — share_of: عدد المتقاسمين — pool: من دخلوا القرعة
+  await db.execute(sql`ALTER TABLE bingo_winners ADD COLUMN IF NOT EXISTS kind VARCHAR(12) NOT NULL DEFAULT 'win'`);
+  await db.execute(sql`ALTER TABLE bingo_winners ADD COLUMN IF NOT EXISTS how VARCHAR(10) NOT NULL DEFAULT 'first'`);
+  await db.execute(sql`ALTER TABLE bingo_winners ADD COLUMN IF NOT EXISTS share_of INTEGER NOT NULL DEFAULT 1`);
+  await db.execute(sql`ALTER TABLE bingo_winners ADD COLUMN IF NOT EXISTS pool JSONB`);
+  await db.execute(sql`ALTER TABLE bingo_winners DROP CONSTRAINT IF EXISTS bingo_winners_game_id_stage_idx_key`);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_bingo_winners_player ON bingo_winners (game_id, stage_idx, player_id, kind)`);
   // قسائم النادي (قرار المالك d3: نظامٌ عامّ للنادي، والبنجو أوّل مصدر). رقميّة فقط — لا ورق (r4).
   await db.execute(sql`CREATE TABLE IF NOT EXISTS club_vouchers (
     id SERIAL PRIMARY KEY, code VARCHAR(12) NOT NULL UNIQUE, player_id INTEGER NOT NULL,
@@ -303,12 +312,13 @@ export async function liveState(gameId: number | null) {
       (SELECT COUNT(*)::int FROM bingo_cards WHERE game_id = ${g.id} AND deal_no = ${g.deal_no}) AS cards,
       (SELECT COUNT(*)::int FROM bingo_claims WHERE game_id = ${g.id} AND stage_idx = ${g.stage_idx} AND deal_no = ${g.deal_no} AND valid AND outcome = 'pending') AS pending`));
   const names = rows(await db.execute(sql`SELECT name FROM bingo_players WHERE game_id = ${g.id} ORDER BY joined_at DESC LIMIT 60`)).map(r => r.name).reverse();
-  const winners = rows(await db.execute(sql`SELECT w.stage_idx, b.name, c.no, c.grid, cl.cells, cl.press_at, cl.complete_at, w.prize
+  const winners = rows(await db.execute(sql`SELECT w.stage_idx, b.name, c.no, c.grid, cl.cells, cl.press_at, cl.complete_at, w.prize, w.kind, w.how, w.share_of, w.pool
       FROM bingo_winners w JOIN bingo_players b ON b.game_id = w.game_id AND b.player_id = w.player_id
       LEFT JOIN bingo_cards c ON c.id = w.card_id LEFT JOIN bingo_claims cl ON cl.id = w.claim_id
-      WHERE w.game_id = ${g.id} ORDER BY w.stage_idx`)).map(w => ({
-        stage: w.stage_idx, name: w.name, cardNo: w.no, grid: w.grid, cells: w.cells,
+      WHERE w.game_id = ${g.id} ORDER BY w.stage_idx, w.kind DESC, cl.press_at NULLS LAST, w.id`)).map(w => ({
+        stage: w.stage_idx, name: w.name, cardNo: w.no, grid: w.kind === 'win' ? w.grid : null, cells: w.cells,
         afterMs: w.press_at && w.complete_at ? Math.max(0, ms(w.press_at)! - ms(w.complete_at)!) : null, prize: w.prize?.title || null,
+        kind: w.kind, how: w.how, shareOf: w.share_of, pool: Array.isArray(w.pool) ? w.pool.map((x: any) => String(x?.name || '')) : null,
       }));
   // من ضغطوا في نافذة المقارنة الحاليّة (عددٌ فقط — الأسماء بعد الحسم)
   const v = { game: await publicGame(g), draws, joined: cnt?.joined ?? 0, cards: cnt?.cards ?? 0, pending: cnt?.pending ?? 0, names, winners };
@@ -331,12 +341,14 @@ export async function meState(gameId: number, playerId: number) {
       WHERE player_id = ${playerId} AND source = 'bingo' AND source_ref = ${gameId} AND cancelled_at IS NULL ORDER BY id DESC`)).map(v => ({
         code: v.code, kind: v.kind, title: v.title, detail: v.detail, sponsor: v.sponsor, expiresAt: ms(v.expires_at), redeemedAt: ms(v.redeemed_at),
       }));
-  const waitNext = !!p && !cards.length && ['drawing', 'checking', 'won'].includes(g.phase);
+  const waitNext = !!p && !cards.length && ['drawing', 'checking', 'tie', 'won'].includes(g.phase);
   const nextFresh = g.stages.findIndex((s, i) => i > g.stage_idx && s.newCard);
   const offers = p ? await offersFor(db, g, playerId) : null;
+  const awards = p ? rows(await db.execute(sql`SELECT stage_idx, kind, how, share_of, prize FROM bingo_winners WHERE game_id = ${gameId} AND player_id = ${playerId} ORDER BY id`))
+    .map(a => ({ stage: a.stage_idx, kind: a.kind, how: a.how, shareOf: a.share_of, title: a.prize?.title || null })) : [];
   return {
     joined: !!p, name: p?.name || null, waitNext, nextFreshStage: nextFresh >= 0 ? nextFresh : null, strikes: p?.strikes ?? 0, lockedUntil: ms(p?.locked_until),
-    cards: cards.map(c => ({ id: c.id, no: c.no, grid: c.grid, slot: c.slot })), claims, vouchers, offers, now: Date.now(),
+    cards: cards.map(c => ({ id: c.id, no: c.no, grid: c.grid, slot: c.slot })), claims, vouchers, offers, awards, now: Date.now(),
   };
 }
 
@@ -447,7 +459,7 @@ export async function claim(gameId: number, playerId: number, input: ClaimInput)
   const out = await inTx(async t => {
     const g = await lockGame(t, gameId);
     const stage = g.stages[g.stage_idx];
-    if (!['drawing', 'checking', 'won'].includes(g.phase)) throw err('لا سحب الآن', 400, 'NOT_DRAWING');
+    if (!['drawing', 'checking', 'tie', 'won'].includes(g.phase)) throw err('لا سحب الآن', 400, 'NOT_DRAWING');
     const [p] = rows(await t.execute(sql`SELECT strikes, locked_until FROM bingo_players WHERE game_id = ${gameId} AND player_id = ${playerId} FOR UPDATE`));
     if (!p) throw err('ادخل اللعبة أوّلاً', 400, 'NOT_JOINED');
     const lockedMs = ms(p.locked_until);
@@ -459,7 +471,7 @@ export async function claim(gameId: number, playerId: number, input: ClaimInput)
       AND deal_no = ${g.deal_no} AND player_id = ${playerId} AND valid ORDER BY id LIMIT 1`));
     if (dup) return { outcome: dup.outcome, claimId: dup.id, closesAt: ms(g.window_closes_at), dup: true };
     const winClose = ms(g.window_closes_at);
-    if (g.phase === 'won' || (g.phase === 'checking' && winClose && arrival > winClose)) {
+    if (g.phase === 'won' || g.phase === 'tie' || (g.phase === 'checking' && winClose && arrival > winClose)) {
       await t.execute(sql`INSERT INTO bingo_claims (game_id, deal_no, stage_idx, card_id, player_id, press_raw, press_at, arrived_at, marks, valid, reason, outcome, device_id, rtt_ms, offset_ms)
         VALUES (${gameId}, ${g.deal_no}, ${g.stage_idx}, ${card.id}, ${playerId}, ${Number(input.pressAt) || null}, ${new Date(arrival).toISOString()}::timestamptz,
           ${new Date(arrival).toISOString()}::timestamptz, ${JSON.stringify(marks)}::jsonb, false, 'late', 'late', ${input.deviceId || null}, ${Number(input.rtt) || null}, ${Number(input.offset) || null})`);
@@ -508,42 +520,74 @@ async function resolveWindow(gameId: number) {
     const g = await lockGame(t, gameId);
     const closes = ms(g.window_closes_at);
     if (g.phase !== 'checking' || !closes || closes > Date.now()) return false;
-    const cl = rows(await t.execute(sql`SELECT id, player_id, card_id, press_at, arrived_at, valid FROM bingo_claims
-      WHERE game_id = ${gameId} AND stage_idx = ${g.stage_idx} AND deal_no = ${g.deal_no} AND outcome = 'pending'`));
-    const ranked = rankClaims(cl.map(c => ({ ...c, pressAt: ms(c.press_at)!, arrival: ms(c.arrived_at)! })));
-    const win = ranked[0];
-    if (!win) { await setPhase(t, gameId, 'drawing', { window_closes_at: null }); return true; }
-    await t.execute(sql`UPDATE bingo_claims SET outcome = CASE WHEN id = ${win.id} THEN 'won' ELSE 'beaten' END
-      WHERE game_id = ${gameId} AND stage_idx = ${g.stage_idx} AND deal_no = ${g.deal_no} AND outcome = 'pending'`);
-    const stage = g.stages[g.stage_idx];
-    let prize: any = null;
-    if (stage.prizeId) {
-      const [p] = rows(await t.execute(sql`SELECT id, kind, title, detail, value, valid_days, sponsor FROM bingo_prizes WHERE id = ${stage.prizeId}`));
-      if (p) prize = { id: p.id, kind: p.kind, title: p.title, detail: p.detail, value: p.value, validDays: p.valid_days, sponsor: p.sponsor };
+    const ranked = await rankedPending(t, g);
+    if (!ranked.length) { await setPhase(t, gameId, 'drawing', { window_closes_at: null }); return true; }
+    // ضغطات متقاربة: لا نحسم وحدنا — الليدر يقرّر (الأوّل وحده، أو تقاسم الجائزة، أو قرعة بينهم)
+    if (closeClaims(ranked, g.settings.tieMs).length >= 2) {
+      await setPhase(t, gameId, 'tie', { window_closes_at: null, auto: false, next_auto_at: null });
+      return true;
     }
-    if (!prize && stage.prizeText) prize = { id: null, kind: 'gift', title: stage.prizeText, detail: '', value: null, validDays: 60, sponsor: '' };
-    let voucherId: number | null = null;
-    if (prize) {
-      for (let k = 0; k < 5 && !voucherId; k++) {
-        try {
-          const [v] = rows(await t.execute(sql`INSERT INTO club_vouchers (code, player_id, kind, title, detail, value, sponsor, source, source_ref, expires_at, is_test)
-            VALUES (${voucherCode()}, ${win.player_id}, ${prize.kind}, ${prize.title}, ${prize.detail || ''}, ${prize.value}, ${prize.sponsor || ''}, 'bingo', ${gameId},
-              now() + make_interval(days => ${Number(prize.validDays) || 60}), ${g.is_test}) ON CONFLICT (code) DO NOTHING RETURNING id`));
-          voucherId = v?.id ?? null;
-        } catch { /* رمز مكرّر نادراً: نعيد */ }
-      }
-    }
-    await t.execute(sql`INSERT INTO bingo_winners (game_id, stage_idx, claim_id, player_id, card_id, prize, voucher_id)
-      VALUES (${gameId}, ${g.stage_idx}, ${win.id}, ${win.player_id}, ${win.card_id}, ${prize ? JSON.stringify(prize) : null}::jsonb, ${voucherId})
-      ON CONFLICT (game_id, stage_idx) DO NOTHING`);
-    await setPhase(t, gameId, 'won', { window_closes_at: null, auto: false, next_auto_at: null });
+    await award(t, g, [ranked[0]], 'first');
     return true;
   });
   if (done) dropCache(gameId);
 }
 
+/** الضغطات الصحيحة المنتظرة في المرحلة الحاليّة، مرتّبة: الأسرع ضغطاً أوّلاً */
+async function rankedPending(t: any, g: Game) {
+  const cl = rows(await t.execute(sql`SELECT cl.id, cl.player_id, cl.card_id, cl.press_at, cl.arrived_at, cl.valid, b.name
+      FROM bingo_claims cl JOIN bingo_players b ON b.game_id = cl.game_id AND b.player_id = cl.player_id
+    WHERE cl.game_id = ${g.id} AND cl.stage_idx = ${g.stage_idx} AND cl.deal_no = ${g.deal_no} AND cl.outcome = 'pending'`));
+  return rankClaims(cl.map(c => ({ ...c, pressAt: ms(c.press_at)!, arrival: ms(c.arrived_at)! })));
+}
+
+async function stagePrize(t: any, g: Game, stageIdx = g.stage_idx) {
+  const stage = g.stages[stageIdx];
+  if (stage?.prizeId) {
+    const [p] = rows(await t.execute(sql`SELECT id, kind, title, detail, value, valid_days, sponsor FROM bingo_prizes WHERE id = ${stage.prizeId}`));
+    if (p) return { id: p.id, kind: p.kind, title: p.title, detail: p.detail, value: p.value, validDays: p.valid_days, sponsor: p.sponsor };
+  }
+  return stage?.prizeText ? { id: null, kind: 'gift', title: stage.prizeText, detail: '', value: null, validDays: 60, sponsor: '' } : null;
+}
+
+/** قسيمة في حساب اللاعب (داخل المعاملة) */
+async function issueVoucher(t: any, g: Game, playerId: number, prize: any): Promise<number | null> {
+  for (let k = 0; k < 5; k++) {
+    const [v] = rows(await t.execute(sql`INSERT INTO club_vouchers (code, player_id, kind, title, detail, value, sponsor, source, source_ref, expires_at, is_test)
+      VALUES (${voucherCode()}, ${playerId}, ${prize.kind || 'gift'}, ${String(prize.title).slice(0, 120)}, ${prize.detail || ''}, ${prize.value ?? null}, ${prize.sponsor || ''}, 'bingo', ${g.id},
+        now() + make_interval(days => ${Number(prize.validDays) || 60}), ${g.is_test}) ON CONFLICT (code) DO NOTHING RETURNING id`));
+    if (v?.id) return v.id;
+  }
+  return null;
+}
+
+/**
+ * يعلن فائزي المرحلة ويصدر قسائمهم ثمّ ينقل اللعبة إلى «فائز».
+ * how = first (الأسرع وحده) | shared (يتقاسمون الجائزة: لكلٍّ قسيمة «مقسومة على N») | draw (قرعة بين المتقاربين، والجائزة كاملة لمن خرج اسمه)
+ */
+async function award(t: any, g: Game, winners: any[], how: 'first' | 'shared' | 'draw', pool: { playerId: number; name: string }[] | null = null) {
+  const prize = await stagePrize(t, g);
+  const n = how === 'shared' ? winners.length : 1;
+  const ids = winners.map(w => Number(w.id));
+  await t.execute(sql`UPDATE bingo_claims SET outcome = CASE WHEN id IN (${sql.join(ids.map(i => sql`${i}`), sql`, `)}) THEN 'won' ELSE 'beaten' END
+    WHERE game_id = ${g.id} AND stage_idx = ${g.stage_idx} AND deal_no = ${g.deal_no} AND outcome = 'pending'`);
+  for (const w of winners) {
+    let p: any = prize;
+    if (prize && n > 1) {
+      const v = prize.value != null && Number.isFinite(Number(prize.value)) ? Math.round(Number(prize.value) / n * 100) / 100 : null;
+      p = { ...prize, title: `${prize.title} (مقسومة على ${n})`, detail: [prize.detail, `حصّة من ${n} فائزين تقاسموا الجائزة`].filter(Boolean).join(' — '), value: v };
+    }
+    const voucherId = p ? await issueVoucher(t, g, w.player_id, p) : null;
+    await t.execute(sql`INSERT INTO bingo_winners (game_id, stage_idx, claim_id, player_id, card_id, prize, voucher_id, kind, how, share_of, pool)
+      VALUES (${g.id}, ${g.stage_idx}, ${w.id}, ${w.player_id}, ${w.card_id}, ${p ? JSON.stringify(p) : null}::jsonb, ${voucherId}, 'win', ${how}, ${n},
+        ${pool ? JSON.stringify(pool) : null}::jsonb)
+      ON CONFLICT (game_id, stage_idx, player_id, kind) DO NOTHING`);
+  }
+  await setPhase(t, g.id, 'won', { window_closes_at: null, auto: false, next_auto_at: null });
+}
+
 // ── أفعال الليدر ────────────────────────────────────────
-export type HostAction = 'open' | 'deal' | 'start' | 'draw' | 'auto' | 'next' | 'end' | 'reset' | 'unlock';
+export type HostAction = 'open' | 'deal' | 'start' | 'draw' | 'auto' | 'next' | 'end' | 'reset' | 'unlock' | 'decide' | 'console';
 export async function hostAction(gameId: number, action: HostAction, body: any = {}) {
   const r = await inTx(async t => {
     const g = await lockGame(t, gameId);
@@ -613,6 +657,51 @@ export async function hostAction(gameId: number, action: HostAction, body: any =
           run_id = ${runId().slice(0, 12)}, seq = seq + 1, updated_at = now() WHERE id = ${gameId}`);
         return 'reset';
       }
+      case 'decide': {
+        // ضغطات متقاربة: الأوّل وحده، أو أكثر من فائز (تقاسم الجائزة أو قرعة بينهم) — قرار المالك 2026-11-30
+        if (g.phase !== 'tie') throw err('لا ضغطات تنتظر قرارك');
+        const ranked = await rankedPending(t, g);
+        if (!ranked.length) { await setPhase(t, gameId, 'drawing'); return 'none'; }
+        const mode = String(body?.mode || '');
+        if (mode === 'first') { await award(t, g, [ranked[0]], 'first'); return 'first'; }
+        const want = new Set((Array.isArray(body?.claimIds) ? body.claimIds : []).map(Number));
+        const pick = ranked.filter(c => want.has(Number(c.id)));
+        if (pick.length < 2) throw err('اختر فائزَين على الأقلّ');
+        if (mode === 'shared') { await award(t, g, pick, 'shared'); return 'shared'; }
+        if (mode === 'draw') {
+          const w = pick[randomInt(pick.length)];
+          await award(t, g, [w], 'draw', pick.map(c => ({ playerId: c.player_id, name: c.name })));
+          return 'draw';
+        }
+        throw err('قرار غير معروف');
+      }
+      case 'console': {
+        // جائزة ترضية يمنحها الليدر بعد إعلان فائز المرحلة (من الكتالوج أو بنصّ حرّ)
+        const [last] = rows(await t.execute(sql`SELECT MAX(stage_idx)::int AS s FROM bingo_winners WHERE game_id = ${gameId} AND kind = 'win'`));
+        if (last?.s == null) throw err('جائزة الترضية بعد إعلان فائز المرحلة');
+        const stageIdx = g.phase === 'won' ? g.stage_idx : last.s;
+        const pid = Number(body?.playerId);
+        const [pl] = rows(await t.execute(sql`SELECT player_id FROM bingo_players WHERE game_id = ${gameId} AND player_id = ${pid}`));
+        if (!pl) throw err('اللاعب ليس في هذه اللعبة');
+        const [had] = rows(await t.execute(sql`SELECT 1 AS x FROM bingo_winners WHERE game_id = ${gameId} AND stage_idx = ${stageIdx} AND player_id = ${pid} AND kind = 'consolation'`));
+        if (had) throw err('منحته جائزة ترضية في هذه المرحلة');
+        let prize: any = null;
+        const prizeId = Number(body?.prizeId);
+        if (Number.isInteger(prizeId) && prizeId > 0) {
+          const [p] = rows(await t.execute(sql`SELECT id, kind, title, detail, value, valid_days, sponsor FROM bingo_prizes WHERE id = ${prizeId}`));
+          if (p) prize = { id: p.id, kind: p.kind, title: p.title, detail: p.detail, value: p.value, validDays: p.valid_days, sponsor: p.sponsor };
+        }
+        const text = String(body?.prizeText || '').trim().slice(0, 120);
+        if (!prize && text) prize = { id: null, kind: 'gift', title: text, detail: '', value: null, validDays: 60, sponsor: '' };
+        if (!prize) throw err('اختر الجائزة أو اكتبها');
+        prize = { ...prize, detail: [prize.detail, 'جائزة ترضية من الليدر'].filter(Boolean).join(' — ') };
+        const [card] = rows(await t.execute(sql`SELECT id FROM bingo_cards WHERE game_id = ${gameId} AND player_id = ${pid} ORDER BY deal_no DESC, slot LIMIT 1`));
+        const voucherId = await issueVoucher(t, g, pid, prize);
+        await t.execute(sql`INSERT INTO bingo_winners (game_id, stage_idx, claim_id, player_id, card_id, prize, voucher_id, kind, how, share_of)
+          VALUES (${gameId}, ${stageIdx}, NULL, ${pid}, ${card?.id ?? null}, ${JSON.stringify(prize)}::jsonb, ${voucherId}, 'consolation', 'leader', 1)`);
+        await bump(t, gameId);
+        return 'consoled';
+      }
       case 'unlock': {
         const pid = Number(body?.playerId);
         await t.execute(sql`UPDATE bingo_players SET strikes = 0, locked_until = NULL WHERE game_id = ${gameId} AND player_id = ${pid}`);
@@ -662,11 +751,39 @@ export async function hostState(gameId: number) {
       pressAt: ms(c.press_at), arrivedAt: ms(c.arrived_at), completeAt: ms(c.complete_at), clamped: c.clamped, rtt: c.rtt_ms,
       valid: c.valid, reason: c.reason, outcome: c.outcome,
     }));
-  const winners = rows(await db.execute(sql`SELECT w.stage_idx, w.player_id, b.name, b.phone_tail, c.no, w.prize, v.code
+  const winners = rows(await db.execute(sql`SELECT w.stage_idx, w.player_id, b.name, b.phone_tail, c.no, w.prize, v.code, w.kind, w.how, w.share_of, w.pool
     FROM bingo_winners w JOIN bingo_players b ON b.game_id = w.game_id AND b.player_id = w.player_id
     LEFT JOIN bingo_cards c ON c.id = w.card_id LEFT JOIN club_vouchers v ON v.id = w.voucher_id
-    WHERE w.game_id = ${gameId} ORDER BY w.stage_idx`)).map(w => ({ stage: w.stage_idx, playerId: w.player_id, name: w.name, tail: w.phone_tail, cardNo: w.no, prize: w.prize, code: w.code }));
-  return { ...live, host: { players, claims, winners, settings: g.settings, hallCode: g.hall_code, activityId: g.activity_id, choosing: offerOpen(g) } };
+    WHERE w.game_id = ${gameId} ORDER BY w.stage_idx, w.kind DESC, w.id`)).map(w => ({
+      stage: w.stage_idx, playerId: w.player_id, name: w.name, tail: w.phone_tail, cardNo: w.no, prize: w.prize, code: w.code,
+      kind: w.kind, how: w.how, shareOf: w.share_of, pool: Array.isArray(w.pool) ? w.pool.map((x: any) => String(x?.name || '')) : null,
+    }));
+  const near = await nearList(db, g);
+  const prizes = rows(await db.execute(sql`SELECT id, kind, title FROM bingo_prizes WHERE active ORDER BY title LIMIT 60`)).map(p => ({ id: p.id, kind: p.kind, title: p.title }));
+  return { ...live, host: { players, claims, winners, near, prizes, settings: g.settings, hallCode: g.hall_code, activityId: g.activity_id, choosing: offerOpen(g) } };
+}
+
+/**
+ * القريبون من الفوز في المرحلة الحاليّة (للّيدر وحده): من ينقصه رقم أو رقمان بالأرقام الظاهرة،
+ * ومن اكتملت ورقته ولم يضغط بعد. يُحسب من الأرقام المسحوبة لا من تعليم اللاعب (التعليم في جوّاله).
+ */
+async function nearList(db: any, g: Game) {
+  if (!g.deal_no || !['drawing', 'checking', 'tie', 'won'].includes(g.phase)) return [];
+  const stage = g.stages[g.stage_idx]; if (!stage) return [];
+  const now = Date.now();
+  const drawn = new Set((await drawsOf(db, g.id, g.deal_no)).filter(d => ms(d.reveal_at)! <= now).map(d => d.number as number));
+  if (!drawn.size) return [];
+  const cards = rows(await db.execute(sql`SELECT c.player_id, c.no, c.grid, b.name, b.phone_tail,
+      EXISTS (SELECT 1 FROM bingo_claims cl WHERE cl.game_id = c.game_id AND cl.player_id = c.player_id AND cl.stage_idx = ${g.stage_idx}
+        AND cl.deal_no = ${g.deal_no} AND cl.valid) AS pressed
+    FROM bingo_cards c JOIN bingo_players b ON b.game_id = c.game_id AND b.player_id = c.player_id
+    WHERE c.game_id = ${g.id} AND c.deal_no = ${g.deal_no}`));
+  const out: { playerId: number; name: string; tail: string; cardNo: number; left: number; need: number[]; pressed: boolean }[] = [];
+  for (const c of cards) {
+    const r = nearness(c.grid, drawn, stage.pattern as Pattern);
+    if (r.left <= 2) out.push({ playerId: c.player_id, name: c.name, tail: c.phone_tail, cardNo: c.no, left: r.left, need: r.need.slice(0, 8), pressed: !!c.pressed });
+  }
+  return out.sort((a, b) => a.left - b.left || a.cardNo - b.cardNo).slice(0, 60);
 }
 
 // ── المؤقّتات: إغلاق النوافذ والسحب التلقائيّ ─────────────

@@ -18,6 +18,7 @@ interface Me {
   cards?: (CardView & { slot: number })[]; claims?: { id: number; stage: number; deal: number; outcome: string; reason: string; valid: boolean; pressAt: number; cardId: number }[];
   vouchers?: { code: string; kind: string; title: string; detail: string; sponsor: string; expiresAt: number | null; redeemedAt: number | null }[];
   offers?: Offers | null;
+  awards?: { stage: number; kind: string; how: string; shareOf: number; title: string | null }[];
 }
 type Overlay = null | { k: 'pending'; closesAt: number } | { k: 'invalid'; reason: string; strikes: number; max: number; lockedUntil: number | null } | { k: 'late' } | { k: 'err'; msg: string };
 
@@ -136,7 +137,7 @@ export default function BingoPlayerPage() {
     }
   };
   // نافذة المقارنة: تُغلق بإعلان النتيجة
-  useEffect(() => { if (over?.k === 'pending' && g && g.phase !== 'checking' && g.phase !== 'drawing') setOver(null); }, [g?.phase]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (over?.k === 'pending' && g && !['checking', 'drawing', 'tie'].includes(g.phase)) setOver(null); }, [g?.phase]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { syncClock().catch(() => { }); }, []);
 
   // ── العرض
@@ -211,8 +212,12 @@ export default function BingoPlayerPage() {
   const prev = shown.slice(-5, -1).reverse();
   const first = s.draws[0];
   const countdown = g.phase === 'drawing' && !shown.length && first ? Math.max(1, Math.ceil((first.at - now) / 1000)) : 0;
-  const myWin = s.winners.find(w => w.stage === g.stageIdx);
-  const iWon = g.phase === 'won' && me.claims?.some(c => c.stage === g.stageIdx && c.deal === g.dealNo && c.outcome === 'won');
+  const stageWins = s.winners.filter(w => w.stage === g.stageIdx && (w.kind || 'win') === 'win');
+  const myWin = stageWins[0];
+  const myAward = me.awards?.find(a => a.stage === g.stageIdx && a.kind === 'win');
+  const myCons = me.awards?.find(a => a.stage === g.stageIdx && a.kind === 'consolation');
+  const iWon = g.phase === 'won' && (!!myAward || !!me.claims?.some(c => c.stage === g.stageIdx && c.deal === g.dealNo && c.outcome === 'won'));
+  const winNames = stageWins.map(w => w.name).join(' و');
   const iLost = g.phase === 'won' && !iWon && myStageClaim;
   const lockedLeft = me.lockedUntil && me.lockedUntil > now ? Math.ceil((me.lockedUntil - now) / 1000) : 0;
   const canPress = (g.phase === 'drawing' || g.phase === 'checking') && !myStageClaim && !lockedLeft;
@@ -240,19 +245,27 @@ export default function BingoPlayerPage() {
       onPointerDown={onPressStart} onClick={doClaim}>
       بينجو!
       <small>{lockedLeft ? `مقفل ${AR(lockedLeft)} ث بعد ضغطات خاطئة` : myStageClaim && g.phase === 'checking' ? 'ضغطتك وصلت — ننتظر المقارنة'
+        : g.phase === 'tie' ? 'ضغطات متقاربة — الليدر يحسم الآن'
         : g.phase === 'checking' ? `ضغط أحدهم — باقي ${AR(winLeft)} ث لتضغط إن اكتملت ورقتك` : readyCard ? 'اكتملت ورقتك: اضغط الآن' : `اضغط حين يكتمل «${stage!.label}»`}</small>
     </button>
     {g.phase === 'won' && myWin && (
       <div className="bn-win"><span className="bn-stamp">BINGO</span>
-        <div className="big">{iWon ? 'فزت!' : myWin.name}</div>
-        <p className="bn-note">{iWon ? (stage!.prize ? 'القسيمة في حسابك الآن' : 'أنت الأسرع') : iLost ? `سبقك ${myWin.name}، والفوز لأسرع ضغطة` : `الأسرع في «${stage!.label}»`}</p>
-        {iWon && stage!.prize && <div className="pr">{PRIZE_ICON[stage!.prize.kind] || '🎁'} {stage!.prize.title}</div>}
+        <div className="big">{iWon ? 'فزت!' : winNames}</div>
+        <p className="bn-note">{iWon
+          ? (myAward?.how === 'shared' ? `ضغطتم بفارق أجزاء من الثانية، فتتقاسم الجائزة مع ${AR(Math.max(1, (myAward.shareOf || 2) - 1))}`
+            : myAward?.how === 'draw' ? 'ضغطتم معاً تقريباً، وخرج اسمك في القرعة'
+              : stage!.prize ? 'القسيمة في حسابك الآن' : 'أنت الأسرع')
+          : iLost ? (myWin.how === 'draw' ? `القرعة اختارت ${myWin.name}` : `سبقك ${myWin.name}، والفوز لأسرع ضغطة`)
+            : myWin.how === 'shared' ? `تقاسموا «${stage!.label}»` : `الأسرع في «${stage!.label}»`}</p>
+        {iWon && (myAward?.title || stage!.prize) && <div className="pr">{PRIZE_ICON[stage!.prize?.kind || 'gift'] || '🎁'} {myAward?.title || stage!.prize!.title}</div>}
       </div>
     )}
+    {myCons && (g.phase === 'won' || g.phase === 'between') && <div className="bn-tip">🎁 <b>جائزة ترضية من الليدر:</b> {myCons.title}. القسيمة في حسابك.</div>}
     <Vouchers />
     {over && <><div className="bn-scrim" onClick={() => over.k !== 'pending' && setOver(null)} />
       <div className="bn-over" role="dialog" aria-live="polite"><div className="bn-panel">
-        {over.k === 'pending' && <><div className="bn-spin" /><h2>وصلت ضغطتك</h2><p>نجمع كلّ الضغطات ونقارن لحظاتها. الفوز لأسرع ضغطة.</p>
+        {over.k === 'pending' && g.phase === 'tie' && <><div className="bn-spin" /><h2>ضغطات متقاربة</h2><p>ضغطتم بفارق أجزاء من الثانية. الليدر يحسم الآن: الأسرع وحده، أو تقاسم، أو قرعة.</p></>}
+        {over.k === 'pending' && g.phase !== 'tie' && <><div className="bn-spin" /><h2>وصلت ضغطتك</h2><p>نجمع كلّ الضغطات ونقارن لحظاتها. الفوز لأسرع ضغطة.</p>
           {g.phase === 'checking' && <div className="bn-chip g">النتيجة بعد {AR(winLeft)} ث</div>}</>}
         {over.k === 'invalid' && <><div style={{ fontSize: 40 }}>✋</div><h2>ليست بعد</h2><p>{REASON[over.reason] || 'الورقة لم تكتمل'}. نكمل.</p>
           <div className="bn-chip r">{over.lockedUntil ? 'الزرّ مقفل لحظات' : `ضغطة خاطئة ${AR(over.strikes)} من ${AR(over.max)}`}</div>

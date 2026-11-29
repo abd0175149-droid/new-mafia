@@ -97,7 +97,11 @@ export interface LiveGame {
   stageIdx: number; dealNo: number; stages: LiveStage[]; auto: boolean; windowClosesAt: number | null; isTest: boolean; hallCode: string | null;
   settings: { claimWindowSec: number; glowDelaySec: number; countdownSec: number; joinUntilDraw: number; revealDelayMs: number; drawMode: string; autoSeconds: number };
 }
-export interface LiveWinner { stage: number; name: string; cardNo: number; grid: number[]; cells: number[]; afterMs: number | null; prize: string | null }
+export interface LiveWinner {
+  stage: number; name: string; cardNo: number; grid: number[] | null; cells: number[]; afterMs: number | null; prize: string | null;
+  /** win | consolation — how: first | shared | draw | leader — pool: أسماء من دخلوا القرعة */
+  kind?: string; how?: string; shareOf?: number; pool?: string[] | null;
+}
 export interface LiveState {
   now: number; game: LiveGame | null; draws: { n: number; at: number; s: number }[]; joined: number; cards: number; pending: number; names: string[]; winners: LiveWinner[];
 }

@@ -4,6 +4,7 @@
 // • يرى ما لا تعرضه الشاشة: الضغطات الخاطئة بأسمائها، ولحظات الضغط، وآخر أرقام الهاتف للفائز.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, AR, LET, PRIZE_ICON, serverNow, syncClock, roughClock, monoNow } from './bingo-client';
+import { NearList, TieDecision, Consolation, type NearRow } from './BingoHostExtras';
 import './bingo-host.css';
 
 type HS = any;
@@ -12,6 +13,7 @@ const sec = (title: string, body: React.ReactNode, tone = '', aside?: React.Reac
 );
 const REASON: Record<string, string> = { incomplete: 'النمط غير مكتمل', not_drawn: 'رقم لم يُسحب', late: 'بعد الإغلاق' };
 const OUT: Record<string, [string, string]> = { won: ['فاز', 'ok'], beaten: ['صحيحة وسُبق', ''], invalid: ['خاطئة', 'no'], late: ['متأخّرة', ''], pending: ['تُقارن', ''] };
+const card = (n: number) => `#${String(n || '').padStart(2, '0')}`;
 const t2 = (ms: number | null) => ms ? new Date(ms).toLocaleTimeString('en-GB', { hour12: false }) + '.' + String(Math.floor((ms % 1000) / 100)) : '—';
 
 function Mini({ drawn }: { drawn: number[] }) {
@@ -43,6 +45,7 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [sheet, setSheet] = useState<'' | 'tools'>('');
+  const [gift, setGift] = useState<number | null>(null);
   const [, tick] = useState(0);
 
   const pull = useCallback(async () => {
@@ -61,12 +64,14 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
     return () => { clearInterval(h); clearInterval(t); };
   }, [pull]);
 
-  const act = async (action: string, extra: any = {}) => {
-    if (!st?.game || busy) return;
+  const act = async (action: string, extra: any = {}): Promise<boolean> => {
+    if (!st?.game || busy) return false;
     setBusy(true); setErr('');
-    try { const r: any = await api('/host/action', { as: 'staff', body: { gameId: st.game.id, action, ...extra } }); setSt(r.state); }
+    let ok = false;
+    try { const r: any = await api('/host/action', { as: 'staff', body: { gameId: st.game.id, action, ...extra } }); setSt(r.state); ok = true; }
     catch (e: any) { setErr(e?.message || 'تعذّر'); }
     setBusy(false); setSheet('');
+    return ok;
   };
 
   if (!st) {
@@ -97,10 +102,13 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
 
   let title = g.title, meta = `المرحلة ${g.stageIdx + 1} من ${g.stages.length} · ${stage?.label || ''}`;
   let body: React.ReactNode = null, pri: [string, string, string, boolean?] | null = null, sec2: [string, string] | null = null;
+  const winsOf = (i: number) => (st.winners || []).filter((y: any) => y.stage === i && (y.kind || 'win') === 'win');
   const ladder = <div className="lk-chips">{g.stages.map((x: any, i: number) => {
-    const w = st.winners.find((y: any) => y.stage === i);
-    return <span key={i} className={`lk-chip ${i === g.stageIdx ? 'on' : w ? 'ok' : ''}`}>{i + 1} · {x.label}{w ? ` ✓ ${w.name}` : i === g.stageIdx && x.prize ? ` · ${prize(x)}` : ''}</span>;
+    const ws = winsOf(i);
+    return <span key={i} className={`lk-chip ${i === g.stageIdx ? 'on' : ws.length ? 'ok' : ''}`}>{i + 1} · {x.label}{ws.length ? ` ✓ ${ws.map((w: any) => w.name).join('، ')}` : i === g.stageIdx && x.prize ? ` · ${prize(x)}` : ''}</span>;
   })}</div>;
+  const near: NearRow[] = h.near || [];
+  const HOW: Record<string, string> = { first: 'الأسرع ضغطاً', shared: 'تقاسموا الجائزة', draw: 'بالقرعة', leader: 'من الليدر' };
   const claimLog = (list: any[], titleTxt: string) => list.length ? sec(titleTxt, <>{list.slice(0, 12).map(c => (
     <div key={c.id} className={`lk-row ${OUT[c.outcome]?.[1] || ''}`}><span className="n">#{c.cardNo ? String(c.cardNo).padStart(2, '0') : '—'}</span>
       <span className="t">{c.name} <span className="ltr">…{c.tail}</span><small>{c.valid ? `ضغط ${t2(c.pressAt)}${c.clamped ? ` (عُدّلت: ${c.clamped})` : ''} · وصل ${t2(c.arrivedAt)}` : REASON[c.reason] || c.reason}</small></span>
@@ -146,6 +154,7 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
         {checking && sec(`«بينجو!» — النتيجة بعد ${AR(winLeft)} ث`, <>{stageClaims.filter(c => c.valid).map(c => <div key={c.id} className="lk-row ok"><span className="n">#{String(c.cardNo).padStart(2, '0')}</span><span className="t">{c.name}<small>ضغط {t2(c.pressAt)} · وصل {t2(c.arrivedAt)}</small></span><span className="r">صحيحة</span></div>)}
           <p className="lk-hint">نجمع كلّ الضغطات {h.settings.claimWindowSec} ثانية بعد أوّل ضغطة صحيحة، والفوز لأبكرها لحظةً لا لأسبقها وصولاً.</p></>, 'gold')}
         <div className="lk-big"><b dir="ltr">{counting ? '…' : last ? `${LET(last)} ${last}` : '—'}</b><small>{counting ? 'العدّ على الشاشة' : `الرقم ${AR(shown.length)} من ${AR(75)}`}</small></div>
+        {shown.length > 0 && sec('قريبون من الفوز', <NearList near={near} />, '', 'الشاشة لا تذكرهم')}
         {ladder}
         <div className="lk-seg" role="radiogroup">
           <button type="button" className={!g.auto ? 'on' : ''} aria-pressed={!g.auto} onClick={() => g.auto && act('auto', { on: false })}>بضغطة<small>رقم لكلّ ضغطة</small></button>
@@ -161,25 +170,42 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
       else pri = [shown.length || !st.draws.length ? 'اسحب الرقم التالي' : 'العدّ جارٍ…', last ? `آخر رقم: ${LET(last)} ${last}` : '', 'draw', !!counting];
       break;
     }
+    case 'tie': {
+      const race = stageClaims.filter(c => c.valid && c.outcome === 'pending').sort((a, b) => a.pressAt - b.pressAt || a.arrivedAt - b.arrivedAt);
+      title = `${g.title} · ضغطات متقاربة`; meta = `${stage?.label} · ${prize(stage)}`;
+      body = race.length ? <><TieDecision key={`${g.stageIdx}-${g.dealNo}-${race.map(c => c.id).join('.')}`} race={race} tieMs={h.settings.tieMs || 1000}
+        prizeTitle={stage?.prize?.title || null} busy={busy} act={act} />{ladder}</> : <p className="lk-hint">لحظة…</p>;
+      pri = ['بانتظار قرارك', 'السحب متوقّف حتّى تحسم', 'decide', true];
+      break;
+    }
     case 'won': {
-      const w = h.winners.find((x: any) => x.stage === g.stageIdx);
-      const lw = st.winners.find((x: any) => x.stage === g.stageIdx);
+      const ws = (h.winners || []).filter((x: any) => x.stage === g.stageIdx && x.kind === 'win');
+      const lws = winsOf(g.stageIdx);
+      const cons = (h.winners || []).filter((x: any) => x.stage === g.stageIdx && x.kind === 'consolation');
+      const winIds = new Set<number>(ws.map((x: any) => x.playerId));
+      const how = ws[0]?.how || 'first';
       const race = stageClaims.filter(c => c.valid).sort((a, b) => a.pressAt - b.pressAt);
-      title = `${g.title} · فائز`; meta = `${stage?.label} · ${prize(stage)}`;
-      body = <>{sec(`فاز ${w?.name || ''}`, <>
-        {lw?.grid && <WCard grid={lw.grid} cells={lw.cells} drawn={shown} no={lw.cardNo} />}
-        <div className="lk-kv"><span>الحساب</span><b>{w?.name} <span className="ltr">…{w?.tail}</span></b></div>
-        <div className="lk-kv"><span>الورقة</span><b>#{String(w?.cardNo || '').padStart(2, '0')}</b></div>
-        {lw?.afterMs != null && <div className="lk-kv"><span>ضغط بعد اكتمال ورقته</span><b>{(lw.afterMs / 1000).toFixed(1)} ث</b></div>}
-        <div className="lk-kv"><span>القسيمة</span><b dir="ltr">{w?.code || (stage?.prize ? '—' : 'بلا جائزة')}</b></div></>, 'ok')}
-        {race.length > 1 && sec('الضغطات الصحيحة بالترتيب', race.map((c, i) => <div key={c.id} className={`lk-row ${i === 0 ? 'ok' : ''}`}><span className="n">{i + 1}</span><span className="t">{c.name}<small>ضغط {t2(c.pressAt)} · وصل {t2(c.arrivedAt)}</small></span><span className="r">{i === 0 ? 'فاز' : `بعده بـ ${((c.pressAt - race[0].pressAt) / 1000).toFixed(2)} ث`}</span></div>))}
+      title = `${g.title} · ${ws.length > 1 ? 'فائزون' : 'فائز'}`; meta = `${stage?.label} · ${prize(stage)}`;
+      body = <>{sec(`فاز ${ws.map((w: any) => w.name).join(' و') || ''}`, <>
+        <div className="lk-chips"><span className="lk-chip ok">{HOW[how] || how}{how === 'shared' ? ` (${AR(ws.length)})` : ''}</span>
+          {how === 'draw' && ws[0]?.pool?.length ? <span className="lk-chip">القرعة بين: {ws[0].pool.join('، ')}</span> : null}</div>
+        <div className="lk-wcards">{lws.map((lw: any) => lw.grid ? <div key={lw.name + lw.cardNo}>{lws.length > 1 && <b className="lk-wname">{lw.name}</b>}
+          <WCard grid={lw.grid} cells={lw.cells} drawn={shown} no={lw.cardNo} /></div> : null)}</div>
+        {ws.map((w: any) => <div key={w.playerId} className="lk-row ok"><span className="n">{card(w.cardNo)}</span>
+          <span className="t">{w.name} <span className="ltr">…{w.tail}</span><small>{w.prize?.title || 'بلا جائزة'}</small></span><span className="r" dir="ltr">{w.code || '—'}</span></div>)}
+        {lws.length === 1 && lws[0].afterMs != null && <div className="lk-kv"><span>ضغط بعد اكتمال ورقته</span><b>{(lws[0].afterMs / 1000).toFixed(1)} ث</b></div>}</>, 'ok')}
+        {race.length > 1 && sec('الضغطات الصحيحة بالترتيب', race.map((c, i) => <div key={c.id} className={`lk-row ${c.outcome === 'won' ? 'ok' : ''}`}><span className="n">{AR(i + 1)}</span><span className="t">{c.name}<small>ضغط {t2(c.pressAt)} · وصل {t2(c.arrivedAt)}</small></span><span className="r">{c.outcome === 'won' ? 'فاز' : `بعده بـ ${((c.pressAt - race[0].pressAt) / 1000).toFixed(2)} ث`}</span></div>))}
+        {sec('الأقرب إلى الفوز', <NearList near={near} winners={winIds} onGift={r => setGift(r.playerId)} />, '', 'لاختيار الترضية')}
+        <Consolation players={h.players || []} near={near} prizes={h.prizes || []} given={cons} preset={gift} busy={busy} act={act} winners={winIds} />
         {ladder}</>;
       pri = nextStage ? [`أكمل: ${nextStage.label}`, nextStage.newCard ? 'بورقة جديدة' : 'بالأوراق نفسها', 'next'] : ['أنهِ البنجو', 'الشاشة تعرض فائزي الليلة', 'next'];
       break;
     }
     default:
-      title = `${g.title} · انتهى`; meta = `${AR(st.winners.length)} فائزاً`;
-      body = <>{sec('الفائزون', h.winners.length ? h.winners.map((w: any) => <div key={w.stage} className="lk-row ok"><span className="n">{w.stage + 1}</span><span className="t">{w.name} <span className="ltr">…{w.tail}</span><small>{g.stages[w.stage]?.label}</small></span><span className="r" dir="ltr">{w.code || '—'}</span></div>) : <p className="lk-hint">لا فائزين.</p>)}</>;
+      title = `${g.title} · انتهى`; meta = `${AR((h.winners || []).filter((w: any) => w.kind === 'win').length)} فائزاً`;
+      body = <>{sec('الفائزون', h.winners.length ? h.winners.map((w: any) => <div key={`${w.stage}-${w.playerId}-${w.kind}`} className={`lk-row ${w.kind === 'win' ? 'ok' : ''}`}><span className="n">{AR(w.stage + 1)}</span>
+          <span className="t">{w.name} <span className="ltr">…{w.tail}</span><small>{g.stages[w.stage]?.label} · {w.kind === 'consolation' ? 'ترضية' : HOW[w.how] || ''}{w.prize?.title ? ` · ${w.prize.title}` : ''}</small></span><span className="r" dir="ltr">{w.code || '—'}</span></div>) : <p className="lk-hint">لا فائزين.</p>)}
+        {(h.winners || []).some((w: any) => w.kind === 'win') && <Consolation players={h.players || []} near={[]} prizes={h.prizes || []} given={[]} preset={gift} busy={busy} act={act} winners={new Set()} />}</>;
   }
 
   return <div className="bnhost">

@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useBingoLive } from './useBingoLive';
-import { LET, PATTERN_ICON, PATTERN_HINT, PRIZE_ICON, type LiveState, type LiveStage } from './bingo-client';
+import { LET, PATTERN_ICON, PATTERN_HINT, PRIZE_ICON, serverNow, type LiveState, type LiveStage, type LiveWinner } from './bingo-client';
 import './bingo-tv.css';
 
 const W = 1920, H = 1080;
@@ -33,12 +33,27 @@ const PatIcon = ({ p, sm }: { p: string; sm?: boolean }) => {
 const prizeTxt = (st?: LiveStage | null) => st?.prize ? `${PRIZE_ICON[st.prize.kind] || '🎁'} ${st.prize.title}` : '';
 const Bg = ({ tue }: { tue: boolean }) => <><div className="bg" />{tue && <div className="cone" />}<div className="vig" />{tue && <div className="frame" />}</>;
 
+const winsOf = (s: LiveState, i: number) => s.winners.filter(x => x.stage === i && (x.kind || 'win') === 'win');
 function Ladder({ s }: { s: LiveState }) {
   const g = s.game!; if (g.stages.length < 2) return <span />;
   return <div className="lad">{g.stages.map((st, i) => {
-    const w = s.winners.find(x => x.stage === i);
-    return <span key={i} className={i === g.stageIdx ? 'now' : i < g.stageIdx ? 'done' : ''}>{i + 1} · {st.label}{w ? <em> ✓ {w.name}</em> : null}</span>;
+    const ws = winsOf(s, i);
+    return <span key={i} className={i === g.stageIdx ? 'now' : i < g.stageIdx ? 'done' : ''}>{i + 1} · {st.label}{ws.length ? <em> ✓ {ws.map(w => w.name).join('، ')}</em> : null}</span>;
   })}</div>;
+}
+/** القرعة على الشاشة: الأسماء تدور ثلاث ثوانٍ بعد قرار الليدر ثمّ تقف على الفائز */
+const SPIN_MS = 3400;
+function useSpin(pool: string[] | null | undefined, from: number) {
+  const [t, setT] = useState(() => serverNow());
+  const live = !!pool?.length && t < from + SPIN_MS;
+  useEffect(() => {
+    if (!pool?.length || serverNow() >= from + SPIN_MS) return;
+    const h = setInterval(() => { const x = serverNow(); setT(x); if (x >= from + SPIN_MS) clearInterval(h); }, 70);
+    return () => clearInterval(h);
+  }, [pool, from]);
+  if (!live) return null;
+  const k = t - from, step = Math.floor(k / (70 + k / 18));
+  return pool![step % pool!.length];
 }
 function Top({ s, sub }: { s: LiveState; sub?: string }) {
   const g = s.game!, tue = g.theme === 'launch';
@@ -124,23 +139,41 @@ function Scene({ s, now, shown, joinUrl }: { s: LiveState; now: number; shown: n
     return live(<div className="ov"><div className="bg2" style={{ fontFamily: 'var(--disp)', fontWeight: 700 }}>بينجو!</div>
       <p>نجمع كلّ الضغطات ونقارن لحظاتها · <b className="lat">{left}</b></p><div className="spin" /><small>الفوز لأسرع ضغطة · السحب متوقّف حتّى النتيجة</small></div>);
   }
-  if (g.phase === 'won') {
-    const w = s.winners.find(x => x.stage === g.stageIdx);
-    if (!w) return live();
-    const at = shown.length;
-    return live(<div className="win"><Confetti /><div className="wt"><span className="stamp">BINGO</span><div className="who">{w.name}</div>
-      <div className="what">فاز بـ{st?.patternLabel}</div>{w.prize && <span className="prize">{prizeTxt(st)}</span>}
-      <div className="det">اكتملت الورقة عند الرقم <b>{at}</b>{w.afterMs != null ? <> · ضُغط بعده بـ <b>{(w.afterMs / 1000).toFixed(1)}</b> ثانية</> : null}<br />{w.prize ? 'القسيمة في الحساب الآن · بلا ورق' : 'الأسرع ضغطاً يفوز'}</div></div>
-      {w.grid && <WinCard grid={w.grid} cells={w.cells} drawn={shown} no={w.cardNo} />}</div>);
+  if (g.phase === 'tie') {
+    return live(<div className="ov"><div className="bg2" style={{ fontFamily: 'var(--disp)', fontWeight: 700 }}>ضغطات متقاربة</div>
+      <p><b className="lat">{s.pending}</b> ضغطات صحيحة بفارق أجزاء من الثانية</p><div className="spin" /><small>الليدر يحسم الآن · السحب متوقّف</small></div>);
   }
+  if (g.phase === 'won') return <Won s={s} shown={shown} live={live} />;
   // ended
   return <><Bg tue={tue} /><div className="two" style={{ top: 70 }}><div className="col"><Brand />
     <div style={{ font: '700 110px/1.1 var(--disp)', color: 'var(--gold)', textShadow: '0 0 40px rgba(138,3,3,.4)' }}>انتهى البنجو</div>
     <div style={{ font: '500 38px/1.4 var(--text)', color: '#cfc6b4' }}>شكراً لكم · القسائم في حسابات الفائزين</div></div>
-    <div className="col"><div className="panel noir"><h3>فائزو الليلة</h3>{s.winners.length ? s.winners.map(w => {
-      const x = g.stages[w.stage];
-      return <div className="row" key={w.stage}><PatIcon p={x?.pattern || 'line'} sm /><div className="nm2">{w.name}<small>المرحلة {w.stage + 1} · {x?.label}</small></div>{x?.prize && <span className="pz">{prizeTxt(x)}</span>}</div>;
+    <div className="col"><div className="panel noir"><h3>فائزو الليلة</h3>{s.winners.some(w => (w.kind || 'win') === 'win') ? g.stages.map((x, i) => {
+      const ws = winsOf(s, i); if (!ws.length) return null;
+      const cons = s.winners.filter(w => w.stage === i && w.kind === 'consolation');
+      return <div className="row" key={i}><PatIcon p={x?.pattern || 'line'} sm /><div className="nm2">{ws.map(w => w.name).join(' و')}
+        <small>المرحلة {i + 1} · {x?.label}{ws[0].how === 'shared' ? ' · تقاسموها' : ws[0].how === 'draw' ? ' · بالقرعة' : ''}{cons.length ? ` · ترضية: ${cons.map(c => c.name).join('، ')}` : ''}</small></div>{x?.prize && <span className="pz">{prizeTxt(x)}</span>}</div>;
     }) : <p style={{ font: '500 30px var(--text)', color: 'var(--muted)' }}>لا فائزين</p>}</div></div></div></>;
+}
+
+function Won({ s, shown, live }: { s: LiveState; shown: number[]; live: (x?: React.ReactNode) => React.ReactNode }) {
+  const g = s.game!, st = g.stages[g.stageIdx];
+  const ws: LiveWinner[] = winsOf(s, g.stageIdx);
+  const cons = s.winners.filter(x => x.stage === g.stageIdx && x.kind === 'consolation');
+  const w = ws[0];
+  const spin = useSpin(w?.how === 'draw' ? w.pool : null, g.phaseAt);
+  if (!w) return <>{live()}</>;
+  if (spin) return <>{live(<div className="win"><div className="wt"><span className="stamp">قرعة</span><div className="who spin" key={spin}>{spin}</div>
+    <div className="what">قرعة بين {w.pool!.length}: {w.pool!.join('، ')}</div><div className="det">ضغطوا بفارق أجزاء من الثانية، والليدر اختار القرعة</div></div></div>)}</>;
+  const shared = w.how === 'shared' && ws.length > 1;
+  return <>{live(<div className="win"><Confetti /><div className="wt"><span className="stamp">BINGO</span>
+    <div className={`who ${shared ? 'many' : ''}`}>{ws.map(x => x.name).join(' و')}</div>
+    <div className="what">{shared ? `تقاسموا جائزة ${st?.patternLabel}` : `فاز بـ${st?.patternLabel}`}</div>{w.prize && <span className="prize">{prizeTxt(st)}{shared ? ` ÷ ${ws.length}` : ''}</span>}
+    <div className="det">{w.how === 'draw' ? <>فاز بالقرعة بين {w.pool?.join('، ')}</> : shared ? <>ضغطوا بفارق أجزاء من الثانية، فتقاسموا الجائزة</>
+      : <>اكتملت الورقة عند الرقم <b>{shown.length}</b>{w.afterMs != null ? <> · ضُغط بعده بـ <b>{(w.afterMs / 1000).toFixed(1)}</b> ثانية</> : null}</>}
+      <br />{w.prize ? 'القسيمة في الحساب الآن · بلا ورق' : 'الأسرع ضغطاً يفوز'}</div>
+    {cons.length > 0 && <div className="cons">🎁 جائزة ترضية: {cons.map(c => c.name).join('، ')}</div>}</div>
+    {!shared && w.grid && <WinCard grid={w.grid} cells={w.cells} drawn={shown} no={w.cardNo} />}</div>)}</>;
 }
 
 export default function BingoTv({ gameId, fill = 'window', joinPath = '/bingo' }: { gameId?: number | null; fill?: 'window' | 'parent'; joinPath?: string }) {

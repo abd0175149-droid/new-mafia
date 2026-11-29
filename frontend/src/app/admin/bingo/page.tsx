@@ -103,6 +103,7 @@ function GameEditor({ game, prizes, patterns, defaults, onSaved, onClose }: { ga
           <Field label="مدّة القفل (ث)" htmlFor="bs-lockSec">{num('lockSec', 0, 600)}</Field>
           <Field label="أوراق لكلّ لاعب" htmlFor="bs-cardsPerPlayer">{num('cardsPerPlayer', 1, 3)}</Field>
           <Field label="أوراق يختار منها اللاعب" htmlFor="bs-cardChoices" hint="يتصفّحها بالسحب ويعتمد واحدة قبل التوزيع. ١ = بلا اختيار">{num('cardChoices', 1, 6)}</Field>
+          <Field label="ضغطات متقاربة (مللي ث)" htmlFor="bs-tieMs" hint="ضغطتان صحيحتان بينهما أقلّ من هذا تُعرضان على الليدر ليحسم: الأوّل، أو تقاسم، أو قرعة. ٠ = الأوّل دائماً">{num('tieMs', 0, 5000)}</Field>
           <Field label="العدّ قبل أوّل رقم (ث)" htmlFor="bs-countdownSec">{num('countdownSec', 0, 10)}</Field>
           <Field label="ظهور الرقم بعد السحب (مللي ث)" htmlFor="bs-revealDelayMs" hint="ليصل كلّ الأجهزة قبل لحظة ظهوره">{num('revealDelayMs', 500, 4000)}</Field>
         </div>

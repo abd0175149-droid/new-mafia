@@ -26,6 +26,35 @@ const [A, B, C] = testers.map(t => ({ playerId: t.id, name: t.name, phone: t.pho
 console.log('حسابات الاختبار:', testers.map(t => `${t.id}`).join('، '));
 
 let gameId = 0, prizeId = 0;
+const extraGames: number[] = [];
+// لعبة صغيرة: A و B يكملان العمود B ويضغطان بفارق ٣٠٠ مللي ث، ثمّ يحسم الليدر بالطريقة المطلوبة
+async function tieRound(mode: 'shared' | 'draw' | null) {
+  const g = await createGame({ title: 'فحص — ضغطات متقاربة', isTest: true,
+    settings: { claimWindowSec: 5, revealDelayMs: 500, countdownSec: 0, tieMs: 1000, cardChoices: 1 }, stages: [{ pattern: 'line', prizeText: 'فحص — قسمة', newCard: true }] }, null);
+  extraGames.push(g.id);
+  const code = (await hostAction(g.id, 'open')).state.host.hallCode;
+  await join(g.id, A, { deviceId: `e2e-tA-${g.id}-00000`, code });
+  await join(g.id, B, { deviceId: `e2e-tB-${g.id}-00000`, code });
+  await hostAction(g.id, 'deal'); await hostAction(g.id, 'start');
+  const a = (await meState(g.id, A.playerId)).cards[0], b = (await meState(g.id, B.playerId)).cards[0];
+  const colA = LINES[0].map(i => a.grid[i]), colB = LINES[0].map(i => b.grid[i]);
+  const order = Array.from(new Set([...colA, ...colB]));
+  await db.execute(sql`DELETE FROM bingo_draws WHERE game_id = ${g.id}`);
+  const t0 = Date.now() - 20_000;
+  for (let i = 0; i < order.length; i++) await db.execute(sql`INSERT INTO bingo_draws (game_id, deal_no, seq, number, reveal_at) VALUES (${g.id}, 1, ${i + 1}, ${order[i]}, ${new Date(t0 + i * 1000).toISOString()}::timestamptz)`);
+  const now = Date.now();
+  const ra: any = await claim(g.id, A.playerId, { cardId: a.id, marks: colA, pressAt: now - 1200, rtt: 80 });
+  const rb: any = await claim(g.id, B.playerId, { cardId: b.id, marks: colB, pressAt: now - 900, rtt: 80 });
+  await wait(6200);
+  const st = await hostState(g.id);
+  if (st.game!.phase !== 'tie') throw new Error(`المتوقّع انتظار القرار، والحالة ${st.game!.phase}`);
+  if (mode) await hostAction(g.id, 'decide', { mode, claimIds: [ra.claimId, rb.claimId] });
+  return { ...(await hostState(g.id)), claimIds: [ra.claimId, rb.claimId], gid: g.id };
+}
+async function tieDecideOne() {
+  const r = await tieRound(null);
+  await hostAction(r.gid, 'decide', { mode: 'shared', claimIds: [r.claimIds[0]] });
+}
 try {
   prizeId = (await savePrize({ kind: 'drink', title: 'فحص — مشروب', validDays: 3, active: false })).id;
   const g = await createGame({
@@ -111,16 +140,32 @@ try {
   const dup: any = await claim(gameId, A.playerId, { cardId: meA.cards[0].id, marks: rowA, pressAt: pressA, rtt: 120 });
   ok(dup.dup === true, 'إعادة الإرسال لا تكرّر الضغطة');
   await wait(6500);
+  // الضغطتان بينهما أقلّ من ثانية: لا حسم آليّ — الليدر يقرّر (قرار المالك 2026-11-30)
+  ok((await liveState(gameId)).game!.phase === 'tie', 'ضغطتان متقاربتان: اللعبة تنتظر قرار الليدر');
+  const hsT = await hostState(gameId);
+  const nA = hsT.host.near.find((x: any) => x.playerId === A.playerId), nB = hsT.host.near.find((x: any) => x.playerId === B.playerId);
+  ok(nA?.left === 0 && nA.pressed && nB?.left === 0 && nB.pressed, 'الليدر يرى من اكتملت ورقته وضغط');
+  const lateT: any = await claim(gameId, C.playerId, { cardId: meC.cards[0].id, marks: [], pressAt: Date.now(), rtt: 80 }).catch(e => ({ outcome: e.code }));
+  ok(['late', 'LOCKED'].includes(lateT.outcome), 'لا ضغطات جديدة أثناء انتظار القرار');
+  await hostAction(gameId, 'decide', { mode: 'first' });
   live = await liveState(gameId);
   const hs = await hostState(gameId);
   const w = hs.host.winners[0];
-  ok(live.game!.phase === 'won', 'حُسمت المرحلة بعد إغلاق النافذة');
+  ok(live.game!.phase === 'won' && hs.host.winners.filter((x: any) => x.kind === 'win').length === 1, 'الليدر اعتمد الأوّل وحده');
   ok(w?.playerId === A.playerId, `الفائز من ضغط أوّلاً لا من وصل أوّلاً (فاز ${w?.playerId}، والمتوقّع ${A.playerId})`);
   ok(!!w?.code, `قسيمة صدرت للفائز: ${w?.code}`);
   const late: any = await claim(gameId, C.playerId, { cardId: meC.cards[0].id, marks: [], pressAt: Date.now(), rtt: 80 }).catch(e => ({ outcome: e.code }));
   ok(['late', 'LOCKED'].includes(late.outcome), 'ضغطة بعد الحسم لا تُقبل');
   const meA2 = await meState(gameId, A.playerId);
   ok(meA2.vouchers.length === 1 && meA2.vouchers[0].title === 'فحص — مشروب', 'القسيمة في حساب الفائز');
+
+  // ── جائزة ترضية من الليدر
+  await throws(() => hostAction(gameId, 'console', { playerId: C.playerId }), '', 'الترضية تحتاج جائزة');
+  await hostAction(gameId, 'console', { playerId: C.playerId, prizeText: 'فحص — ترضية' });
+  const meC2 = await meState(gameId, C.playerId);
+  ok(meC2.vouchers.some((v: any) => v.title === 'فحص — ترضية') && meC2.awards.some((a: any) => a.kind === 'consolation'), 'جائزة الترضية في حساب اللاعب');
+  await throws(() => hostAction(gameId, 'console', { playerId: C.playerId, prizeText: 'فحص — ترضية' }), '', 'لا ترضيتان للاعب في المرحلة نفسها');
+  ok((await liveState(gameId)).winners.filter((x: any) => x.stage === 0 && x.kind === 'win').length === 1, 'الترضية لا تُحسب فائزاً');
 
   // ── المرحلة الثانية بالورقة نفسها، والسحب التلقائيّ
   await hostAction(gameId, 'next');
@@ -138,6 +183,16 @@ try {
   await throws(() => redeemVoucher(w.code, { id: 0, name: 'فحص آليّ' }), '', 'لا تُصرف مرّتين');
   ok(!!(await findVoucher(w.code)).redeemedAt, 'الصرف محفوظ');
 
+  // ── أكثر من فائز: تقاسم الجائزة، ثمّ قرعة بين المتقاربين
+  const shared = await tieRound('shared');
+  const sw = shared.host.winners.filter((x: any) => x.kind === 'win');
+  ok(sw.length === 2 && sw.every((x: any) => x.how === 'shared' && x.shareOf === 2 && x.code), 'التقاسم: قسيمة لكلّ فائز');
+  ok(sw.every((x: any) => String(x.prize?.title || '').includes('مقسومة على 2')), 'القسيمة تقول إنّها مقسومة');
+  const drawn = await tieRound('draw');
+  const dw = drawn.host.winners.filter((x: any) => x.kind === 'win');
+  ok(dw.length === 1 && dw[0].how === 'draw' && dw[0].pool?.length === 2 && dw[0].code, 'القرعة: فائز واحد من اثنين، والجائزة كاملة');
+  await throws(() => tieDecideOne(), '', 'التقاسم يحتاج فائزَين على الأقلّ');
+
   // ── الإنهاء ثمّ الإعادة من الصفر (للتجارب)
   await hostAction(gameId, 'end');
   ok((await liveState(gameId)).game!.status === 'ended', 'انتهت اللعبة');
@@ -150,6 +205,10 @@ try {
   if (gameId) {
     await db.execute(sql`DELETE FROM club_vouchers WHERE source = 'bingo' AND source_ref = ${gameId} AND is_test = true`);
     await db.execute(sql`DELETE FROM bingo_games WHERE id = ${gameId}`);
+  }
+  for (const id of extraGames) {
+    await db.execute(sql`DELETE FROM club_vouchers WHERE source = 'bingo' AND source_ref = ${id} AND is_test = true`);
+    await db.execute(sql`DELETE FROM bingo_games WHERE id = ${id}`);
   }
   if (prizeId) await db.execute(sql`DELETE FROM bingo_prizes WHERE id = ${prizeId}`);
   console.log(`\n🎱 e2e-bingo: ${pass} ✓ ${fail ? fail + ' ✗' : ''} — مُسح أثر الفحص`);

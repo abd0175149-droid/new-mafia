@@ -80,6 +80,27 @@ export function validGrid(g: unknown): g is number[] {
   return true;
 }
 
+/**
+ * كم ينقص الورقة لتكمل النمط بالأرقام المسحوبة (بلا نظر إلى تعليم اللاعب — تعليمه في جوّاله):
+ * left = أقلّ عدد خانات ناقصة، need = الأرقام التي تكمل أقرب صيغة (أيّها يكفي حين left = 1)
+ */
+export function nearness(grid: number[], drawn: Set<number>, p: Pattern): { left: number; need: number[] } {
+  let left = Infinity; const need = new Set<number>();
+  for (const set of candidateSets(p)) {
+    const miss = set.filter(i => i !== FREE && !drawn.has(grid[i])).map(i => grid[i]);
+    if (miss.length < left) { left = miss.length; need.clear(); }
+    if (miss.length === left) for (const n of miss) need.add(n);
+  }
+  return { left: Number.isFinite(left) ? left : 25, need: [...need].sort((a, b) => a - b) };
+}
+
+/** الضغطات الصحيحة القريبة من الأولى (ضمن tieMs) — تُعرض على الليدر ليحسم: الأوّل وحده أم أكثر من فائز */
+export function closeClaims<T extends WindowClaim>(ranked: T[], tieMs: number): T[] {
+  if (!ranked.length) return [];
+  if (!(tieMs > 0)) return [ranked[0]];
+  return ranked.filter(c => c.pressAt - ranked[0].pressAt <= tieMs);
+}
+
 /** أوراقٌ مقترحة يختار اللاعب منها واحدة (مختلفة فيما بينها) */
 export function offerGrids(count: number, rnd: (n: number) => number = randomInt): number[][] {
   const out: number[][] = [], seen = new Set<string>();
@@ -181,10 +202,12 @@ export interface BingoSettings {
   requireCode: boolean;
   /** كم ورقة تُعرض على اللاعب ليختار منها قبل التوزيع (١ = بلا اختيار) */
   cardChoices: number;
+  /** ضغطتان صحيحتان بينهما أقلّ من هذا (مللي ث) تُعرضان على الليدر ليحسم؛ ٠ = الأوّل دائماً */
+  tieMs: number;
 }
 export const DEFAULT_SETTINGS: BingoSettings = {
   drawMode: 'press', autoSeconds: 8, claimWindowSec: 20, revealDelayMs: 1500, joinUntilDraw: 3,
-  glowDelaySec: 5, maxStrikes: 3, lockSec: 30, cardsPerPlayer: 1, countdownSec: 3, requireCode: true, cardChoices: 4,
+  glowDelaySec: 5, maxStrikes: 3, lockSec: 30, cardsPerPlayer: 1, countdownSec: 3, requireCode: true, cardChoices: 4, tieMs: 1000,
 };
 const clampInt = (v: any, lo: number, hi: number, d: number) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 export function cleanSettings(s: any): BingoSettings {
@@ -202,6 +225,7 @@ export function cleanSettings(s: any): BingoSettings {
     countdownSec: clampInt(s.countdownSec, 0, 10, d.countdownSec),
     requireCode: s.requireCode !== false,
     cardChoices: clampInt(s.cardChoices, 1, 6, d.cardChoices),
+    tieMs: clampInt(s.tieMs, 0, 5000, d.tieMs),
   };
 }
 

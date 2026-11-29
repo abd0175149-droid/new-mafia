@@ -111,3 +111,32 @@
 .bnhost .lk-wcard figcaption i{ width: 12px; height: 12px; border-radius: 3px; display: inline-block; background: #16130f; border: 1px solid #3a3226; }
 .bnhost .lk-wcard figcaption i.w{ background: #C5A059; border-color: #ecd398; }
 .bnhost .lk-wcard figcaption b{ margin-inline-start: auto; color: #C5A059; font-variant-numeric: tabular-nums; }
+/* ── قريبون من الفوز، والضغطات المتقاربة، وجائزة الترضية (قرار المالك 2026-11-30) ── */
+.bnhost .lk-num{ font: 800 13px/1 Outfit, sans-serif; color: #ecd398; unicode-bidi: isolate; }
+.bnhost .lk-near{ display: flex; flex-direction: column; gap: 10px; }
+.bnhost .lk-stat.done.on{ border-color: rgba(208,71,76,.6); background: rgba(208,71,76,.1); }
+.bnhost .lk-stat.done.on b{ color: #f2a6a9; }
+.bnhost .lk-stat.one.on{ border-color: rgba(197,160,89,.6); background: rgba(197,160,89,.1); }
+.bnhost .lk-stat.one.on b{ color: #C5A059; }
+.bnhost .lk-stat.two.on b{ color: #cfc6b4; }
+.bnhost .lk-ngrp{ display: flex; flex-direction: column; gap: 6px; }
+.bnhost .lk-ngrp h4{ margin: 2px 0 0; font-size: 13px; font-weight: 700; color: #9a8f7e; }
+.bnhost .lk-ngrp h4 span{ font-weight: 500; }
+.bnhost .lk-ngrp h4.done{ color: #f2a6a9; }
+.bnhost .lk-ngrp h4.one{ color: #C5A059; }
+.bnhost .lk-row.warn{ border-color: rgba(208,71,76,.55); background: rgba(208,71,76,.07); }
+.bnhost .lk-btn.sm{ min-height: 36px; padding: 0 10px; font-size: 12.5px; border-radius: 10px; flex: none; }
+.bnhost .lk-btn.big{ width: 100%; min-height: 60px; font-size: 16px; line-height: 1.25; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.bnhost .lk-btn.big small{ font-size: 12px; font-weight: 500; opacity: .85; }
+.bnhost .lk-btn:disabled{ opacity: .45; }
+.bnhost .lk-decide{ display: flex; flex-direction: column; gap: 8px; }
+.bnhost .lk-row.pick{ cursor: pointer; }
+.bnhost .lk-row input[type=checkbox]{ width: 24px; height: 24px; flex: none; accent-color: #C5A059; }
+.bnhost .lk-field{ display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: #cfc6b4; }
+.bnhost .lk-field span{ flex: none; width: 54px; }
+.bnhost .lk-field select,.bnhost .lk-input{ flex: 1; min-width: 0; min-height: 44px; border-radius: 12px; border: 1px solid #2a241c; background: #16130f; color: #efe8da; padding: 0 10px; font: inherit; font-size: 14px; }
+.bnhost .lk-input{ width: 100%; box-sizing: border-box; }
+.bnhost .lk-given{ display: flex; flex-direction: column; gap: 6px; padding-top: 4px; border-top: 1px solid #1d1914; }
+.bnhost .lk-wcards{ display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
+.bnhost .lk-wcards > div{ flex: 1 1 220px; max-width: 280px; display: flex; flex-direction: column; gap: 6px; }
+.bnhost .lk-wname{ text-align: center; color: #99dcba; font-size: 14px; }
