@@ -411,7 +411,7 @@ function Lineup({ s }: { s: any }) {
       <div className="z-top"><Club small /></div>
       <div className="z-lineup">
         <div className="ttl"><KT text="الكروت الخمسة" d={0.2} /></div>
-        <div className="row">
+        <div className="cards5">
           {cards.map((c, i) => (
             <div className="lc" key={c.key} style={{ animationDelay: `${0.4 + i * 0.15}s` }}>
               <div className="im"><img src={cardSrc(c.image)} alt={c.name} /><i className="glint" style={{ animationDelay: `${1.8 + i * 0.2}s` }} /></div>
