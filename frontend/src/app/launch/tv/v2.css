@@ -199,3 +199,5 @@
 @keyframes x-pop{from{opacity:0;transform:scale(.82)}}
 @keyframes x-rot{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.t2 *,.t2 *::before,.t2 *::after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}}
+.t2 .x-end .mark{font-size:8vw;line-height:1.5}
+.t2 .x-end .motto{margin-top:1.4vh}
