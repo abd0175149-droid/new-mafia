@@ -148,11 +148,12 @@ export async function publicState(previewKey?: string, opts: { admin?: boolean }
     } : null;
   }
   if (st >= rank('cards')) {
-    // wt: أوقات ظهور الكلمات (ثوانٍ من بدء مقطع الراوي) — النصّ يظهر مع الصوت لا قبله
-    out.cardsIntro = c.cardsIntro ? { text: c.cardsIntro.text || '', wt: Array.isArray(c.cardsIntro.wt) ? c.cardsIntro.wt : null } : null;
+    // wt: أوقات ظهور الكلمات (ثوانٍ من بدء مقطع الراوي) — النصّ يظهر مع الصوت لا قبله (الجوّال)
+    // ws/we: بداية كلّ كلمة ونهايتها من محاذاة صوت الراوي بالنصّ — الكلمة المضاءة على التلفاز
+    out.cardsIntro = c.cardsIntro ? { text: c.cardsIntro.text || '', wt: Array.isArray(c.cardsIntro.wt) ? c.cardsIntro.wt : null, ws: nums(c.cardsIntro.ws), we: nums(c.cardsIntro.we) } : null;
     out.cards = cardsOf(c).slice(0, revealedCards(r)).map((x: any) => ({
       key: x.key, name: x.name, slogan: x.slogan, text: x.text, entry: x.entry, image: `/api/launch-show/asset/card/${encodeURIComponent(x.key)}`,
-      wt: Array.isArray(x.wt) ? x.wt : null,
+      wt: Array.isArray(x.wt) ? x.wt : null, ws: nums(x.ws), we: nums(x.we),
     }));
     out.cardsTotal = cardsOf(c).length;
     out.clipAt = r.stage === 'cards' ? clipAt(r, r.card_index === -1 ? c.cardsIntro?.audio : cardsOf(c)[r.card_index]?.audio) : null;

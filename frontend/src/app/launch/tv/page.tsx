@@ -76,23 +76,33 @@ function najwaWords(lines: Line[], ws?: number[] | null, we?: number[] | null) {
   return { W, ws: s, we: e };
 }
 
-function NajwaReader({ lines, ws, we, startAt, serverNow }: { lines: Line[]; ws?: number[] | null; we?: number[] | null; startAt: number; serverNow: () => number }) {
-  const N = useMemo(() => najwaWords(lines, ws, we), [lines, ws, we]);
+const FIN_AFTER = 1.2;   // بعد آخر كلمة بهذه المدّة يستقرّ نصّ الكرت كاملاً مقروءاً
+
+/** ساعة الكلمات إطاراً إطاراً: i = آخر كلمة بدأت، on = ما زالت تُقال، fin = انتهى المقطع */
+function useWordPos(ws: number[], we: number[], startAt: number, serverNow: () => number) {
   const start = useRef(startAt); start.current = startAt;
-  const [pos, setPos] = useState({ i: -1, on: false });
+  const [pos, setPos] = useState({ i: -1, on: false, fin: false });
   useEffect(() => {
     let id = 0;
     const f = () => {
       const t = (serverNow() - start.current) / 1000 + VIS_LEAD;
-      let lo = 0, hi = N.ws.length - 1, i = -1;
-      while (lo <= hi) { const m = (lo + hi) >> 1; if (N.ws[m] <= t) { i = m; lo = m + 1; } else hi = m - 1; }
-      const on = i >= 0 && t <= N.we[i] + HOLD;
-      setPos(p => (p.i === i && p.on === on ? p : { i, on }));
+      let lo = 0, hi = ws.length - 1, i = -1;
+      while (lo <= hi) { const m = (lo + hi) >> 1; if (ws[m] <= t) { i = m; lo = m + 1; } else hi = m - 1; }
+      const on = i >= 0 && t <= we[i] + HOLD;
+      const fin = ws.length > 0 && t > we[we.length - 1] + FIN_AFTER;
+      setPos(p => (p.i === i && p.on === on && p.fin === fin ? p : { i, on, fin }));
       id = requestAnimationFrame(f);
     };
     id = requestAnimationFrame(f);
     return () => cancelAnimationFrame(id);
-  }, [N, serverNow]);
+  }, [ws, we, serverNow]);
+  return pos;
+}
+const wcls = (i: number, pos: { i: number; on: boolean }) => (i === pos.i && pos.on ? 'w c' : i <= pos.i ? 'w p' : 'w');
+
+function NajwaReader({ lines, ws, we, startAt, serverNow }: { lines: Line[]; ws?: number[] | null; we?: number[] | null; startAt: number; serverNow: () => number }) {
+  const N = useMemo(() => najwaWords(lines, ws, we), [lines, ws, we]);
+  const pos = useWordPos(N.ws, N.we, startAt, serverNow);
 
   // التمرير: سطر الكلمة الحاليّة يبقى عند خطّ القراءة؛ ينتقل سطراً سطراً بانسياب
   const box = useRef<HTMLDivElement>(null); const inner = useRef<HTMLDivElement>(null);
@@ -112,7 +122,7 @@ function NajwaReader({ lines, ws, we, startAt, serverNow }: { lines: Line[]; ws?
     setY(o => (o != null && Math.abs(o - target) < 0.5 ? o : target));
   }, [pos.i, rev]);
 
-  const cls = (i: number) => (i === pos.i && pos.on ? 'w c' : i <= pos.i ? 'w p' : 'w');
+  const cls = (i: number) => wcls(i, pos);
   return (
     <div className={`nj${ready && y != null ? ' ready' : ''}`} ref={box}>
       <div className="nj-in" ref={inner} style={{ transform: `translateY(${y ?? 0}px)`, opacity: y == null ? 0 : 1 }}>
@@ -154,9 +164,31 @@ function Break({ s, e, now, serverNow }: { s: any; e: number; now: number; serve
   );
 }
 
-function Cards({ s, e, now }: { s: any; e: number; now: number }) {
+// ── نصّ الراوي (مقدّمة الكروت وكلّ كرت): نفس طريقة نجوى — النصّ ظاهرٌ باهتاً، والكلمة التي تُقال الآن مضاءة،
+//    وما قيل أخفت قليلاً؛ وبعد آخر كلمة يستقرّ النصّ كاملاً مقروءاً. ws/we من محاذاة صوت الراوي (clip-align.py).
+type Seg = { text?: string | null; cls: string; wc?: string };
+const okTimes = (segs: Seg[], ws?: number[] | null, we?: number[] | null) => {
+  const n = segs.reduce((a, g) => a + words(g.text).length, 0);
+  return !!ws && !!we && n > 0 && ws.length === n && we.length === n;
+};
+function ClipWords({ segs, ws, we, startAt, serverNow }: { segs: Seg[]; ws: number[]; we: number[]; startAt: number; serverNow: () => number }) {
+  const pos = useWordPos(ws, we, startAt, serverNow);
+  let n = 0;
+  return (
+    <div className={`cw${pos.fin ? ' fin' : ''}`}>
+      {segs.map((g, k) => (
+        <div key={k} className={g.cls}>
+          {words(g.text).map(w => { const i = n++; return <Fragment key={i}><span className={`${wcls(i, pos)}${g.wc ? ' ' + g.wc : ''}`}>{w}</span>{' '}</Fragment>; })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Cards({ s, e, now, serverNow }: { s: any; e: number; now: number; serverNow: () => number }) {
   // ثواني مقطع الراوي: من بدئه الفعليّ على لابتوب الصوت إن وصل، وإلّا من الموعد المخطّط (CUE)
   const clipEl = (cue: number) => (typeof s.clipAt === 'number' ? (now - s.clipAt) / 1000 : e - cue);
+  const clipStart = (cue: number) => (typeof s.clipAt === 'number' ? s.clipAt : s.stageAt + cue * 1000);
   const cards: Card[] = s.cards || [];
   const total = Number(s.cardsTotal || 5);
   const cur = s.cardIndex >= 0 ? cards[s.cardIndex] : null;
@@ -170,11 +202,17 @@ function Cards({ s, e, now }: { s: any; e: number; now: number }) {
     </div>
   );
   if (!cur) {
+    const ci = s.cardsIntro;
+    const segs: Seg[] = [{ text: ci?.text, cls: 'ci' }];
     return (
       <>
         <div className="center" style={{ paddingBottom: '18vh' }}>
           <div className="big ls-gold fadein" style={{ fontSize: '6vw' }}>{toAr(total)} كروت جديدة</div>
-          {s.cardsIntro?.text && <div className="caption" style={{ position: 'static', marginTop: '4vh', maxWidth: '70vw' }}><SyncText text={s.cardsIntro.text} wt={s.cardsIntro.wt} el={clipEl(CUE.intro)} /></div>}
+          {ci?.text && <div className="caption" style={{ position: 'static', marginTop: '4vh', maxWidth: '70vw' }}>
+            {okTimes(segs, ci.ws, ci.we)
+              ? <ClipWords segs={segs} ws={ci.ws} we={ci.we} startAt={clipStart(CUE.intro)} serverNow={serverNow} />
+              : <SyncText text={ci.text} wt={ci.wt} el={clipEl(CUE.intro)} />}
+          </div>}
         </div>
         {row}
       </>
@@ -182,6 +220,8 @@ function Cards({ s, e, now }: { s: any; e: number; now: number }) {
   }
   const el = clipEl(CUE.card);
   const nN = words(cur.name).length, sN = words(cur.slogan).length;
+  const segs: Seg[] = [{ text: cur.name, cls: 'nm', wc: 'ls-gold' }, { text: cur.slogan, cls: 'sl' }, { text: cur.text, cls: 'tx' }];
+  const timed = okTimes(segs, cur.ws, cur.we);
   return (
     <>
       <div className="cardstage">
@@ -193,9 +233,13 @@ function Cards({ s, e, now }: { s: any; e: number; now: number }) {
         </div>
         {/* نصّ الراوي يظهر مع صوته: الاسم حين يُقال كاملاً، ثمّ الشعار والوصف كلمةً كلمة */}
         <div className="cinfo" key={cur.key + '-i'}>
-          <div className={`nm ls-gold sw${saidAll(cur.wt, 0, nN, el) ? ' on' : ''}`}>{cur.name}</div>
-          <div className="sl"><SyncText text={cur.slogan} wt={cur.wt} from={nN} el={el} /></div>
-          <div className="tx"><SyncText text={cur.text} wt={cur.wt} from={nN + sN} el={el} /></div>
+          {timed
+            ? <ClipWords segs={segs} ws={cur.ws!} we={cur.we!} startAt={clipStart(CUE.card)} serverNow={serverNow} />
+            : <>
+                <div className={`nm ls-gold sw${saidAll(cur.wt, 0, nN, el) ? ' on' : ''}`}>{cur.name}</div>
+                <div className="sl"><SyncText text={cur.slogan} wt={cur.wt} from={nN} el={el} /></div>
+                <div className="tx"><SyncText text={cur.text} wt={cur.wt} from={nN + sN} el={el} /></div>
+              </>}
           {cur.entry && saidAll(cur.wt, 0, nN + sN + words(cur.text).length, el) && <div className="en fadein">{cur.entry}</div>}
         </div>
       </div>
@@ -271,7 +315,7 @@ export default function LaunchTV() {
       {s.stage === 'idle' && <div className="center"><img className="logo" src="/launch/logo-gold.svg" alt="" /><div className="club" style={{ marginTop: '2vh' }}>نادي المافيا</div></div>}
       {s.stage === 'countdown' && <Countdown s={s} now={now} />}
       {s.stage === 'break' && <Break s={s} e={e} now={now} serverNow={serverNow} />}
-      {s.stage === 'cards' && <Cards s={s} e={e} now={now} />}
+      {s.stage === 'cards' && <Cards s={s} e={e} now={now} serverNow={serverNow} />}
       {s.stage === 'lineup' && <Lineup s={s} />}
       {(s.stage === 'predict' || s.stage === 'predict_closed' || s.stage === 'result') && <Predict s={s} e={e} />}
       {s.stage === 'draw' && <Draw s={s} e={e} />}

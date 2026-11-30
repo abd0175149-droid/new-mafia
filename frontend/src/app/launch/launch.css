@@ -94,6 +94,18 @@
 .tv .cinfo .nm{font:700 6vw/1 var(--disp)}
 .tv .cinfo .sl{font:700 2.6vw/1.4 var(--disp);color:var(--bone);margin-top:3vh}
 .tv .cinfo .tx{font:400 1.9vw/1.75 var(--text);color:rgba(242,233,216,.88);margin-top:3vh;max-width:46vw}
+/* نصّ الراوي (المقدّمة وكلّ كرت) بطريقة نجوى: باهتٌ لم يُقل، أخفت ما قيل، والكلمة الحاليّة مضاءة فوراً؛
+   وبعد آخر كلمة (fin) يستقرّ النصّ كاملاً بألوانه العاديّة ليُقرأ ما دام الكرت معروضاً */
+.tv .cw .w{transition:color .22s ease,text-shadow .22s ease,opacity .22s ease,filter .22s ease}
+.tv .cw .w.c{transition:none}
+.tv .cw .sl .w,.tv .cw .tx .w,.tv .cw .ci .w{color:rgba(242,233,216,.3)}
+.tv .cw .sl .w.p,.tv .cw .tx .w.p,.tv .cw .ci .w.p{color:rgba(242,233,216,.62)}
+.tv .cw .sl .w.c,.tv .cw .tx .w.c,.tv .cw .ci .w.c{color:#FFF4D6;text-shadow:0 0 .8vw rgba(255,216,140,.8),0 0 2.2vw rgba(231,205,134,.45)}
+.tv .cw.fin .sl .w.p,.tv .cw.fin .ci .w.p{color:var(--bone)}
+.tv .cw.fin .tx .w.p{color:rgba(242,233,216,.88)}
+.tv .cw .nm .w{opacity:.3}
+.tv .cw .nm .w.p,.tv .cw .nm .w.c{opacity:1}
+.tv .cw .nm .w.c{filter:drop-shadow(0 0 .7vw rgba(255,216,140,.7))}
 .tv .cinfo .en{display:inline-block;margin-top:3.5vh;padding-top:1.6vh;border-top:.1vw solid rgba(201,162,74,.5);font:600 1.8vw/1 var(--text);color:var(--gold2)}
 .tv .row{position:absolute;bottom:6vh;left:0;right:0;display:flex;justify-content:center;gap:1.6vw}
 .tv .row .mini{width:7.2vw;aspect-ratio:848/1264;border-radius:.6vw;overflow:hidden;box-shadow:0 1vw 2vw rgba(0,0,0,.6);position:relative}

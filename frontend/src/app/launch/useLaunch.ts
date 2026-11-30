@@ -129,7 +129,7 @@ export function countdown(ms: number) {
 export type Line = { t: number; text: string; kind?: 'narr' | 'verse' };
 /** ws/we: بداية كلّ كلمة من كلمات الحكاية ونهايتها (ثوانٍ من بدء صوت نجوى)؛ at: بدؤه الفعليّ بساعة السيرفر */
 export type Prophecy = { lead?: number; lines: Line[]; ws?: number[] | null; we?: number[] | null; at?: number | null };
-export type Card = { key: string; name: string; slogan: string; text: string; entry: string; image: string; wt?: number[] | null };
+export type Card = { key: string; name: string; slogan: string; text: string; entry: string; image: string; wt?: number[] | null; ws?: number[] | null; we?: number[] | null };
 
 /** متى يبدأ لابتوب الصوت مقاطع الراوي بعد ضغطة الليدر (ثوانٍ من stageAt) — الشاشات تحسب منها ظهور الكلمات */
 export const CUE = { intro: 0.8, card: 1.0 };
