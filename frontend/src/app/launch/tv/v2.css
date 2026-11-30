@@ -147,8 +147,8 @@
 @keyframes x-glint{to{transform:translateX(130%)}}
 .t2 .x-certs .side{text-align:right;display:flex;flex-direction:column;align-items:flex-start}
 .t2 .x-certs .cnt{font:500 1.6vw/1.3 var(--text);color:var(--smoke);animation:kw-in .8s .3s var(--eo) both}
-.t2 .x-certs .who{height:6.2vw;margin:1.6vh 0 0}
-.t2 .x-certs .nick{height:4.8vw;margin:.8vh 0 0}
+.t2 .x-certs .who{height:8.4vw;margin:1.2vh 0 0}
+.t2 .x-certs .nick{height:6vw;margin:.4vh 0 0}
 .t2 .x-certs .side .x-rule{margin:3vh 0 2.6vh}
 .t2 .x-certs .proof{font:400 2vw/1.7 var(--text);color:var(--bone);max-width:44vw}
 
