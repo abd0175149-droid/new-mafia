@@ -216,7 +216,7 @@ export default function LaunchControl() {
           <div className="pt">الرجوع لأوّل الليلة</div>
           <div className="stat">كلّ الشاشات والجوّالات ترجع لما قبل العدّ التنازليّ. قائمتا الشهادات والسحب تبقيان كما هما.</div>
           {liveNight && <div className="err" style={{ marginTop: 0 }}>انتبه: هذه ليلة الإطلاق. المسح يحذف أصوات الضيوف الحقيقيّة في سؤال الانتظار.</div>}
-          <button type="button" className="b warn" disabled={busy} onClick={() => { setRestart(false); send('reset', { wipe: true }); }}>تجربة جديدة: امسح أصوات سؤال الانتظار</button>
+          <button type="button" className="b warn" disabled={busy} onClick={() => { setRestart(false); send('reset', { wipe: true }); }}>تجربة جديدة: امسح الأصوات وتوقّعات الأرقام والفائزين</button>
           <button type="button" className="b" disabled={busy} onClick={() => { setRestart(false); send('reset', { wipe: false }); }}>للبداية مع الإبقاء على الأصوات</button>
           <button type="button" className="b" onClick={() => setRestart(false)}>إلغاء</button>
         </div>
