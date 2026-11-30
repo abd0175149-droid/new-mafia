@@ -273,9 +273,9 @@
 .t3 .z-file.chp.p1 .nm{font-size:3.4vw;color:var(--gold3);text-shadow:0 0 1.4vw rgba(233,200,115,.45)}
 .t3 .z-file.chp .facts{width:100%;margin-top:1vh}
 .t3 .z-file.chp .fact{font-size:1.3vw;margin:.8vh 0}
-.t3 .z-file.chp .stamp{position:absolute;left:-.6vw;top:-1.4vh;display:flex;flex-direction:column;align-items:center;border:.25vw solid #D2AC55;outline:.12vw solid #D2AC55;outline-offset:.25vw;border-radius:.6vw;padding:.5vw 1.1vw;color:var(--gold);background:rgba(20,18,16,.55);transform:rotate(-10deg);animation:z-stamp2 .5s 1.1s cubic-bezier(.3,0,.2,1) both}
+.t3 .z-file.chp .stamp{position:absolute;left:-2.2vw;top:-1.8vh;display:flex;flex-direction:column;align-items:center;border:.25vw solid #D2AC55;outline:.12vw solid #D2AC55;outline-offset:.25vw;border-radius:.6vw;padding:.5vw 1.1vw;color:var(--gold);background:rgba(20,18,16,.55);transform:rotate(-10deg);animation:z-stamp2 .5s 1.1s cubic-bezier(.3,0,.2,1) both}
 .t3 .z-file.chp .stamp small{font:700 .75vw/1 var(--type);letter-spacing:.25vw}
-.t3 .z-file.chp .stamp b{font:700 1.9vw/1.15 var(--ruqaa)}
+.t3 .z-file.chp .stamp b{font:700 1.7vw/1.15 var(--ruqaa)}
 @keyframes z-stamp2{from{opacity:0;transform:rotate(-22deg) scale(2.4)}to{opacity:.96;transform:rotate(-10deg) scale(1)}}
 .t3 .z-file.chp.p1.open{animation:z-halo 3.2s 1s ease-in-out infinite}
 @keyframes z-halo{0%,100%{box-shadow:0 2vw 4vw rgba(0,0,0,.7),0 0 3vw rgba(233,200,115,.22)}50%{box-shadow:0 2vw 4vw rgba(0,0,0,.7),0 0 6vw rgba(233,200,115,.45)}}
