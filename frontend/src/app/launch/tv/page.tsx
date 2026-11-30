@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLaunch, countdown, toAr, cardSrc, CUE, type Line, type Card, type Prophecy } from '../useLaunch';
 import { SyncText, saidAll, words } from '../Parts';
+import TvV2 from './V2';
 
 const SPIN_S = 7;
 
@@ -368,7 +369,19 @@ function Draw({ s, e }: { s: any; e: number }) {
   );
 }
 
+/** التصميم الثاني «ديكو نوار» للمراجعة: ‎?v=2‎ (يُحفظ على الجهاز)، و‎?v=1‎ يرجع للأوّل */
 export default function LaunchTV() {
+  const [v, setV] = useState<string | null>(null);
+  useEffect(() => {
+    let q = new URLSearchParams(window.location.search).get('v');
+    try { if (q) localStorage.setItem('launch_tv_v', q); else q = localStorage.getItem('launch_tv_v'); } catch { /* */ }
+    setV(q === '2' ? '2' : '1');
+  }, []);
+  if (!v) return <div className="tv" />;
+  return v === '2' ? <TvV2 /> : <TvV1 />;
+}
+
+function TvV1() {
   const { state: s, serverNow, error } = useLaunch<any>(600, false, 'tv');
   const now = serverNow();
   const e = s ? (now - s.stageAt) / 1000 : 0;
