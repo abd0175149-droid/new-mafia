@@ -55,6 +55,9 @@ function Countdown({ s, now }: { s: any; now: number }) {
 // التوقيت: ws/we لكلّ كلمة (من محاذاة الصوت بالنصّ) + بدء الصوت الفعليّ على لابتوب الصوت (prophecy.at)،
 // والساعة إطاراً إطاراً (requestAnimationFrame) لا كلّ ٢٠٠ ملّي ثانية.
 const HOLD = 0.12;      // تبقى الكلمة مضاءة لحظةً بعد آخر حروفها
+// تُضاء الكلمة قبل بدايتها بـ٦٠ ملّي ثانية: الرسم يأخذ إطاراً أو اثنين وشاشة التلفاز تضيف تأخيرها،
+// والعين تلاحظ الصورة المتأخّرة عن الصوت أسرع بكثير من المتقدّمة عليه (ITU-R BT.1359: ٤٥ مقابل ١٢٥ ملّي ثانية)
+const VIS_LEAD = 0.06;
 const ANCHOR = 0.42;    // موضع سطر القراءة من ارتفاع الصندوق
 
 type NjWord = { text: string; line: number };
@@ -80,7 +83,7 @@ function NajwaReader({ lines, ws, we, startAt, serverNow }: { lines: Line[]; ws?
   useEffect(() => {
     let id = 0;
     const f = () => {
-      const t = (serverNow() - start.current) / 1000;
+      const t = (serverNow() - start.current) / 1000 + VIS_LEAD;
       let lo = 0, hi = N.ws.length - 1, i = -1;
       while (lo <= hi) { const m = (lo + hi) >> 1; if (N.ws[m] <= t) { i = m; lo = m + 1; } else hi = m - 1; }
       const on = i >= 0 && t <= N.we[i] + HOLD;

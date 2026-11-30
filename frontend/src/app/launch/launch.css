@@ -71,9 +71,10 @@
 .tv .nj-l{margin:0 0 1.6vh;font:500 3vw/1.72 var(--text);text-align:center}
 .tv .nj-l.v{font:700 3.3vw/1.62 var(--ruqaa);margin-bottom:.6vh}
 .tv .nj-l.v + .nj-l:not(.v){margin-top:1.8vh}
-.tv .nj .w{color:rgba(242,233,216,.3);transition:color .45s ease,text-shadow .45s ease}
-.tv .nj .w.p{color:rgba(242,233,216,.6)}
-.tv .nj .w.c{color:#FFF4D6;text-shadow:0 0 .8vw rgba(255,216,140,.8),0 0 2.2vw rgba(231,205,134,.45);transition-duration:.07s}
+.tv .nj .w{color:rgba(242,233,216,.3);transition:color .22s ease,text-shadow .22s ease}
+.tv .nj .w.p{color:rgba(242,233,216,.58)}
+/* الإضاءة فوريّة (بلا تدرّج) لتقع مع بداية الكلمة نفسها؛ الانطفاء وحده متدرّج */
+.tv .nj .w.c{color:#FFF4D6;text-shadow:0 0 .8vw rgba(255,216,140,.8),0 0 2.2vw rgba(231,205,134,.45);transition:none}
 .tv .nj .v .w{color:rgba(231,205,134,.3)}
 .tv .nj .v .w.p{color:rgba(231,205,134,.68)}
 .tv .nj .v .w.c{color:#FFE9A8;text-shadow:0 0 .9vw rgba(255,206,110,.85),0 0 2.4vw rgba(231,180,90,.5)}
