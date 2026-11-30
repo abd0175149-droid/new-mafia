@@ -8,7 +8,7 @@ import { useLaunch, countdown, toAr, deviceId, API, cardSrc, playerAccount, inAp
 import { Prompter, SyncText, saidAll, words } from './Parts';
 import './g2.css';
 
-const RANK = ['idle', 'countdown', 'club', 'stats', 'certs', 'sponsors', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'];
+const RANK = ['idle', 'countdown', 'club', 'stats', 'champs', 'certs', 'sponsors', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'];
 const at = (s: string) => RANK.indexOf(s);
 const SPIN_S = 7;
 
@@ -21,7 +21,7 @@ const first = (n: string) => String(n || '').trim().split(/\s+/)[0] || '';
 /** ما يُكتب أسفل الشاشة حين لا ينتظر الضيفَ ردٌّ */
 const QUIET: Record<string, string> = {
   idle: 'انتظر كسر الختم… عينك على الشاشة', countdown: 'انتظر كسر الختم… عينك على الشاشة',
-  club: 'عينك على الشاشة', stats: 'أرقام موسم العنقاء… على الشاشة', certs: 'الشهادات تُوزَّع… يمكن اسمك الجاي',
+  club: 'عينك على الشاشة', stats: 'أرقام موسم العنقاء… على الشاشة', champs: 'تتويج أبطال الموسم… على الشاشة', certs: 'الشهادات تُوزَّع… يمكن اسمك الجاي',
   break: 'نجوى تحكي… تابع الشاشة', cards: 'الكروت تنكشف… تابع الشاشة', lineup: 'الكروت تنكشف… تابع الشاشة',
   draw: 'السحب الآن… عينك على الشاشة', bingo: 'البنغو بدأ', end: 'شكراً إنّك كنت معنا الليلة',
 };
@@ -184,6 +184,13 @@ export default function LaunchGuest() {
             n('gr' + k, won ? <>مبروك! أنت الفائز. تعال استلم هديّتك.</> : mine.value === Number(x.n) ? <>توقّعك صحّ بالضبط!</> : <>الفرق بين توقّعك والرقم {toAr(Math.abs(mine.value - Number(x.n)))}.</>, won ? 'gold' : '');
           }
         });
+      }
+      // تتويج الأبطال: من الثالث إلى الأوّل، كلٌّ حين يُكشف على الشاشة
+      if (st >= at('champs')) {
+        n('cht', s.champs?.title || 'أبطال موسم العنقاء');
+        const PL = ['', 'الأوّل', 'الثاني', 'الثالث'];
+        [...(s.champs?.items || [])].sort((a: any, b: any) => b.place - a.place).forEach((x: any) =>
+          n('chp' + x.place, <>المركز {PL[x.place]}: <b>{x.name}</b>{x.place === 1 ? <span className="sub">بطل موسم العنقاء</span> : null}</>, 'gold'));
       }
       if (st >= at('sponsors') && (s.sponsors || []).length) n('spons', <>هذه الليلة برعاية: <b>{(s.sponsors || []).map((x: any) => x.name).join('، ')}</b></>);
       if (st >= at('certs') && (s.certs?.items || []).length) {

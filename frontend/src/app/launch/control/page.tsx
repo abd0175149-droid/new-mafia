@@ -5,12 +5,16 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useLaunch, staffToken, toAr, API } from '../useLaunch';
+import { rankName } from '@/lib/ranks';
 
 const STAGE_AR: Record<string, string> = {
-  idle: 'قبل البداية', countdown: 'الاستقبال والعدّ', club: 'تعريف بالنادي', stats: 'أرقام موسم العنقاء', certs: 'الشهادات', sponsors: 'شركاء الليلة',
+  idle: 'قبل البداية', countdown: 'الاستقبال والعدّ', club: 'تعريف بالنادي', stats: 'أرقام موسم العنقاء', champs: 'تتويج أبطال الموسم', certs: 'الشهادات', sponsors: 'شركاء الليلة',
   break: 'كسر الختم والنبوءة', cards: 'كشف الكروت', lineup: 'الكروت معاً', draw: 'سحب مسابقة إنستجرام', bingo: 'البنغو', end: 'ختام الليلة',
 };
 const HOLD_MS = 2000;
+const PLACE_AR = ['', 'المركز الأوّل', 'المركز الثاني', 'المركز الثالث'];
+/** في التتويج: الخطوة ٠ مقدّمة، ثمّ ١ ⟵ الثالث، ٢ ⟵ الثاني، ٣ ⟵ الأوّل. أيّ مركزٍ يُكشف بالخطوة k */
+const placeAt = (k: number) => 4 - k;
 const mmss = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); return toAr(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`); };
 
 /** نافذة المقطع الذي يشتغل الآن (يُقفل فيها «التالي») */
@@ -33,6 +37,8 @@ function Preview({ s }: { s: any }) {
   const slide = (x: any) => x && <>{x.kicker && <small>{x.kicker}</small>}{x.num != null && <b className="pn">{toAr(x.num)}</b>}<b>{x.title}</b>{x.text && <span>{x.text}</span>}</>;
   const stat = (x: any, i: number) => x && <><b className="pn">{toAr(x.n)}</b><b>{x.label}</b>{(s.guessOn || []).includes(i) && <em className="tag">الجمهور يتوقّع</em>}</>;
   const cert = (x: any) => x && <><b>{x.name}</b><b className="nk">«{x.nick}»</b>{x.proof && <span>{!x.noLabel && 'والدليل: '}{x.proof}</span>}</>;
+  const champs: any[] = s.champs || [];
+  const champ = (place: number) => { const x = champs.find(y => y.place === place); return x && <><small>{PLACE_AR[place]}</small><b>{x.name}</b><span>{rankName(x.tier)}، {toAr(x.games)} لعبة، {toAr(x.wins)} فوز</span></>; };
   let now: React.ReactNode = null, nxt: React.ReactNode = null;
   if (s.stage === 'countdown') nxt = slide(slides[0]);
   if (s.stage === 'club') { now = slide(slides[step]); nxt = step + 1 < slides.length ? slide(slides[step + 1]) : stat(stats[0], 0); }
@@ -40,7 +46,11 @@ function Preview({ s }: { s: any }) {
     now = stat(stats[step], step);
     // التوقّع مفتوح: الضغطة التالية توقف العدّاد على الرقم الصحيح، لا تنتقل للرقم التالي
     nxt = s.guess?.open ? <><small>يقف العدّاد ويُغلق التوقّع على</small><b className="pn">{toAr(stats[step]?.n)}</b></>
-      : step + 1 < stats.length ? stat(stats[step + 1], step + 1) : cert(certs[0]);
+      : step + 1 < stats.length ? stat(stats[step + 1], step + 1) : <><small>تتويج أبطال الموسم</small><b>ثلاثة ملفّات مختومة على الشاشة</b></>;
+  }
+  if (s.stage === 'champs') {
+    now = step === 0 ? <><small>تتويج أبطال الموسم</small><b>ثلاثة ملفّات مختومة</b></> : champ(placeAt(step));
+    nxt = step < 3 ? champ(placeAt(step + 1)) : cert(certs[0]);
   }
   if (s.stage === 'certs') { now = cert(certs[step]); nxt = step + 1 < certs.length ? cert(certs[step + 1]) : <b>شركاء الليلة ({toAr((c.sponsors || []).length)})</b>; }
   if (!now && !nxt) return null;
@@ -63,7 +73,7 @@ function GuessPanel({ s, busy, send, twice, armed }: { s: any; busy: boolean; se
       <div className="stat">اختر قبل عرض الرقم: الرقم المختار يدور على الشاشة ولا يقف حتّى تضغط «اكشف الرقم».</div>
       <div className="glist">
         {items.map((x, i) => {
-          const shown = s.stage === 'stats' ? i <= Number(s.step ?? 0) : ['certs', 'sponsors', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'].includes(s.stage);
+          const shown = s.stage === 'stats' ? i <= Number(s.step ?? 0) : ['champs', 'certs', 'sponsors', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'].includes(s.stage);
           const locked = rev[String(i)] != null || (shown && !on.includes(i));
           return (
             <label key={i} className={`gi ${on.includes(i) ? 'on' : ''}`}>
@@ -97,6 +107,47 @@ function GuessPanel({ s, busy, send, twice, armed }: { s: any; busy: boolean; se
   );
 }
 
+/** أبطال الموسم: الثلاثة المختارون بوضوح (ومن على الشاشة ومن التالي)، والتغيير مطويّ تحت (استبعاد/اسم كما يُقرأ) */
+function ChampSheet({ s, busy, send }: { s: any; busy: boolean; send: (a: string, x?: any) => Promise<void> | void }) {
+  const pool: any[] = s.champPool || [];
+  const picked = pool.filter(x => !x.skipped).slice(0, 3);
+  const live = s.stage === 'champs'; const step = live ? Number(s.step ?? 0) : -1;
+  const shown = (place: number) => live && step >= 1 && place >= placeAt(step);
+  const nextPlace = live && step < 3 ? placeAt(step + 1) : 0;
+  return (
+    <div className="panel csh chs">
+      <div className="ch1"><b>أبطال الموسم</b><span>{live ? (step === 0 ? 'الملفّات المختومة على الشاشة' : `كُشف ${toAr(step)} من ٣`) : 'أوّل ٣ في ترتيب الموسم'}</span></div>
+      {picked.length === 0 && <div className="stat">لا ترتيب للموسم بعد.</div>}
+      <ol className="clist">
+        {[...picked].map((x, i) => ({ x, place: i + 1 })).reverse().map(({ x, place }) => (
+          <li key={x.id} className={`cr ${shown(place) ? 'cur' : place === nextPlace ? 'nx' : ''}`}>
+            <span className="pf">{x.photo ? <img src={x.photo} alt="" /> : <span className="ini">{String(x.name || '?').slice(0, 1)}</span>}<span className="no">{toAr(place)}</span></span>
+            <div className="cx">
+              <div className="nm"><b>{x.name}</b>{shown(place) && <em>على الشاشة</em>}{place === nextPlace && <em className="n">التالي</em>}</div>
+              <div className="meta">{PLACE_AR[place]} — {rankName(x.tier)}، {toAr(x.games)} لعبة، {toAr(x.wins)} فوز</div>
+            </div>
+          </li>
+        ))}
+      </ol>
+      <details className="cedit">
+        <summary>تغيير الأبطال أو أسمائهم</summary>
+        <div className="stat">نفس ترتيب التطبيق. «استبعد» يُخرج اللاعب ويأخذ التالي مكانه. الاسم يُكتب كما يُقرأ على الشاشة.</div>
+        <div className="ed">
+          {pool.map(x => (
+            <div key={x.id} className={`er ${x.skipped ? 'off' : ''}`}>
+              <span className="pos">{toAr(x.pos)}</span>
+              <input defaultValue={x.name} key={x.name} disabled={busy} dir="auto" aria-label={`الاسم على الشاشة: ${x.raw}`}
+                onBlur={ev => { const v = ev.target.value.trim(); if (v && v !== x.name) send('champ_name', { id: x.id, name: v }); }} />
+              <button type="button" className="b" disabled={busy} onClick={() => send('champ_skip', { id: x.id, skip: !x.skipped })}>{x.skipped ? 'أرجعه' : 'استبعد'}</button>
+              {x.raw !== x.name && <small>في التطبيق: <span dir="auto">{x.raw}</span></small>}
+            </div>
+          ))}
+        </div>
+      </details>
+    </div>
+  );
+}
+
 /** كشف الشهادات أثناء الفعالية: من انتهى ✓، من على الشاشة الآن (بنصّه كاملاً)، ومن التالي — بترتيب المناداة.
  *  التعديل اليدويّ مطويّ تحت (القائمة تأتي من صفحة الشهادات المعتمدة) */
 function CertSheet({ s, busy, send }: { s: any; busy: boolean; send: (a: string, x?: any) => Promise<void> | void }) {
@@ -116,7 +167,7 @@ function CertSheet({ s, busy, send }: { s: any; busy: boolean; send: (a: string,
     <div className="panel csh">
       <div className="ch1">
         <b>الشهادات</b>
-        <span>{live ? <>الشهادة <b>{toAr(cur + 1)}</b> من {toAr(certs.length)}</> : <>{toAr(certs.length)} بترتيب المناداة</>}</span>
+        <span>{live ? <>الشهادة <b>{toAr(cur + 1)}</b> من {toAr(certs.length)}</> : <>{toAr(certs.length)} {certs.some(x => x.pos) ? 'بترتيب الرانك' : 'بترتيب المناداة'}</>}</span>
       </div>
       {live && <div className="bar"><i style={{ width: `${certs.length ? ((cur + 1) / certs.length) * 100 : 0}%` }} /></div>}
       {certs.length === 0 && <div className="stat">لا شهادات بعد.</div>}
@@ -127,7 +178,7 @@ function CertSheet({ s, busy, send }: { s: any; busy: boolean; send: (a: string,
             <li key={i} className={`cr ${st}`}>
               <span className="no">{st === 'done' ? '✓' : toAr(i + 1)}</span>
               <div className="cx">
-                <div className="nm"><b>{x.name}</b>{st === 'cur' && <em>على الشاشة الآن</em>}{st === 'nx' && <em className="n">التالية</em>}</div>
+                <div className="nm"><b>{x.name}</b>{st === 'cur' && <em>على الشاشة الآن</em>}{st === 'nx' && <em className="n">التالية</em>}{x.pos ? <span className="rk">المركز {toAr(x.pos)}</span> : null}</div>
                 {x.nick && <div className="nk">«{x.nick}»</div>}
                 {st === 'cur' && x.proof && <p>{x.proof}</p>}
               </div>
@@ -146,7 +197,7 @@ function CertSheet({ s, busy, send }: { s: any; busy: boolean; send: (a: string,
 }
 
 export default function LaunchControl() {
-  const { state: s, error, refresh, serverNow } = useLaunch<any>(900, true);
+  const { state: s, error, refresh, serverNow, realNow } = useLaunch<any>(900, true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [armed, setArmed] = useState<string | null>(null);
@@ -187,6 +238,9 @@ export default function LaunchControl() {
   // من ٣ ساعات قبل الكسر صارت الليلة حقيقيّة: المسح يحذف نبوءات الضيوف
   const liveNight = !!c.breakAt && now >= new Date(c.breakAt).getTime() - 3 * 3600_000;
   const locked = !!lock && now < lock.until;
+  // إيقافٌ مؤقّت ساري (كسر الختم والكروت): ساعة العرض واقفة، والقفل معها
+  const paused = !!s.pause && s.pause.at != null;
+  const canPause = ['break', 'cards'].includes(s.stage);
 
   // الخطوة التالية — بترتيب جدول الليلة
   const step = Number(s.step ?? 0), steps = Number(s.steps || 0);
@@ -200,7 +254,14 @@ export default function LaunchControl() {
     case 'club': next = within(`الشريحة ${toAr(step + 2)} من ${toAr(steps)}`) || { key: 'stats', label: 'انتقل لأرقام موسم العنقاء', run: () => send('goto', { stage: 'stats' }) }; break;
     case 'stats': next = s.guess?.open
       ? { key: 'reveal' + step, label: 'اكشف الرقم الآن (يقف العدّاد ويُغلق التوقّع)', run: () => send('guess_reveal'), confirm: true }
-      : within(`الرقم ${toAr(step + 2)} من ${toAr(steps)}`) || { key: 'certs', label: 'انتقل لتوزيع الشهادات', run: () => send('goto', { stage: 'certs' }) }; break;
+      : within(`الرقم ${toAr(step + 2)} من ${toAr(steps)}`) || { key: 'champs', label: 'انتقل لتتويج أبطال الموسم', run: () => send('goto', { stage: 'champs' }) }; break;
+    case 'champs': {
+      const who = (place: number) => (s.champs || []).find((x: any) => x.place === place)?.name || '';
+      next = step < 3
+        ? { key: 'ch' + (step + 1), label: placeAt(step + 1) === 1 ? `اكشف البطل (المركز الأوّل): ${who(1)}` : `اكشف ${PLACE_AR[placeAt(step + 1)]}: ${who(placeAt(step + 1))}`, run: () => send('step', { dir: 1 }), confirm: placeAt(step + 1) === 1 }
+        : { key: 'certs', label: 'انتقل لتوزيع الشهادات', run: () => send('goto', { stage: 'certs' }) };
+      break;
+    }
     case 'certs': next = within(`الشهادة التالية: ${certs[step + 1]?.name || ''}`) || { key: 'spons', label: 'اعرض شركاء الليلة', run: () => send('goto', { stage: 'sponsors' }) }; break;
     case 'sponsors': next = { key: 'break', label: 'اكسر الختم', run: () => send('goto', { stage: 'break' }), confirm: true }; break;
     case 'break': next = { key: 'cards', label: 'ابدأ كشف الكروت', run: () => send('card_next') }; break;
@@ -225,6 +286,7 @@ export default function LaunchControl() {
 
   const sub = s.stage === 'cards' ? (s.cardIndex < 0 ? 'المقدّمة' : `${cards[s.cardIndex]?.name || ''} — الكرت ${toAr(s.cardIndex + 1)} من ${toAr(cards.length)}`)
     : s.stage === 'certs' ? (steps ? `${toAr(step + 1)} من ${toAr(steps)}` : 'لا قائمة بعد')
+    : s.stage === 'champs' ? (step === 0 ? 'الملفّات المختومة' : `كُشف ${toAr(step)} من ٣`)
     : ['club', 'stats'].includes(s.stage) && steps ? `${toAr(step + 1)} من ${toAr(steps)}` : '';
   const soundTxt = !pr.sound?.alive ? 'غير متّصل' : pr.sound.playing ? `يشغّل ${pr.sound.playing}` : 'جاهز';
 
@@ -245,10 +307,17 @@ export default function LaunchControl() {
           <button type="button" className={`gob ${locked ? 'lock' : ''} ${armed === next.key ? 'armed' : ''}`} disabled={busy}
             style={locked ? { background: `conic-gradient(rgba(231,205,134,.85) 0 ${hold * 100}%, transparent ${hold * 100}% 100%), radial-gradient(circle at 50% 35%,#3a2c1c,#1a130c)` } : undefined}
             onClick={press} onPointerDown={holdStart} onPointerUp={holdEnd} onPointerLeave={holdEnd} onPointerCancel={holdEnd} onContextMenu={ev => ev.preventDefault()}>
-            {locked ? <><span className="l1">مقفل</span><span className="l2">{lock!.label}</span><span className="l3">{mmss(lock!.until - now)}</span></>
+            {locked ? <><span className="l1">{paused ? 'متوقّف' : 'مقفل'}</span><span className="l2">{paused ? 'إيقاف مؤقّت' : lock!.label}</span><span className="l3">{mmss(lock!.until - now)}</span></>
               : <span className="l1">{armed === next.key ? 'اضغط مرّة ثانية' : 'التالي'}</span>}
           </button>
           <div className="nxl">{locked ? 'اضغط مطوّلاً ثانيتين للتجاوز' : next.label}{!locked && next.confirm ? ' · ضغطتان' : ''}</div>
+          {canPause && (
+            <button type="button" className={`pz ${paused ? 'on' : ''}`} disabled={busy} onClick={() => send('pause', { on: !paused })}>
+              {paused
+                ? <><b>▶ استئناف</b><small>متوقّف منذ {mmss(realNow() - s.pause.at)} — يكمل الصوت والنصّ من نفس الكلمة</small></>
+                : <><b>❚❚ إيقاف مؤقّت</b><small>يقف صوت الحكاية والكلمة المضاءة معاً</small></>}
+            </button>
+          )}
         </div>
       ) : <div className="gowrap"><button type="button" className="gob lock" style={{ cursor: 'pointer' }} onClick={() => setRestart(true)}><span className="l1">انتهت الليلة</span><span className="l2">اضغط للبدء من جديد</span></button></div>}
 
@@ -277,8 +346,9 @@ export default function LaunchControl() {
         </div>
       )}
       {['idle', 'countdown', 'club', 'stats'].includes(s.stage) && <GuessPanel s={s} busy={busy} send={send} twice={twice} armed={armed} />}
-      {['idle', 'countdown', 'club', 'stats', 'certs'].includes(s.stage) && <CertSheet s={s} busy={busy} send={send} />}
-      {['club', 'stats', 'certs'].includes(s.stage) && step > 0 && (
+      {['idle', 'countdown', 'club', 'stats', 'champs'].includes(s.stage) && <ChampSheet s={s} busy={busy} send={send} />}
+      {['idle', 'countdown', 'club', 'stats', 'champs', 'certs'].includes(s.stage) && <CertSheet s={s} busy={busy} send={send} />}
+      {['club', 'stats', 'champs', 'certs'].includes(s.stage) && step > 0 && (
         <div className="panel"><button type="button" className="b" disabled={busy} onClick={() => send('step', { dir: -1 })}>الخطوة السابقة</button></div>
       )}
       {['idle', 'countdown', 'club', 'stats', 'break', 'cards', 'lineup', 'draw'].includes(s.stage) && (

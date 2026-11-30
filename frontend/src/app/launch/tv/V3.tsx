@@ -11,6 +11,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useLaunch, countdown, toAr, cardSrc, CUE, type Line, type Card, type Prophecy } from '../useLaunch';
 import { SyncText, saidAll, words } from '../Parts';
 import { Odometer } from './fx';
+import { rankName } from '@/lib/ranks';
 import './v3.css';
 
 const SPIN_S = 7;
@@ -29,6 +30,7 @@ const SCENE: Record<string, { bg: string; dim: number; blur?: number; rain: numb
   countdown: { bg: 'lineup', dim: 0.25, rain: 0.7 },
   club: { bg: 'alley-a', dim: 0.55, rain: 0.6 },
   stats: { bg: 'lineup-blur', dim: 0.6, rain: 0.5 },
+  champs: { bg: 'lineup-blur', dim: 0.7, rain: 0.35 },
   certs: { bg: 'lineup-blur', dim: 0.7, rain: 0.4 },
   sponsors: { bg: 'lineup-blur', dim: 0.66, rain: 0.5 },
   break: { bg: 'alley-a', dim: 0.5, rain: 1 },
@@ -228,6 +230,54 @@ function Stats({ s }: { s: any }) {
           </motion.div>
         )}
       </AnimatePresence>
+    </>
+  );
+}
+
+// ── تتويج أبطال الموسم: ثلاثة ملفّات مختومة على منصّة (الثاني يميناً، البطل في الوسط أعلى، الثالث يساراً)،
+//    تُفتح من الثالث إلى الأوّل: يسقط الختم وتظهر الصورة والاسم والرتبة، وللبطل ختم «بطل العنقاء» ──
+const PLACE_AR = ['', 'المركز الأوّل', 'المركز الثاني', 'المركز الثالث'];
+function Champs({ s }: { s: any }) {
+  const total = Math.min(3, Number(s.champs?.total ?? 3));
+  const items: any[] = s.champs?.items || [];
+  const order = [2, 1, 3].filter(p => p <= total);
+  return (
+    <>
+      <div className="z-top"><Club small /></div>
+      <div className="z-champs">
+        <div className="ttl"><KT text={s.champs?.title || 'أبطال موسم العنقاء'} d={0.2} /></div>
+        {items.length === 0 && <div className="sub"><KT text="أوّل ثلاثة في ترتيب الموسم… مين فيهم البطل؟" d={0.9} step={0.06} /></div>}
+        <div className="podium">
+          {order.map(place => {
+            const x = items.find(i => i.place === place);
+            return (
+              <motion.div key={place} className={`z-file chp p${place} ${x ? 'open' : 'shut'}`} initial={{ opacity: 0, y: 50 }} animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 1, delay: 0.4 + (place === 1 ? 0.3 : place === 2 ? 0 : 0.15), ease: EASE_OUT }}>
+                <div className="ref"><span>{PLACE_AR[place]}</span><b className="n">#0{place}</b></div>
+                <AnimatePresence mode="wait">
+                  {x ? (
+                    <motion.div key="open" className="body" initial={{ opacity: 0, filter: 'blur(14px)', scale: 0.96 }} animate={{ opacity: 1, filter: 'blur(0px)', scale: 1 }} transition={{ duration: 1, ease: EASE_OUT }}>
+                      {x.photo ? <img className="ph" src={x.photo} alt="" /> : <div className="ph none"><img src="/launch/tex/logo-white.svg" alt="" /></div>}
+                      <div className="nm">{x.name}</div>
+                      <div className="facts">
+                        <Fact k="الرتبة" v={rankName(x.tier)} />
+                        <Fact k="ألعاب الموسم" v={toAr(x.games)} />
+                        <Fact k="فوز" v={toAr(x.wins)} />
+                      </div>
+                      {place === 1 && <div className="stamp"><small>CHAMPION</small><b>بطل العنقاء</b></div>}
+                    </motion.div>
+                  ) : (
+                    <motion.div key="shut" className="body" exit={{ opacity: 0, scale: 1.08, filter: 'blur(10px)', transition: { duration: 0.5 } }}>
+                      <img className="seal" src="/launch/tex/seal-red.webp" alt="" />
+                      <div className="q">؟</div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.div>
+            );
+          })}
+        </div>
+      </div>
     </>
   );
 }
@@ -563,7 +613,7 @@ export default function TvV3() {
     const we: number[] = Array.isArray(pr.we) ? pr.we : []; const tEnd = we.length ? we[we.length - 1] : 70; const t = (now - at) / 1000;
     dim = e < 2 ? 0.82 : t >= -0.8 && t < tEnd + 2.5 ? 0.8 : 0.5;
   }
-  const view = ['club', 'stats', 'certs', 'cards'].includes(stage) ? stage : `${stage}:${s?.seq ?? 0}`;
+  const view = ['club', 'stats', 'champs', 'certs', 'cards'].includes(stage) ? stage : `${stage}:${s?.seq ?? 0}`;
   return (
     <div className={`tv t3 st-${stage}`}>
       <AnimatePresence>
@@ -582,6 +632,7 @@ export default function TvV3() {
             {stage === 'countdown' && <Countdown s={s} now={now} />}
             {stage === 'club' && <ClubIntro s={s} />}
             {stage === 'stats' && <Stats s={s} />}
+            {stage === 'champs' && <Champs s={s} />}
             {stage === 'certs' && <Certs s={s} />}
             {stage === 'sponsors' && <Sponsors s={s} />}
             {stage === 'break' && <Break s={s} e={e} now={now} serverNow={serverNow} />}

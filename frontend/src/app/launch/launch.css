@@ -381,3 +381,27 @@
 .ctl .cr.nx{border:1px dashed rgba(231,205,134,.55)}
 .ctl .cedit summary{cursor:pointer;font:600 14px/1 var(--text);color:var(--muted);padding:8px 0 2px}
 .ctl .cedit[open]{display:grid;gap:8px}
+
+/* جهاز التحكّم: الإيقاف المؤقّت (كسر الختم والكروت) */
+.ctl .pz{display:flex;flex-direction:column;align-items:center;gap:5px;width:100%;margin-top:14px;padding:14px 12px;border-radius:14px;border:2px solid rgba(201,164,82,.6);background:#1a1510;color:var(--bone);cursor:pointer;transition:transform .16s ease-out}
+.ctl .pz:active{transform:scale(.97)}
+.ctl .pz b{font:700 21px/1.2 var(--text)}
+.ctl .pz small{font:500 13.5px/1.4 var(--text);color:var(--muted);text-align:center}
+.ctl .pz.on{background:var(--gold2);border-color:var(--gold2);color:#1a140d}
+.ctl .pz.on small{color:#3a2c1c}
+/* جهاز التحكّم: أبطال الموسم */
+.ctl .chs .cr{grid-template-columns:56px 1fr;align-items:center}
+.ctl .chs .pf{position:relative;width:56px;height:56px}
+.ctl .chs .pf img,.ctl .chs .pf .ini{width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid var(--gold2);display:block}
+.ctl .chs .pf .ini{display:grid;place-items:center;background:#231b11;color:var(--gold2);font:700 22px/1 var(--disp)}
+.ctl .chs .pf .no{position:absolute;bottom:-4px;left:-4px;width:24px;height:24px;font-size:13px;background:#1a1510}
+.ctl .chs .cr.cur .pf .no{background:var(--gold2);color:#1a140d}
+.ctl .chs .meta{font:500 14px/1.5 var(--text);color:var(--muted)}
+.ctl .chs .ed{display:grid;gap:10px;margin-top:4px}
+.ctl .chs .er{display:grid;grid-template-columns:30px 1fr auto;gap:8px;align-items:center}
+.ctl .chs .er.off{opacity:.5}
+.ctl .chs .er .pos{font:700 14px/1 var(--text);color:var(--gold2);text-align:center}
+.ctl .chs .er input{min-width:0;background:#120e0a;border:1px solid rgba(201,164,82,.35);color:var(--bone);border-radius:8px;padding:9px 10px;font:600 16px/1.2 var(--text)}
+.ctl .chs .er small{grid-column:2/-1;font:500 12.5px/1.3 var(--text);color:var(--muted)}
+/* كشف الشهادات: مركز صاحبها في ترتيب الموسم */
+.ctl .cr .nm .rk{font:600 12px/1 var(--text);color:var(--muted);border:1px solid rgba(201,164,82,.3);border-radius:999px;padding:4px 8px}

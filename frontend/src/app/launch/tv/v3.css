@@ -248,3 +248,34 @@
 .t3 .z-end .thanks .row{display:flex;gap:1.1vw}
 .t3 .z-end .thanks b{width:4.4vw;height:4.4vw;background:#EEE5D1;border:1px solid var(--gold2);padding:.35vw;display:grid;place-items:center}
 .t3 .z-end .thanks b img{max-width:100%;max-height:100%;mix-blend-mode:multiply}
+
+/* تتويج أبطال الموسم: منصّة من ثلاثة ملفّات بورق القسيمة */
+.t3 .z-champs{position:absolute;inset:11vh 4vw 5vh;display:flex;flex-direction:column;align-items:center}
+.t3 .z-champs .ttl{font:700 4.4vw/1.25 var(--amiri);color:var(--gold3);text-shadow:0 0 1.2vw #000,0 0 3vw rgba(0,0,0,.8)}
+.t3 .z-champs .sub{font:700 2vw/1.4 var(--amiri);color:var(--cream);margin-top:1vh;text-shadow:0 0 1vw #000}
+.t3 .z-champs .podium{flex:1;width:100%;display:flex;justify-content:center;align-items:flex-end;gap:2.4vw;padding-bottom:1vh}
+.t3 .z-file.chp{position:relative;width:22vw;padding:1.6vw 1.8vw 1.8vw;text-align:center}
+.t3 .z-file.chp.p1{width:27vw;margin-bottom:7vh}
+.t3 .z-file.chp.p2{margin-bottom:3vh}
+.t3 .z-file.chp .ref{margin-bottom:1.8vh}
+.t3 .z-file.chp .ref span{font:700 1.5vw/1 var(--ruqaa);color:var(--gold)}
+.t3 .z-file.chp.p1 .ref span{font-size:1.9vw;color:var(--gold3)}
+.t3 .z-file.chp .body{position:relative;display:flex;flex-direction:column;align-items:center}
+.t3 .z-file.chp.shut .body{height:34vh;justify-content:center}
+.t3 .z-file.chp.p1.shut .body{height:40vh}
+.t3 .z-file.chp .seal{width:9vw;filter:drop-shadow(0 1vw 1.6vw rgba(0,0,0,.6));animation:z-breath 5s ease-in-out infinite}
+.t3 .z-file.chp .q{font:700 4vw/1 var(--amiri);color:rgba(236,226,205,.35);margin-top:1.6vh}
+.t3 .z-file.chp .ph{width:10vw;height:10vw;border-radius:50%;object-fit:cover;border:.24vw solid var(--gold2);box-shadow:0 0 2.4vw rgba(233,200,115,.28)}
+.t3 .z-file.chp.p1 .ph{width:13vw;height:13vw;border-color:var(--gold3);box-shadow:0 0 3.4vw rgba(233,200,115,.5)}
+.t3 .z-file.chp .ph.none{display:grid;place-items:center;background:#1c1714}
+.t3 .z-file.chp .ph.none img{width:52%}
+.t3 .z-file.chp .nm{font:700 2.7vw/1.25 var(--amiri);color:var(--bone);margin-top:1.6vh;max-width:100%;overflow-wrap:anywhere}
+.t3 .z-file.chp.p1 .nm{font-size:3.4vw;color:var(--gold3);text-shadow:0 0 1.4vw rgba(233,200,115,.45)}
+.t3 .z-file.chp .facts{width:100%;margin-top:1vh}
+.t3 .z-file.chp .fact{font-size:1.3vw;margin:.8vh 0}
+.t3 .z-file.chp .stamp{position:absolute;left:-.6vw;top:-1.4vh;display:flex;flex-direction:column;align-items:center;border:.25vw solid #D2AC55;outline:.12vw solid #D2AC55;outline-offset:.25vw;border-radius:.6vw;padding:.5vw 1.1vw;color:var(--gold);background:rgba(20,18,16,.55);transform:rotate(-10deg);animation:z-stamp2 .5s 1.1s cubic-bezier(.3,0,.2,1) both}
+.t3 .z-file.chp .stamp small{font:700 .75vw/1 var(--type);letter-spacing:.25vw}
+.t3 .z-file.chp .stamp b{font:700 1.9vw/1.15 var(--ruqaa)}
+@keyframes z-stamp2{from{opacity:0;transform:rotate(-22deg) scale(2.4)}to{opacity:.96;transform:rotate(-10deg) scale(1)}}
+.t3 .z-file.chp.p1.open{animation:z-halo 3.2s 1s ease-in-out infinite}
+@keyframes z-halo{0%,100%{box-shadow:0 2vw 4vw rgba(0,0,0,.7),0 0 3vw rgba(233,200,115,.22)}50%{box-shadow:0 2vw 4vw rgba(0,0,0,.7),0 0 6vw rgba(233,200,115,.45)}}

@@ -19,6 +19,8 @@ export function useLaunch<T = any>(pollMs = 800, staff = false, role?: 'tv' | 'g
   const samples = useRef<{ rtt: number; off: number }[]>([]);
   const [, tick] = useState(0);
   const playRef = useRef(playing); playRef.current = playing;
+  // الإيقاف المؤقّت (حكاية نجوى والكروت): «ساعة العرض» = ساعة السيرفر ناقص ما توقّف، وتقف عند لحظة الإيقاف
+  const pauseRef = useRef<{ at: number | null; total: number } | null>(null);
   const clipRef = useRef(clip); clipRef.current = clip;
 
   const pull = useCallback(async () => {
@@ -44,6 +46,7 @@ export function useLaunch<T = any>(pollMs = 800, staff = false, role?: 'tv' | 'g
         offset.current = xs.reduce((p, x) => (x.rtt < p.rtt ? x : p)).off;
       }
       if (typeof b.pk === 'string') runtimeKey = b.pk;
+      pauseRef.current = b.pause && typeof b.pause === 'object' ? { at: typeof b.pause.at === 'number' ? b.pause.at : null, total: Number(b.pause.total) || 0 } : null;
       setError(null);
       setState(b);
     } catch (e: any) { setError(e?.message || 'تعذّر الاتّصال'); }
@@ -57,8 +60,14 @@ export function useLaunch<T = any>(pollMs = 800, staff = false, role?: 'tv' | 'g
     return () => { alive = false; clearTimeout(h); clearInterval(t); };
   }, [pull, pollMs]);
 
-  const serverNow = useCallback(() => Date.now() + offset.current, []);
-  return { state, error, serverNow, refresh: pull };
+  /** ساعة العرض: كلّ التوقيتات (الختم، الكلمة المضاءة، مقاطع الصوت) تُحسب منها، فتقف كلّها مع الإيقاف المؤقّت */
+  const serverNow = useCallback(() => {
+    const raw = Date.now() + offset.current; const p = pauseRef.current;
+    return p ? (p.at ?? raw) - p.total : raw;
+  }, []);
+  /** ساعة السيرفر الحقيقيّة (لا تقف): للعدّ التنازليّ وما شابه */
+  const realNow = useCallback(() => Date.now() + offset.current, []);
+  return { state, error, serverNow, realNow, refresh: pull };
 }
 
 /** مفتاح المعاينة من رابط الشاشة (?k=…) — للتجربة قبل يوم الإطلاق فقط.

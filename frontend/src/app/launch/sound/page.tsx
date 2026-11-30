@@ -25,6 +25,11 @@ export default function LaunchSound() {
   const [log, setLog] = useState<string[]>([]);
   const lastSeq = useRef<number | null>(null);
   const timers = useRef<any[]>([]);
+  // الإيقاف المؤقّت من جهاز التحكّم: المقطع الذي أُوقف (يكمل من موضعه)، والمقاطع التي لم يحن موعدها بعد (تتأخّر بقدر الإيقاف)
+  const pending = useRef<Cue[]>([]);
+  const held = useRef<string | null>(null);
+  const wasPaused = useRef(false);
+  const paused = !!s?.pause && s.pause.at != null;
   const add = (m: string) => setLog(l => [`${new Date().toLocaleTimeString('ar-JO')} · ${m}`, ...l].slice(0, 40));
 
   const c = s?.content || {};
@@ -58,7 +63,12 @@ export default function LaunchSound() {
 
   useEffect(() => { for (const a of Object.values(clips.current)) a.volume = vol; }, [vol, loaded]);
 
-  const stopAll = () => { for (const a of Object.values(clips.current)) { a.pause(); a.currentTime = 0; } timers.current.forEach(clearTimeout); timers.current = []; nowPlaying.current = null; started.current = null; };
+  const stopAll = () => { for (const a of Object.values(clips.current)) { a.pause(); a.currentTime = 0; } timers.current.forEach(clearTimeout); timers.current = []; pending.current = []; held.current = null; wasPaused.current = false; nowPlaying.current = null; started.current = null; };
+  /** جدولة المقاطع على «ساعة العرض» (تقف مع الإيقاف المؤقّت) */
+  const schedule = (cues: Cue[]) => {
+    timers.current.forEach(clearTimeout); timers.current = []; pending.current = cues;
+    for (const q of cues) timers.current.push(setTimeout(() => { pending.current = pending.current.filter(x => x !== q); play(q.key, q.label); }, Math.max(0, q.at - serverNow())));
+  };
   /** متى سُمعت الثانية صفر من المقطع؟ = ساعة السيرفر الآن − موضع التشغيل؛ وسيط عيّنات أوّل ثانيتين */
   const measure = (key: string, seq: number) => {
     const a = clips.current[key]; if (!a) return;
@@ -110,13 +120,38 @@ export default function LaunchSound() {
       if (c.sfx?.draw) cues.push({ key: c.sfx.draw, at: T, label: 'السحب' });
       if (c.sfx?.win) cues.push({ key: c.sfx.win, at: T + 7000, label: 'الفوز' });
     }
+    // تتويج بطل الموسم (المركز الأوّل)
+    if (s.stage === 'champs' && s.cardIndex === 3 && c.sfx?.win) cues.push({ key: c.sfx.win, at: T + 300, label: 'تتويج البطل' });
+    const ok: Cue[] = [];
     for (const q of cues) {
       const wait = q.at - serverNow();
       if (wait < -2500 || (first && wait < 0)) { add(`فات موعده (شغّله يدويّاً إن لزم): ${q.label}`); continue; }
-      timers.current.push(setTimeout(() => play(q.key, q.label), Math.max(0, wait)));
+      ok.push(q);
     }
+    schedule(ok);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s?.seq, armed]);
+
+  // إيقافٌ مؤقّت ⟵ يقف المقطع مكانه وتتأجّل المقاطع القادمة؛ استئناف ⟵ يكمل من نفس الموضع ويُعاد قياس بدئه (فتلحقه الشاشات)
+  useEffect(() => {
+    if (!armed || !s) return;
+    if (paused && !wasPaused.current) {
+      wasPaused.current = true;
+      timers.current.forEach(clearTimeout); timers.current = [];
+      const np = nowPlaying.current; const a = np ? clips.current[np.key] : null;
+      if (np && a && !a.paused) { a.pause(); held.current = np.key; add(`⏸ إيقاف مؤقّت: ${np.label}`); } else add('⏸ إيقاف مؤقّت');
+    } else if (!paused && wasPaused.current) {
+      wasPaused.current = false;
+      const key = held.current; held.current = null;
+      const a = key ? clips.current[key] : null;
+      if (key && a && nowPlaying.current?.key === key) {
+        const seq = Number(s.seq ?? -1);
+        a.play().then(() => { add(`▶ استئناف: ${nowPlaying.current?.label || ''}`); measure(key, seq); }).catch(() => add('لم يُستأنف الصوت: شغّله يدويّاً'));
+      } else add('▶ استئناف');
+      schedule(pending.current);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paused, armed, s?.seq]);
 
   if (error === 'auth') return <div className="ctl"><h1>لابتوب الصوت</h1><div className="now">هذه الصفحة لحساب الأدمن في لوحة التحكّم فقط. سجّل دخولك به، وترجع لهنا وحدها.</div><Link className="b" style={{ display: 'block', textAlign: 'center', marginTop: 12 }} href="/admin/login?next=/launch/sound">دخول الأدمن</Link></div>;
   const np = nowPlaying.current; const a = np ? clips.current[np.key] : null;
@@ -127,7 +162,7 @@ export default function LaunchSound() {
       <div className="now">وصّل هذا اللابتوب بسمّاعات القاعة، واترك الصفحة مفتوحة طول الليلة ولا تحدّثها. التلفازات صامتة.</div>
       {!armed
         ? <button className="next" onClick={() => { for (const x of Object.values(clips.current)) { x.muted = true; x.play().then(() => { x.pause(); x.currentTime = 0; x.muted = false; }).catch(() => { x.muted = false; }); } setArmed(true); lastSeq.current = s?.seq ?? null; add('الصوت مفعّل: ينتظر ضغطات الليدر'); }}>تفعيل الصوت</button>
-        : <div className={`bigstate ${np ? 'on' : ''}`}><b>{np ? `يشغّل: ${np.label}` : 'جاهز · ينتظر'}</b><i><span style={{ width: `${pct}%` }} /></i></div>}
+        : <div className={`bigstate ${np && !paused ? 'on' : ''}`}><b>{paused ? `متوقّف مؤقّتاً${np ? `: ${np.label}` : ''}` : np ? `يشغّل: ${np.label}` : 'جاهز · ينتظر'}</b><i><span style={{ width: `${pct}%` }} /></i></div>}
       <h2>مستوى الصوت</h2>
       <input type="range" min={0} max={1} step={0.05} value={vol} onChange={e => setVol(Number(e.target.value))} style={{ width: '100%' }} aria-label="مستوى الصوت" />
       <div className="grid"><button className="b" type="button" onClick={tone}>نغمة تجربة (بلا محتوى)</button><button className="b warn" type="button" onClick={() => { stopAll(); add('■ أوقفت كلّ الأصوات'); }}>أوقف كلّ الأصوات</button></div>

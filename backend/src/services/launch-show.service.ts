@@ -14,11 +14,16 @@ import fs from 'fs';
 import path from 'path';
 import { getDB } from '../config/db.js';
 
-// ترتيب الليلة (جدول المالك 2026-11-30): استقبال وعدّ ⟵ تعريف بالنادي ⟵ أرقام الموسم ⟵ الشهادات ⟵ كسر الختم ⟵ الكروت
-// ⟵ الكروت معاً ⟵ سحب مسابقة إنستجرام ⟵ البنغو. (توقّع «أوّل لعبة» حُذف: لا لعب تلك الليلة)
-export const STAGES = ['idle', 'countdown', 'club', 'stats', 'certs', 'sponsors', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'] as const;
-/** مراحل بخطوات داخلها (شريحة/رقم/شهادة) — موضعها في card_index */
-const STEPPED: readonly string[] = ['club', 'stats', 'certs'];
+// ترتيب الليلة (جدول المالك 2026-11-30): استقبال وعدّ ⟵ تعريف بالنادي ⟵ أرقام الموسم ⟵ تتويج أبطاله ⟵ الشهادات ⟵ كسر الختم
+// ⟵ الكروت ⟵ الكروت معاً ⟵ سحب مسابقة إنستجرام ⟵ البنغو. (توقّع «أوّل لعبة» حُذف: لا لعب تلك الليلة)
+// تتويج الأبطال (طلب المالك 2026-12-01): أوّل ٣ في ترتيب الموسم — مقدّمة بثلاثة ملفّات مختومة، ثمّ الثالث فالثاني فالبطل
+export const STAGES = ['idle', 'countdown', 'club', 'stats', 'champs', 'certs', 'sponsors', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'] as const;
+/** مراحل بخطوات داخلها (شريحة/رقم/بطل/شهادة) — موضعها في card_index */
+const STEPPED: readonly string[] = ['club', 'stats', 'champs', 'certs'];
+/** خطوات التتويج: ٠ مقدّمة، ١ المركز الثالث، ٢ الثاني، ٣ الأوّل */
+const CHAMP_STEPS = 4;
+/** الإيقاف المؤقّت مسموحٌ فيه فقط حيث يتكلّم صوتٌ مع نصّ: حكاية نجوى والكروت */
+const PAUSABLE: readonly string[] = ['break', 'cards'];
 export type Stage = typeof STAGES[number];
 const rank = (s: string) => Math.max(0, STAGES.indexOf(s as Stage));
 
@@ -29,9 +34,14 @@ const rows = (r: any): any[] => r?.rows ?? (Array.isArray(r) ? r : []);
 interface Row {
   stage: Stage; seq: number; stage_at: string; card_index: number; poll_open: boolean;
   answer: string | null; winner: any; content: any; updated_at: string; last_action: string | null; run_id: string | null;
-  extra: { certs?: Cert[]; pool?: string[]; guessOn?: number[]; revealed?: Record<string, number>; winners?: Record<string, GuessWinner> } | null;
+  extra: { certs?: Cert[]; pool?: string[]; guessOn?: number[]; revealed?: Record<string, number>; winners?: Record<string, GuessWinner>;
+    champSkip?: number[]; champNames?: Record<string, string>; pause?: Pause } | null;
 }
-type Cert = { name: string; nick: string; proof: string; noLabel?: boolean };
+/** pos: مركز صاحب الشهادة في ترتيب الموسم (الشهادات مرتّبة به)؛ pids: حسابه (أو حساباهما لشهادةٍ مشتركة) */
+type Cert = { name: string; nick: string; proof: string; noLabel?: boolean; pos?: number | null; pids?: number[] };
+/** إيقافٌ مؤقّت لضغطةٍ واحدة (seq): at = متى أُوقف (بساعة السيرفر) أو null وهو يعمل، total = مجموع ما توقّف قبل ذلك.
+ *  كلّ عارضٍ يحسب «ساعة العرض» = ساعة السيرفر − total (وتقف عند at)، فتقف الكلمة المضاءة والصوت معاً ثمّ يكملان */
+type Pause = { seq: number; at: number | null; total: number };
 /** لعبة «توقّع الرقم» في أرقام الموسم: أيّ الأرقام فيها توقّع، ومتى كُشف كلٌّ منها، ومن فاز */
 type GuessWinner = { id: number; name: string; value: number; photo: string | null; diff: number; ms: number };
 
@@ -125,9 +135,51 @@ function stepsOf(r: Row, stage: string): number {
   const c = r.content || {};
   if (stage === 'club') return Array.isArray(c.club?.slides) ? c.club.slides.length : 0;
   if (stage === 'stats') return Array.isArray(c.stats?.items) ? c.stats.items.length : 0;
+  if (stage === 'champs') return CHAMP_STEPS;
   if (stage === 'certs') return certsOf(r).length;
   return 0;
 }
+
+/** الإيقاف المؤقّت الساري (لهذه الضغطة نفسها فقط — أيّ ضغطة جديدة تُلغيه) */
+function pauseOf(r: Row): { at: number | null; total: number } | null {
+  const p = r.extra?.pause;
+  if (!p || p.seq !== r.seq || !PAUSABLE.includes(r.stage)) return null;
+  if (p.at == null && !(p.total > 0)) return null;
+  return { at: typeof p.at === 'number' ? p.at : null, total: Math.max(0, Number(p.total) || 0) };
+}
+
+// ── أبطال الموسم ──
+type Champ = { id: number; pos: number; name: string; raw: string; photo: string | null; tier: string; rr: number; games: number; wins: number; skipped: boolean };
+let champCache: { at: number; key: string; list: Champ[] } | null = null;
+/** أوّل المرشّحين في ترتيب الموسم العادي النشط لمدينة الحفل (بترتيب التطبيق نفسه: الرتبة ثمّ النقاط ثمّ المستوى)؛
+ *  skipped: من استبعده الليدر (حساب طاقمٍ مثلاً) فيأخذ التالي مكانه. الاسم المعروض قابلٌ للتعديل من جهاز التحكّم */
+async function champPool(r: Row, limit = 8): Promise<Champ[]> {
+  const skip = Array.isArray(r.extra?.champSkip) ? r.extra!.champSkip!.map(Number) : [];
+  const names = r.extra?.champNames || {};
+  const city = Number(r.content?.champs?.cityId) || 1;
+  const key = JSON.stringify([skip, names, city, limit]);
+  if (champCache && champCache.key === key && Date.now() - champCache.at < 60_000) return champCache.list;
+  const db = getDB(); if (!db) return [];
+  const rs = rows(await db.execute(sql`SELECT s.player_id, p.name, p.avatar_url, s.rank_tier, s.rank_rr, s.level, s.total_matches, s.total_wins
+      FROM player_season_stats s JOIN players p ON p.id = s.player_id
+      JOIN seasons se ON se.id = s.season_id AND se.type = 'REGULAR' AND se.status = 'ACTIVE'
+     WHERE s.city_id = ${city} AND COALESCE(s.total_matches, 0) > 0
+     ORDER BY CASE s.rank_tier WHEN 'GODFATHER' THEN 5 WHEN 'UNDERBOSS' THEN 4 WHEN 'CAPO' THEN 3 WHEN 'SOLDIER' THEN 2 ELSE 1 END DESC,
+              s.rank_rr DESC, s.level DESC, s.total_wins DESC, s.player_id ASC
+     LIMIT ${limit + skip.length}`));
+  const list: Champ[] = rs.map((x: any, i: number) => {
+    const id = Number(x.player_id); const raw = String(x.name || '').trim();
+    return { id, pos: i + 1, raw, name: String(names[String(id)] || raw).trim() || raw, photo: x.avatar_url || null, tier: x.rank_tier || 'INFORMANT',
+      rr: Number(x.rank_rr) || 0, games: Number(x.total_matches) || 0, wins: Number(x.total_wins) || 0, skipped: skip.includes(id) };
+  });
+  champCache = { at: Date.now(), key, list };
+  return list;
+}
+/** الأبطال الثلاثة بالترتيب (الأوّل أوّلاً) بعد الاستبعاد */
+async function champsOf(r: Row): Promise<Champ[]> {
+  return (await champPool(r)).filter(x => !x.skipped).slice(0, 3);
+}
+const PUBLIC_CHAMP = (x: Champ, place: number) => ({ place, name: x.name, photo: x.photo, tier: x.tier, games: x.games, wins: x.wins });
 
 // ── الحضور: من يتّصل الآن (للأضواء في جهاز الليدر) — في الذاكرة فقط، لا يُحفظ ──
 const seen = { tv: new Map<string, number>(), guest: new Map<string, number>() };
@@ -180,6 +232,7 @@ export async function publicState(previewKey?: string, opts: { admin?: boolean }
     cardIndex: r.card_index, run: r.run_id || null,
     breakAt: c.breakAt || null, qrUrl: c.qrUrl || null,
     poll: { open: !!r.poll_open, question: c.poll?.question || null, options: c.poll?.options || [], counts: k.poll },
+    pause: allowed ? pauseOf(r) : null,
     // باب الدخول من تطبيق اللاعب (الويب المثبّت وأندرويد): يوم الإطلاق، من ١٢ ساعة قبل الكسر إلى ٦ ساعات بعده
     entry: { open: !!breakAt && Date.now() >= breakAt - ENTRY_BEFORE && Date.now() <= breakAt + ENTRY_AFTER },
   };
@@ -203,6 +256,12 @@ export async function publicState(previewKey?: string, opts: { admin?: boolean }
         out.guess = { idx: i, open: guessOpenNow(r), revealedAt: revealedAt(r, i), count, winner: r.extra?.winners?.[String(i)] || null };
       }
     }
+  }
+  if (st >= rank('champs')) {
+    // الأبطال يُكشفون من الثالث إلى الأوّل: لا يصل اسم أيٍّ منهم قبل كشفه
+    const ch = await champsOf(r);
+    const shown = r.stage === 'champs' ? Math.max(0, Math.min(3, r.card_index)) : 3;
+    out.champs = { title: c.champs?.title || null, total: ch.length, items: ch.map((x, i) => ({ x, place: i + 1 })).filter(({ place }) => place > ch.length - shown).map(({ x, place }) => PUBLIC_CHAMP(x, place)) };
   }
   if (st >= rank('certs')) {
     // الشهادات تُكشف واحدةً واحدة: لا يصل اسم صاحب الشهادة التالية قبل مناداته
@@ -254,6 +313,7 @@ export async function staffState() {
     step: STEPPED.includes(r.stage) ? Math.max(0, r.card_index) : null,
     steps: STEPPED.includes(r.stage) ? stepsOf(r, r.stage) : 0,
     certs: certsOf(r), pool: poolOf(r), certBg: !!certBgFile(),
+    pause: pauseOf(r), champPool: await champPool(r), champs: (await champsOf(r)).map((x, i) => PUBLIC_CHAMP(x, i + 1)),
     guessOn: guessOn(r), revealed: r.extra?.revealed || {}, winners: r.extra?.winners || {},
     guess: r.stage === 'stats' && guessOn(r).includes(Math.max(0, r.card_index))
       ? { idx: Math.max(0, r.card_index), open: guessOpenNow(r), revealedAt: revealedAt(r, Math.max(0, r.card_index)), openedAt: new Date(r.stage_at).getTime(), ...(await guessBoard(r, Math.max(0, r.card_index))) }
@@ -307,10 +367,14 @@ export async function control(action: string, body: any) {
       break;
     }
     case 'set_certs': {
-      // سطرٌ لكلّ شهادة: الاسم | اللقب | الدليل (أو مفصولة بـTab إن لُصقت من جدول)
+      // سطرٌ لكلّ شهادة: الاسم | اللقب | الدليل (أو مفصولة بـTab إن لُصقت من جدول).
+      // ما كان معروفاً من الشهادة نفسها (مركزها في الترتيب، حسابها، بلا «والدليل:») يبقى لها إن بقي اسمها
+      const old = new Map(certsOf(r).map(x => [x.name, x] as const));
       const list: Cert[] = String(body?.text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 300).map(l => {
         const [name, nick = '', ...rest] = l.split(/\s*[|\t]\s*/);
-        return { name: String(name || '').slice(0, 60), nick: String(nick || '').slice(0, 80), proof: rest.join(' | ').slice(0, 240) };
+        const nm = String(name || '').slice(0, 60); const o = old.get(nm);
+        return { name: nm, nick: String(nick || '').slice(0, 80), proof: rest.join(' | ').slice(0, 240),
+          ...(o?.noLabel ? { noLabel: true } : {}), ...(o?.pos != null ? { pos: o.pos } : {}), ...(o?.pids ? { pids: o.pids } : {}) };
       }).filter(x => x.name);
       await writeExtra({ ...(r.extra || {}), certs: list }, r.stage === 'certs');
       break;
@@ -339,6 +403,30 @@ export async function control(action: string, body: any) {
         winners[String(i)] = { id: g.id, name: g.name, value: g.value, photo: g.photo, diff: g.diff, ms: Math.max(0, g.at - new Date(r.stage_at).getTime()) };
       }
       await writeExtra({ ...(r.extra || {}), winners });
+      break;
+    }
+    case 'pause': {   // إيقافٌ مؤقّت للحكاية أو الكرت (الصوت والكلمة المضاءة يقفان معاً)، ثمّ استئناف من نفس النقطة
+      if (!PAUSABLE.includes(r.stage)) throw new Error('الإيقاف المؤقّت لكسر الختم والكروت فقط');
+      const cur = r.extra?.pause && r.extra.pause.seq === r.seq ? r.extra.pause : { seq: r.seq, at: null, total: 0 };
+      const now = Date.now(); let next: Pause;
+      if (body?.on) next = cur.at != null ? cur : { seq: r.seq, at: now, total: cur.total || 0 };
+      else next = cur.at != null ? { seq: r.seq, at: null, total: (cur.total || 0) + Math.max(0, now - cur.at) } : cur;
+      await writeExtra({ ...(r.extra || {}), pause: next });
+      break;
+    }
+    case 'champ_skip': {   // استبعد مرشّحاً من التتويج (أو أعده) — يأخذ التالي في الترتيب مكانه
+      const id = Number(body?.id); if (!Number.isInteger(id) || id <= 0) throw new Error('لاعب غير معروف');
+      const skip = new Set((r.extra?.champSkip || []).map(Number)); if (body?.skip) skip.add(id); else skip.delete(id);
+      champCache = null;
+      await writeExtra({ ...(r.extra || {}), champSkip: [...skip] }, r.stage === 'champs');
+      break;
+    }
+    case 'champ_name': {   // الاسم كما يُقرأ على الشاشة (الاسم في التطبيق أحياناً بالإنجليزيّ أو فيه رموز)
+      const id = Number(body?.id); if (!Number.isInteger(id) || id <= 0) throw new Error('لاعب غير معروف');
+      const v = String(body?.name || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+      const names = { ...(r.extra?.champNames || {}) }; if (v) names[String(id)] = v; else delete names[String(id)];
+      champCache = null;
+      await writeExtra({ ...(r.extra || {}), champNames: names }, r.stage === 'champs');
       break;
     }
     case 'set_pool': {
