@@ -104,11 +104,13 @@ export async function previewAudience(q: AudienceQuery) {
         : sql`AND ${playedAnySql(playedIds)}`)
     : (f === 'activity' || f === 'not_booked_activity' || f === 'played') ? sql`AND false`   // فلتر فعاليّة بلا فعاليّة مختارة ⟵ لا أحد (لا «الكلّ» بالخطأ)
     : sql``;
-  // استثناء من وصلهم بثّ سابق: من جدول المستلمين، ومن رسائل البثّ ضمن زمن ذلك البثّ (للبثوث الأقدم من الجدول)
+  // استثناء من وصلهم بثّ سابق: من جدول المستلمين، ومن رسائل البثّ ضمن زمن ذلك البثّ (للبثوث الأقدم من الجدول).
+  // الرسالة الفاشلة أو الملغاة قبل الإرسال (failed) لم تصل ⇒ صاحبها لا يُستثنى، فيكمل البثّ الجديد لمن فاتهم.
   const exB = (q.excludeBroadcastIds || []).map(Number).filter(n => Number.isInteger(n) && n > 0).slice(0, 10);
   const exBLit = `{${exB.join(',')}}`;
-  const notSentBefore = exB.length ? sql`AND NOT EXISTS (SELECT 1 FROM wa_broadcast_recipients br WHERE br.conversation_id = c.id AND br.broadcast_id = ANY(${exBLit}::int[]))
-       AND NOT EXISTS (SELECT 1 FROM wa_messages m JOIN wa_broadcasts b ON b.id = ANY(${exBLit}::int[]) WHERE m.conversation_id = c.id AND m.source = 'broadcast' AND m.created_at >= b.created_at AND m.created_at <= COALESCE(b.finished_at, NOW()) + INTERVAL '1 minute')` : sql``;
+  const notSentBefore = exB.length ? sql`AND NOT EXISTS (SELECT 1 FROM wa_broadcast_recipients br LEFT JOIN wa_messages bm ON bm.id = br.wa_message_id
+         WHERE br.conversation_id = c.id AND br.broadcast_id = ANY(${exBLit}::int[]) AND (br.wa_message_id IS NULL OR COALESCE(bm.status, '') <> 'failed'))
+       AND NOT EXISTS (SELECT 1 FROM wa_messages m JOIN wa_broadcasts b ON b.id = ANY(${exBLit}::int[]) WHERE m.conversation_id = c.id AND m.source = 'broadcast' AND COALESCE(m.status, '') <> 'failed' AND m.created_at >= b.created_at AND m.created_at <= COALESCE(b.finished_at, NOW()) + INTERVAL '1 minute')` : sql``;
   const r: any = await db.execute(sql`
     SELECT c.id, c.phone, c.wa_phone, c.channel, c.channel_pin, c.cloud_last_inbound_at, c.web_chat_id,
            c.display_name, c.player_id, c.last_inbound_at, p.name AS player_name, p.rank_tier,
