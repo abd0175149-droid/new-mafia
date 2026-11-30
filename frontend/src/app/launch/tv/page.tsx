@@ -4,6 +4,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { useLaunch, countdown, toAr, cardSrc, CUE, type Line, type Card, type Prophecy } from '../useLaunch';
 import { SyncText, saidAll, words } from '../Parts';
 import TvV2 from './V2';
+import TvV3 from './V3';
 
 const SPIN_S = 7;
 
@@ -369,16 +370,17 @@ function Draw({ s, e }: { s: any; e: number }) {
   );
 }
 
-/** التصميم الثاني «ديكو نوار» للمراجعة: ‎?v=2‎ (يُحفظ على الجهاز)، و‎?v=1‎ يرجع للأوّل */
+/** أيّ تصميم يعرضه هذا التلفاز (يُحفظ على الجهاز): الأساس هويّة الحملة، و‎?v=1‎ للتصميم الأوّل */
 export default function LaunchTV() {
   const [v, setV] = useState<string | null>(null);
   useEffect(() => {
     let q = new URLSearchParams(window.location.search).get('v');
     try { if (q) localStorage.setItem('launch_tv_v', q); else q = localStorage.getItem('launch_tv_v'); } catch { /* */ }
-    setV(q === '2' ? '2' : '1');
+    // التصميم المعتمد (هويّة الحملة) هو الأساس؛ ‎?v=1‎ يرجع للأوّل احتياطاً، و‎?v=2‎ للمرفوض (للمقارنة فقط)
+    setV(q === '1' ? '1' : q === '2x' ? '2' : '3');
   }, []);
   if (!v) return <div className="tv" />;
-  return v === '2' ? <TvV2 /> : <TvV1 />;
+  return v === '3' ? <TvV3 /> : v === '2' ? <TvV2 /> : <TvV1 />;
 }
 
 function TvV1() {

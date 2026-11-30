@@ -413,6 +413,20 @@ export async function certBgAsset(previewKey?: string): Promise<string | null> {
   return certBgFile();
 }
 
+/** صور حملة الموسم على التلفاز (الشخصيّات في الزقاق، وعنوان الموسم المجسّم) — خاصّة لا ثابتة:
+ *  قبل يوم الإطلاق بمفتاح المعاينة فقط (فيها شخصيّات الكروت الجديدة)، والعنوان لا يُخدم قبل كسر الختم (اسم الموسم). */
+const ART = new Set(['lineup', 'alley-a', 'alley-b', 'title']);
+export async function artAsset(name: string, previewKey?: string): Promise<string | null> {
+  if (!ART.has(name)) return null;
+  const r = await load(); const c = r.content || {};
+  const breakAt = c.breakAt ? new Date(c.breakAt).getTime() : 0;
+  const keyOk = !!(c.previewKey && previewKey === c.previewKey);
+  if (breakAt && Date.now() < breakAt - 3 * 3600_000 && !keyOk) return null;
+  if (name === 'title' && rank(r.stage) < rank('break')) return null;
+  for (const ext of ['.webp', '.jpg', '.png']) { const p = path.join(LAUNCH_DIR, 'art', name + ext); if (fs.existsSync(p)) return p; }
+  return null;
+}
+
 /** مقطع صوت — للطاقم فقط */
 export function audioFile(key: string): string | null {
   if (!/^[\w-]+$/.test(key)) return null;
