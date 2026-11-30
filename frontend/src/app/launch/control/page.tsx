@@ -36,7 +36,12 @@ function Preview({ s }: { s: any }) {
   let now: React.ReactNode = null, nxt: React.ReactNode = null;
   if (s.stage === 'countdown') nxt = slide(slides[0]);
   if (s.stage === 'club') { now = slide(slides[step]); nxt = step + 1 < slides.length ? slide(slides[step + 1]) : stat(stats[0], 0); }
-  if (s.stage === 'stats') { now = stat(stats[step], step); nxt = step + 1 < stats.length ? stat(stats[step + 1], step + 1) : cert(certs[0]); }
+  if (s.stage === 'stats') {
+    now = stat(stats[step], step);
+    // التوقّع مفتوح: الضغطة التالية توقف العدّاد على الرقم الصحيح، لا تنتقل للرقم التالي
+    nxt = s.guess?.open ? <><small>يقف العدّاد ويُغلق التوقّع على</small><b className="pn">{toAr(stats[step]?.n)}</b></>
+      : step + 1 < stats.length ? stat(stats[step + 1], step + 1) : cert(certs[0]);
+  }
   if (s.stage === 'certs') { now = cert(certs[step]); nxt = step + 1 < certs.length ? cert(certs[step + 1]) : <b>شركاء الليلة ({toAr((c.sponsors || []).length)})</b>; }
   if (!now && !nxt) return null;
   return (
