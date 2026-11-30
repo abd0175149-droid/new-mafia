@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLaunch, countdown, toAr, deviceId, API, cardSrc, playerAccount, inApp, backToApp, iosBrowser, CUE, type Line, type Card } from './useLaunch';
 import { Prompter, SyncText, saidAll, words } from './Parts';
+import './g2.css';
 
 const RANK = ['idle', 'countdown', 'club', 'stats', 'certs', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'];
 const at = (s: string) => RANK.indexOf(s);
@@ -49,6 +50,13 @@ export default function LaunchGuest() {
   }, []);
   const hideIosHint = () => { setIosHint(false); try { localStorage.setItem('launch_ios_hint', '0'); } catch { /* */ } };
   const [storyOpen, setStoryOpen] = useState(false);
+  // التصميم الثاني «ديكو نوار» للمراجعة: ‎?v=2‎ (يُحفظ على الجوّال)، و‎?v=1‎ يرجع للأوّل
+  const [g2, setG2] = useState(false);
+  useEffect(() => {
+    let q = new URLSearchParams(window.location.search).get('v');
+    try { if (q) localStorage.setItem('launch_ph_v', q); else q = localStorage.getItem('launch_ph_v'); } catch { /* */ }
+    setG2(q === '2');
+  }, []);
   // نصٌّ يكبر داخل فقاعة (شريط الحكاية، كلمات الراوي): المحادثة تبقى عند آخرها ما دام الضيف لم يصعد ليقرأ.
   // لا نلمس autoAt هنا: فلو صعد الضيف بإصبعه تُحسب حركته فوراً ويتوقّف اللحاق.
   const keepBottom = () => { const el = scroller.current; if (el && stick.current && Date.now() - autoAt.current > 700) el.scrollTop = el.scrollHeight; };
@@ -238,10 +246,10 @@ export default function LaunchGuest() {
   let composer: React.ReactNode = <div className="cmp-quiet">{s ? QUIET[s.stage] || 'تابع الشاشة' : ''}</div>;
   if (s && st < at('break') && s.poll?.open && !poll) composer = <div className="qr-btns">{(s.poll.options || []).map((o: any) => <button key={o.key} type="button" onClick={() => vote(o.key)}>{o.label}</button>)}</div>;
   return (
-    <div className="ch">
+    <div className={`ch${g2 ? ' g2' : ''}`}>
       <header className="ch-top">
         {app && <button type="button" className="ch-back" onClick={backToApp} aria-label="رجوع إلى التطبيق"><svg viewBox="0 0 24 24" aria-hidden><path d="M9 5l7 7-7 7" /></svg></button>}
-        <span className="ava" aria-hidden>ن</span>
+        {g2 ? <img className="ava seal" src="/launch/seal-intact.webp" alt="" aria-hidden /> : <span className="ava" aria-hidden>ن</span>}
         <div><b>نجوى</b><small>{error && !s ? 'جارٍ الاتّصال…' : view.typing ? 'تكتب…' : 'متّصلة الآن'}</small></div>
         <img src="/launch/logo-gold.svg" alt="نادي المافيا" className="ch-logo" />
       </header>

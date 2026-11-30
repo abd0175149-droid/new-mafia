@@ -406,7 +406,7 @@ function Lineup({ s }: { s: any }) {
       <div className="kick">كروت الموسم الجديد</div>
       <div className="hand">
         {cards.map((c, i) => (
-          <div className="hc" key={c.key} style={{ '--i': i - (n - 1) / 2, animationDelay: `${0.15 + i * 0.12}s` } as any}>
+          <div className="hc" key={c.key} style={{ '--i': (n - 1) / 2 - i, animationDelay: `${0.15 + i * 0.12}s` } as any}>
             <img src={cardSrc(c.image)} alt={c.name} />
           </div>
         ))}
@@ -436,7 +436,7 @@ function Draw({ s, e }: { s: any; e: number }) {
         <div className="win-w">
           {reel.map((name, i) => {
             const d = i - pos; if (Math.abs(d) > 2.6) return null;
-            return <div key={i} className={`it ${done && i === reel.length - 2 ? 'w' : ''}`} style={{ transform: `translateY(${d * 100}%)`, opacity: 1 - Math.min(1, Math.abs(d) * 0.42) }} dir="auto">{name}</div>;
+            return <div key={i} className={`it ${done && i === reel.length - 2 ? 'w' : ''}`} style={{ transform: `translateY(${d * 100}%)`, opacity: 1 - Math.min(1, Math.abs(d) * 0.62) }} dir="auto">{name}</div>;
           })}
         </div>
       </div>

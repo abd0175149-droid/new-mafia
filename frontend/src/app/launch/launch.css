@@ -328,3 +328,4 @@
 .tv .cside .sl{color:var(--gold2)}
 /* البنغو */
 .tv .bingo-w{font:700 12vw/1 'Cinzel','Amiri',serif;letter-spacing:.12em}
+.ch-go{display:inline-block;margin-top:6px;color:var(--gold2);font-weight:700}

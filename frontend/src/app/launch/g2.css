@@ -1,0 +1,43 @@
+/* ═════════ جوّال الضيف — التصميم الثاني «ديكو نوار» (‎?v=2‎) ═════════
+   نفس رسائل نجوى ومنطقها؛ اللباس: مخملٌ داكن تحت كشّاف، ذهبُ الآرت ديكو بزوايا مشطوفة، الكوفيّ للعناوين والأرقام
+   والرقعة لصوت النبوءة. الختم أيقونة نجوى. */
+.ch.g2{--leaf:#E9C878;--pale:#F6E7B8;--smoke:#9A907F;--kufi:'Reem Kufi','Amiri',serif;
+  background:radial-gradient(90% 45% at 50% 0%,rgba(255,214,150,.13),transparent 70%),
+    repeating-linear-gradient(135deg,rgba(201,162,74,.035) 0 1px,transparent 1px 22px),
+    repeating-linear-gradient(45deg,rgba(201,162,74,.035) 0 1px,transparent 1px 22px),
+    radial-gradient(120% 80% at 50% 10%,#1f1117 0%,#0d080a 60%,#060406 100%)}
+.ch.g2 .ch-top{position:relative;background:linear-gradient(180deg,rgba(6,4,6,.92),rgba(6,4,6,.7));border-bottom:0;backdrop-filter:blur(6px)}
+.ch.g2 .ch-top::after{content:"";position:absolute;left:12px;right:12px;bottom:0;height:5px;border-top:1px solid rgba(201,162,74,.55);border-bottom:1px solid rgba(201,162,74,.22)}
+.ch.g2 .ch-top .ava.seal{width:42px;height:42px;border-radius:0;background:none;border:0;object-fit:contain;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}
+.ch.g2 .ch-top b{font:700 22px/1.1 var(--ruqaa);color:var(--leaf)}
+.ch.g2 .ch-top small{color:var(--smoke)}
+.ch.g2 .ch-list{gap:10px}
+/* فقاعات نجوى: بطاقة مخمليّة بخيط ذهبيّ وزاويةٍ مشطوفة (آرت ديكو) */
+.ch.g2 .ch-m{background:linear-gradient(180deg,rgba(40,24,28,.96),rgba(24,15,18,.96));border:1px solid rgba(201,162,74,.34);border-radius:3px;
+  clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,100% 100%,10px 100%,0 calc(100% - 10px));padding:10px 14px;font-size:16px;line-height:1.65;color:#EDE3CF}
+.ch.g2 .ch-m.me{background:linear-gradient(180deg,#d9b45e,#a77c2c);border-color:transparent;color:#1a120a;font-weight:600;
+  clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px)}
+.ch.g2 .ch-m.gold{background:linear-gradient(180deg,rgba(64,44,24,.96),rgba(34,22,16,.96));border-color:rgba(233,200,120,.6)}
+.ch.g2 .ch-m.gold b,.ch.g2 .ch-m .num{font-family:var(--kufi);color:var(--leaf);font-size:1.25em}
+.ch.g2 .ch-m .ttl{font:700 34px/1.25 var(--ruqaa)}
+.ch.g2 .ch-m.media{background:none;border:0;clip-path:none;padding:0}
+.ch.g2 .env-b{border-radius:2px;background:linear-gradient(160deg,#f1e6cc,#d4c09a);box-shadow:0 0 0 4px #0d080a,0 0 0 5px rgba(201,162,74,.6),0 10px 24px rgba(0,0,0,.5)}
+.ch.g2 .env-b span{font:700 16px/1 var(--kufi);color:#3a2814}
+.ch.g2 .ch-m.story{background:linear-gradient(180deg,rgba(28,17,21,.97),rgba(18,11,14,.97));border-color:rgba(233,200,120,.4)}
+.ch.g2 .pr .ln,.ch.g2 .pr-all .ln{font:500 18px/1.7 var(--text)}
+.ch.g2 .pr .ln.v,.ch.g2 .pr-all .ln.v{font:700 21px/1.7 var(--ruqaa);color:var(--leaf)}
+.ch.g2 .ch-m.card{background:linear-gradient(180deg,rgba(40,24,28,.97),rgba(20,12,15,.97))}
+.ch.g2 .crd .crd-face>img,.ch.g2 .crd img{border-radius:6px;box-shadow:0 0 0 1px rgba(233,200,120,.55),0 10px 22px rgba(0,0,0,.55)}
+.ch.g2 .crd b{font:700 24px/1.2 var(--kufi);color:var(--leaf)}
+.ch.g2 .crd q{font:700 17px/1.6 var(--ruqaa);color:var(--pale)}
+.ch.g2 .crd p{font-size:15px}
+.ch.g2 .ch-m.typing i{background:var(--leaf)}
+.ch.g2 .ch-cmp{background:linear-gradient(0deg,rgba(6,4,6,.96),rgba(6,4,6,.8));border-top:1px solid rgba(201,162,74,.3)}
+.ch.g2 .cmp-quiet{color:var(--smoke)}
+.ch.g2 .qr-btns button{border-radius:2px;background:rgba(24,15,18,.9);border-color:rgba(233,200,120,.7);color:var(--leaf);font:700 17px/1 var(--kufi);
+  clip-path:polygon(8px 0,calc(100% - 8px) 0,100% 8px,100% calc(100% - 8px),calc(100% - 8px) 100%,8px 100%,0 calc(100% - 8px),0 8px)}
+.ch.g2 .ch-go{display:inline-block;margin-top:8px;padding:9px 14px;background:linear-gradient(180deg,#d9b45e,#a77c2c);color:#1a120a;font:700 15px/1 var(--kufi);text-decoration:none;
+  clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px)}
+.ch.g2 .ch-new{border-radius:2px;background:#2a1a12}
+.ch.g2 .ch-hint{background:#1c1014}
+@media (prefers-reduced-motion:reduce){.ch.g2 *{animation-duration:.01ms!important;transition-duration:.01ms!important}}
