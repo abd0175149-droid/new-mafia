@@ -14,7 +14,11 @@ import fs from 'fs';
 import path from 'path';
 import { getDB } from '../config/db.js';
 
-export const STAGES = ['idle', 'countdown', 'break', 'cards', 'lineup', 'predict', 'predict_closed', 'result', 'draw', 'end'] as const;
+// ترتيب الليلة (جدول المالك 2026-11-30): استقبال وعدّ ⟵ تعريف بالنادي ⟵ أرقام الموسم ⟵ الشهادات ⟵ كسر الختم ⟵ الكروت
+// ⟵ الكروت معاً ⟵ سحب مسابقة إنستجرام ⟵ البنغو. (توقّع «أوّل لعبة» حُذف: لا لعب تلك الليلة)
+export const STAGES = ['idle', 'countdown', 'club', 'stats', 'certs', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'] as const;
+/** مراحل بخطوات داخلها (شريحة/رقم/شهادة) — موضعها في card_index */
+const STEPPED: readonly string[] = ['club', 'stats', 'certs'];
 export type Stage = typeof STAGES[number];
 const rank = (s: string) => Math.max(0, STAGES.indexOf(s as Stage));
 
@@ -25,7 +29,9 @@ const rows = (r: any): any[] => r?.rows ?? (Array.isArray(r) ? r : []);
 interface Row {
   stage: Stage; seq: number; stage_at: string; card_index: number; poll_open: boolean;
   answer: string | null; winner: any; content: any; updated_at: string; last_action: string | null; run_id: string | null;
+  extra: { certs?: Cert[]; pool?: string[] } | null;
 }
+type Cert = { name: string; nick: string; proof: string };
 
 let cache: { at: number; row: Row } | null = null;
 const CACHE_MS = 250;
@@ -48,6 +54,8 @@ export async function ensureLaunchTables(db: any) {
   // رقم الجولة: يتغيّر مع «ارجع للبداية + امسح» فتنسى الجوّالات ما حفظته من التجربة السابقة
   await db.execute(sql`ALTER TABLE launch_show ADD COLUMN IF NOT EXISTS run_id VARCHAR(16)`);
   await db.execute(sql`UPDATE launch_show SET run_id = substr(md5(random()::text), 1, 12) WHERE run_id IS NULL`);
+  // قوائم يلصقها الليدر في الليلة نفسها (أصحاب الشهادات، ومن خمّن اسم الموسم على إنستجرام) — لا في المحتوى المرفوع
+  await db.execute(sql`ALTER TABLE launch_show ADD COLUMN IF NOT EXISTS extra JSONB NOT NULL DEFAULT '{}'::jsonb`);
   await db.execute(sql`CREATE TABLE IF NOT EXISTS launch_poll_votes (
     device_id VARCHAR(64) PRIMARY KEY, choice VARCHAR(24) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`);
@@ -60,7 +68,7 @@ export async function ensureLaunchTables(db: any) {
 async function load(fresh = false): Promise<Row> {
   if (!fresh && cache && Date.now() - cache.at < CACHE_MS) return cache.row;
   const db = getDB(); if (!db) throw new Error('قاعدة البيانات غير متّصلة');
-  const [r] = rows(await db.execute(sql`SELECT stage, seq, stage_at, card_index, poll_open, answer, winner, content, updated_at, last_action, run_id FROM launch_show WHERE id = 1`));
+  const [r] = rows(await db.execute(sql`SELECT stage, seq, stage_at, card_index, poll_open, answer, winner, content, updated_at, last_action, run_id, extra FROM launch_show WHERE id = 1`));
   if (!r) throw new Error('عرض الإطلاق غير مهيّأ');
   cache = { at: Date.now(), row: r };
   return r;
@@ -82,6 +90,16 @@ async function cachedCounts() {
 }
 
 const cardsOf = (c: any): any[] => Array.isArray(c?.cards) ? c.cards : [];
+const certsOf = (r: Row): Cert[] => (Array.isArray(r.extra?.certs) ? r.extra!.certs! : []);
+const poolOf = (r: Row): string[] => (Array.isArray(r.extra?.pool) ? r.extra!.pool! : []);
+/** عدد خطوات المرحلة ذات الخطوات */
+function stepsOf(r: Row, stage: string): number {
+  const c = r.content || {};
+  if (stage === 'club') return Array.isArray(c.club?.slides) ? c.club.slides.length : 0;
+  if (stage === 'stats') return Array.isArray(c.stats?.items) ? c.stats.items.length : 0;
+  if (stage === 'certs') return certsOf(r).length;
+  return 0;
+}
 
 // ── الحضور: من يتّصل الآن (للأضواء في جهاز الليدر) — في الذاكرة فقط، لا يُحفظ ──
 const seen = { tv: new Map<string, number>(), guest: new Map<string, number>() };
@@ -139,6 +157,20 @@ export async function publicState(previewKey?: string, opts: { admin?: boolean }
   };
   // الأدمن داخل التطبيق: مفتاح المعاينة يصله من الخادم لتظهر صور الكروت في التجربة (لا يُكتب في التطبيق ولا الكود)
   if (opts.admin && early && c.previewKey) out.pk = c.previewKey;
+  // ما كُشف من المرحلة ذات الخطوات: حتّى الخطوة الحاليّة، وكلّه بعد تجاوزها
+  const upto = (stage: string) => (r.stage === stage ? Math.max(0, r.card_index) + 1 : rank(r.stage) > rank(stage) ? undefined : 0);
+  if (st >= rank('club') && c.club) {
+    out.club = { title: c.club.title || null, slides: (c.club.slides || []).slice(0, upto('club')), total: (c.club.slides || []).length };
+  }
+  if (st >= rank('stats') && c.stats) {
+    out.stats = { title: c.stats.title || null, sub: c.stats.sub || null, items: (c.stats.items || []).slice(0, upto('stats')), total: (c.stats.items || []).length };
+  }
+  if (st >= rank('certs')) {
+    // الشهادات تُكشف واحدةً واحدة: لا يصل اسم صاحب الشهادة التالية قبل مناداته
+    const list = certsOf(r);
+    out.certs = { title: c.certs?.title || null, items: list.slice(0, upto('certs')), total: list.length, bg: certBgFile() ? '/api/launch-show/asset/cert-bg' : null };
+  }
+  out.step = STEPPED.includes(r.stage) ? Math.max(0, r.card_index) : null;
   if (st >= rank('break')) {
     out.title = c.title || null; out.motto = c.motto || null;
     // ws/we: بداية كلّ كلمة ونهايتها (ثوانٍ من بدء صوت نجوى) من محاذاة الصوت بالنصّ؛ at: بدؤه الفعليّ
@@ -158,17 +190,12 @@ export async function publicState(previewKey?: string, opts: { admin?: boolean }
     out.cardsTotal = cardsOf(c).length;
     out.clipAt = r.stage === 'cards' ? clipAt(r, r.card_index === -1 ? c.cardsIntro?.audio : cardsOf(c)[r.card_index]?.audio) : null;
   }
-  if (st >= rank('predict')) {
-    out.predict = { question: c.predict?.question || null, options: c.predict?.options || [], prize: c.predict?.prize || null, count: k.predictions };
+  if (st >= rank('draw')) {
+    out.draw = { title: c.draw?.title || null, prize: c.draw?.prize || null, count: poolOf(r).length };
+    if (r.winner) { out.winner = { name: r.winner.name, at: r.winner.at }; out.drawNames = r.winner.pool || []; }
   }
-  if (st >= rank('result')) {
-    out.predict.answer = r.answer;
-    out.predict.correct = r.answer ? (k.byChoice[r.answer] || 0) : 0;
-  }
-  if (st >= rank('draw') && r.winner) {
-    out.winner = { name: r.winner.name, at: r.winner.at, tail: String(r.winner.phone || '').slice(-3) };
-    out.drawNames = r.winner.pool || [];
-  }
+  // البنغو: التلفاز والجوّال ينتقلان إلى صفحتي البنغو الجاهزتين
+  if (st >= rank('bingo')) out.bingo = { tv: c.bingo?.tv || '/bingo/tv', player: c.bingo?.player || '/bingo' };
   if (st >= rank('end')) out.end = c.end || null;
   return out;
 }
@@ -183,7 +210,17 @@ export async function staffState() {
     counts: k, stages: STAGES, lastAction: r.last_action, presence: presence(),
     content: r.content || {},
     hasContent: !!(r.content && Object.keys(r.content).length),
+    step: STEPPED.includes(r.stage) ? Math.max(0, r.card_index) : null,
+    steps: STEPPED.includes(r.stage) ? stepsOf(r, r.stage) : 0,
+    certs: certsOf(r), pool: poolOf(r), certBg: !!certBgFile(),
   };
+}
+
+/** القوائم الملصقة؛ bump: الشاشات تعيد القراءة فوراً (الشهادات أثناء عرضها) */
+async function writeExtra(extra: any, bump = false) {
+  const db = getDB(); if (!db) throw new Error('قاعدة البيانات غير متّصلة');
+  await db.execute(sql`UPDATE launch_show SET extra = ${JSON.stringify(extra)}::jsonb, updated_at = now()${bump ? sql`, seq = seq + 1` : sql``} WHERE id = 1`);
+  cache = null;
 }
 
 async function write(patch: Partial<{ stage: Stage; card_index: number; poll_open: boolean; answer: string | null; winner: any }>, bump = true, action = '') {
@@ -204,7 +241,6 @@ async function write(patch: Partial<{ stage: Stage; card_index: number; poll_ope
   cache = null; countCache = null;
 }
 
-const firstName = (n: string) => String(n || '').trim().split(/\s+/).slice(0, 2).join(' ');
 
 /** أوامر الليدر */
 export async function control(action: string, body: any) {
@@ -214,7 +250,35 @@ export async function control(action: string, body: any) {
     case 'goto': {
       const s = String(body?.stage || '');
       if (!STAGES.includes(s as Stage)) throw new Error('مرحلة غير معروفة');
-      await write({ stage: s as Stage, card_index: s === 'cards' ? -1 : r.card_index, poll_open: s === 'countdown' ? r.poll_open : false }, true, 'goto');
+      await write({ stage: s as Stage, card_index: s === 'cards' ? -1 : STEPPED.includes(s) ? 0 : r.card_index, poll_open: s === 'countdown' ? r.poll_open : false }, true, 'goto');
+      break;
+    }
+    case 'step': {   // الخطوة التالية/السابقة داخل التعريف أو الأرقام أو الشهادات
+      if (!STEPPED.includes(r.stage)) throw new Error('لا خطوات في هذه المرحلة');
+      const back = Number(body?.dir) < 0;
+      const n = stepsOf(r, r.stage); const to = Math.max(0, r.card_index) + (back ? -1 : 1);
+      if (to < 0 || to >= n) throw new Error(to < 0 ? 'هذه أوّل خطوة' : 'هذه آخر خطوة');
+      await write({ card_index: to }, true, back ? 'back' : 'next');
+      break;
+    }
+    case 'set_certs': {
+      // سطرٌ لكلّ شهادة: الاسم | اللقب | الدليل (أو مفصولة بـTab إن لُصقت من جدول)
+      const list: Cert[] = String(body?.text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 300).map(l => {
+        const [name, nick = '', ...rest] = l.split(/\s*[|\t]\s*/);
+        return { name: String(name || '').slice(0, 60), nick: String(nick || '').slice(0, 80), proof: rest.join(' | ').slice(0, 240) };
+      }).filter(x => x.name);
+      await writeExtra({ ...(r.extra || {}), certs: list }, r.stage === 'certs');
+      break;
+    }
+    case 'set_pool': {
+      // من خمّن اسم الموسم صحيحاً على إنستجرام: اسمٌ أو حسابٌ في كلّ سطر، بلا تكرار
+      const seen = new Set<string>(); const list: string[] = [];
+      for (const l of String(body?.text || '').split(/[\r\n,،]+/)) {
+        const v = l.trim().replace(/\s+/g, ' ').slice(0, 60); const key = v.toLowerCase().replace(/^@/, '');
+        if (v && !seen.has(key)) { seen.add(key); list.push(v); }
+        if (list.length >= 5000) break;
+      }
+      await writeExtra({ ...(r.extra || {}), pool: list });
       break;
     }
     case 'card_next': {
@@ -229,34 +293,29 @@ export async function control(action: string, body: any) {
       await write({ card_index: Math.max(-1, r.card_index - 1) }, true, 'back');
       break;
     }
-    case 'back': {   // رجوع خطوة: داخل الكروت كرتاً، وغير ذلك مرحلةً (بلا تشغيل صوت)
+    case 'back': {   // رجوع خطوة: داخل الكروت كرتاً، وداخل التعريف/الأرقام/الشهادات خطوةً، وغير ذلك مرحلةً (بلا تشغيل صوت)
       if (r.stage === 'cards' && r.card_index >= 0) { await write({ card_index: r.card_index - 1 }, true, 'back'); break; }
+      if (STEPPED.includes(r.stage) && r.card_index > 0) { await write({ card_index: r.card_index - 1 }, true, 'back'); break; }
       if (r.stage === 'lineup') { await write({ stage: 'cards', card_index: nCards - 1 }, true, 'back'); break; }
       const i = rank(r.stage); if (i <= 0) throw new Error('هذه أوّل مرحلة');
-      let prev = STAGES[i - 1];
-      if (prev === 'draw' || prev === 'result') prev = 'predict_closed';
-      await write({ stage: prev, card_index: prev === 'cards' ? nCards - 1 : r.card_index, answer: rank(prev) < rank('result') ? null : r.answer, winner: rank(prev) < rank('draw') ? null : r.winner }, true, 'back');
+      let prev: Stage = STAGES[i - 1];
+      if (prev === 'draw') prev = 'lineup';
+      const ci = prev === 'cards' ? nCards - 1 : STEPPED.includes(prev) ? Math.max(0, stepsOf(r, prev) - 1) : r.card_index;
+      await write({ stage: prev, card_index: ci, winner: rank(prev) < rank('draw') ? null : r.winner }, true, 'back');
       break;
     }
     case 'replay': await write({}, true, 'replay'); break;   // يعيد مقطع المرحلة الحاليّة وتوقيتها على كلّ الشاشات
     case 'poll': await write({ poll_open: !!body?.open }, false); break;
-    case 'answer': {
-      const a = String(body?.answer || '');
-      const keys = (r.content?.predict?.options || []).map((o: any) => o.key);
-      if (!keys.includes(a)) throw new Error('جواب غير معروف');
-      await write({ stage: 'result', answer: a, winner: null }, true, 'answer');
-      break;
-    }
     case 'draw': {
-      if (!r.answer) throw new Error('حدّد الجواب الصحيح أوّلاً');
-      const db = getDB(); if (!db) throw new Error('قاعدة البيانات غير متّصلة');
-      const exclude: string[] = Array.isArray(body?.exclude) ? body.exclude.map(String) : (body?.redraw && r.winner?.phone ? [r.winner.phone, ...(r.winner.excluded || [])] : []);
-      const pool = rows(await db.execute(sql`SELECT name, phone FROM launch_predictions WHERE choice = ${r.answer} ORDER BY id`))
-        .filter((p: any) => !exclude.includes(p.phone));
-      if (!pool.length) throw new Error('لا يوجد من توقّع صحّاً (أو استُبعد الجميع)');
+      // سحب مسابقة إنستجرام: بين الأسماء الملصقة؛ «أعد السحب» يستبعد كلّ من فاز قبله
+      const exclude: string[] = body?.redraw && r.winner?.name ? [r.winner.name, ...(r.winner.excluded || [])] : [];
+      const pool = poolOf(r).filter(p => !exclude.includes(p));
+      if (!pool.length) throw new Error(poolOf(r).length ? 'استُبعد الجميع' : 'الصق قائمة المشاركين أوّلاً');
       const w = pool[randomInt(pool.length)];
-      const names = pool.map((p: any) => firstName(p.name)).slice(0, 60);
-      await write({ stage: 'draw', winner: { name: firstName(w.name), fullName: w.name, phone: w.phone, at: Date.now(), pool: names, excluded: exclude } }, true, 'draw');
+      // أسماء الدوران: الفائز ضمنها، والباقي عيّنة عشوائيّة
+      const others = pool.filter(p => p !== w);
+      for (let j = others.length - 1; j > 0; j--) { const q = randomInt(j + 1); [others[j], others[q]] = [others[q], others[j]]; }
+      await write({ stage: 'draw', winner: { name: w, at: Date.now(), pool: [w, ...others.slice(0, 59)], excluded: exclude } }, true, 'draw');
       break;
     }
     case 'reset': {
@@ -293,7 +352,7 @@ export async function vote(deviceId: string, choice: string) {
 
 export async function predict(input: { name: any; phone: any; choice: any; deviceId?: any }) {
   const r = await load();
-  if (r.stage !== 'predict') throw Object.assign(new Error('باب النبوءات مغلق الآن'), { status: 409 });
+  if ((r.stage as string) !== 'predict') throw Object.assign(new Error('باب النبوءات مغلق الآن'), { status: 409 });   // لا مرحلة توقّع في ترتيب الليلة الحاليّ
   const name = String(input.name || '').trim().replace(/\s+/g, ' ');
   if (name.length < 2 || name.length > 40) throw Object.assign(new Error('اكتب اسمك (من حرفين إلى ٤٠ حرفاً)'), { status: 400 });
   const phone = normPhone(input.phone);
@@ -315,7 +374,7 @@ export async function predictAs(acct: { playerId: number; name: string; phone: s
   const phone = normPhone(acct.phone) || (digits.length >= 8 ? digits.slice(-15) : `p${acct.playerId}`);
   const name = String(acct.name || '').trim().replace(/\s+/g, ' ').slice(0, 40) || 'لاعب';
   const r = await load();
-  if (r.stage !== 'predict') throw Object.assign(new Error('باب النبوءات مغلق الآن'), { status: 409 });
+  if ((r.stage as string) !== 'predict') throw Object.assign(new Error('باب النبوءات مغلق الآن'), { status: 409 });   // لا مرحلة توقّع في ترتيب الليلة الحاليّ
   const keys = (r.content?.predict?.options || []).map((o: any) => o.key);
   const ch = String(choice || '');
   if (!keys.includes(ch)) throw Object.assign(new Error('اختر نبوءتك'), { status: 400 });
@@ -339,6 +398,19 @@ export async function cardAsset(key: string, previewKey?: string): Promise<strin
   if (!/^[\w.-]+$/.test(file)) return null;
   const p = path.join(LAUNCH_DIR, 'cards', file);
   return fs.existsSync(p) ? p : null;
+}
+
+/** خلفيّة الشهادة (تصميمها المعتمد بلا نصوص) — من مرحلة الشهادات فما بعد */
+function certBgFile(): string | null {
+  for (const ext of ['.webp', '.jpg', '.png']) { const p = path.join(LAUNCH_DIR, 'cert-bg' + ext); if (fs.existsSync(p)) return p; }
+  return null;
+}
+export async function certBgAsset(previewKey?: string): Promise<string | null> {
+  const r = await load(); const c = r.content || {};
+  const breakAt = c.breakAt ? new Date(c.breakAt).getTime() : 0;
+  if (breakAt && Date.now() < breakAt - 3 * 3600_000 && !(c.previewKey && previewKey === c.previewKey)) return null;
+  if (rank(r.stage) < rank('certs')) return null;
+  return certBgFile();
 }
 
 /** مقطع صوت — للطاقم فقط */

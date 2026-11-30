@@ -29,7 +29,7 @@ function Countdown({ s, now }: { s: any; now: number }) {
         <img className="seal breath" src="/launch/seal-intact.webp" alt="" />
         <div className="tonight">الليلة</div>
         <div className="big ls-gold">الختم يُكسر</div>
-        <div className="clock">{left == null ? 'الساعة ٨' : left > 0 ? countdown(left) : 'الآن'}</div>
+        <div className="clock">{left == null ? 'الساعة ٩' : left > 0 ? countdown(left) : 'الآن'}</div>
       </div>
       <Qr t1="امسح… واستلم ورقتك" t2="ورقة مختومة تُفتح على جوّالك لحظة كسر الختم" />
       {poll && (
@@ -266,26 +266,91 @@ function Lineup({ s }: { s: any }) {
   );
 }
 
-function Predict({ s, e }: { s: any; e: number }) {
-  const p = s.predict || {};
-  const closed = s.stage !== 'predict';
-  const answer = p.answer;
+// ── تعريف بالنادي: شريحة لكلّ ضغطة (عنوان، ورقم كبير اختياريّ، وسطر شرح) ──
+function Club({ s }: { s: any }) {
+  const sl: any[] = s.club?.slides || []; const cur = sl[sl.length - 1];
+  if (!cur) return <div className="center"><img className="logo" src="/launch/logo-gold.svg" alt="" /><div className="club" style={{ marginTop: '2vh' }}>نادي المافيا</div></div>;
   return (
-    <>
-      <div className={closed ? 'center' : 'cd-main pq-main'}>
-        <div className="tonight">{closed ? (answer ? 'وتحقّقت النبوءة' : 'أُغلق باب النبوءات') : 'اكتب نبوءتك'}</div>
-        <div className="pq ls-gold" style={{ marginTop: '2vh' }}>{p.question}</div>
-        <div className="opts">
-          {(p.options || []).map((o: any) => (
-            <div key={o.key} className={`opt ${answer ? (answer === o.key ? 'win' : 'lose') : ''}`}>{o.label}</div>
-          ))}
-        </div>
-        <div className="count">
-          {answer ? <>صدقت نبوءة <b>{toAr(p.correct || 0)}</b> من <b>{toAr(p.count || 0)}</b></> : <><b>{toAr(p.count || 0)}</b> نبوءة مختومة</>}
+    <div className="center" key={sl.length} style={{ paddingBottom: '6vh' }}>
+      {cur.kicker && <div className="tonight fadein">{cur.kicker}</div>}
+      {cur.num != null && <div className="bignum ls-gold fadein"><CountUp n={Number(cur.num)} />{cur.unit ? <span className="unit">{cur.unit}</span> : null}</div>}
+      <div className="big ls-gold fadein" style={{ fontSize: cur.num != null ? '4.2vw' : '6.4vw' }}>{cur.title}</div>
+      {cur.text && <div className="caption fadein" style={{ position: 'static', marginTop: '4vh', maxWidth: '68vw' }}>{cur.text}</div>}
+    </div>
+  );
+}
+
+/** رقمٌ يعدّ من الصفر إلى قيمته عند ظهوره */
+function CountUp({ n, ms = 1800 }: { n: number; ms?: number }) {
+  const [v, setV] = useState(0);
+  useEffect(() => {
+    let id = 0; const t0 = performance.now();
+    const f = (t: number) => { const p = Math.min(1, (t - t0) / ms); setV(Math.round(n * (1 - Math.pow(1 - p, 3)))); if (p < 1) id = requestAnimationFrame(f); };
+    id = requestAnimationFrame(f); return () => cancelAnimationFrame(id);
+  }, [n, ms]);
+  return <>{toAr(v)}</>;
+}
+
+// ── أرقام موسم العنقاء: الرقم الحاليّ كبيراً يعدّ، وما سبقه صفٌّ صغير تحته ──
+function Stats({ s }: { s: any }) {
+  const it: any[] = s.stats?.items || []; const cur = it[it.length - 1];
+  return (
+    <div className="center" style={{ paddingBottom: '4vh' }}>
+      <div className="tonight">{s.stats?.title || 'موسم العنقاء بالأرقام'}</div>
+      {cur && <div key={it.length} className="fadein" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+        <div className="bignum ls-gold"><CountUp n={Number(cur.n)} /></div>
+        <div className="big" style={{ fontSize: '3.6vw', color: 'var(--bone)' }}>{cur.label}</div>
+        {cur.sub && <div className="caption" style={{ position: 'static', marginTop: '2.4vh', maxWidth: '64vw', fontSize: '2vw' }}>{cur.sub}</div>}
+      </div>}
+      {it.length > 1 && <div className="srow">{it.slice(0, -1).map((x, i) => <div key={i}><b className="ls-gold">{toAr(x.n)}</b><span>{x.label}</span></div>)}</div>}
+    </div>
+  );
+}
+
+// ── الشهادات: الشهادة نفسها (تصميمها المعتمد) واسم صاحبها ولقبه ودليله مكتوبةٌ عليها، وبجانبها كبيرةً ──
+function Certs({ s }: { s: any }) {
+  const it: any[] = s.certs?.items || []; const cur = it[it.length - 1];
+  const nameRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {   // الاسم الطويل يصغر حتّى يتّسع (كما في الشهادة المطبوعة: ٨٤ ⟵ ٤٦)
+    const el = nameRef.current; if (!el) return; el.style.fontSize = '';
+    const max = el.parentElement!.clientWidth * (600 / 706); const w = el.scrollWidth;
+    if (w > max) el.style.fontSize = `${Math.max(46 / 84, max / w) * parseFloat(getComputedStyle(el).fontSize)}px`;
+  }, [cur?.name]);
+  if (!cur) return <div className="center"><div className="tonight">الشهادات</div><div className="big ls-gold" style={{ fontSize: '6vw' }}>{s.certs?.title || 'شهادات موسم العنقاء'}</div></div>;
+  return (
+    <div className="certstage" key={it.length}>
+      <div className="cert fadein">
+        {s.certs?.bg && <img src={cardSrc(s.certs.bg)} alt="" />}
+        <div className="low">
+          <div className="lead">بحضور العائلة كلّها، يُكرِّم نادي المافيا</div>
+          <div className="nm" ref={nameRef}>{cur.name}</div>
+          {cur.nick && <div className="nk"><span>بلقب </span>«<b>{cur.nick}</b>»</div>}
+          {cur.proof && <div className="pf"><b>والدليل: </b>{cur.proof}</div>}
         </div>
       </div>
-      {!closed && <Qr t1="امسح… واكتب نبوءتك" t2="من صدقت نبوءته يدخل السحب" />}
-    </>
+      <div className="cinfo cside">
+        <div className="tonight" style={{ textAlign: 'right' }}>{s.certs?.title || 'شهادات الموسم'} — {toAr(it.length)} من {toAr(s.certs?.total || it.length)}</div>
+        <div className="nm ls-gold fadein">{cur.name}</div>
+        {cur.nick && <div className="sl fadein">«{cur.nick}»</div>}
+        {cur.proof && <div className="tx fadein">{cur.proof}</div>}
+      </div>
+    </div>
+  );
+}
+
+// ── البنغو: لحظة انتقال، ثمّ التلفاز يفتح شاشة البنغو الجاهزة ──
+function Bingo({ s }: { s: any }) {
+  useEffect(() => {
+    const url = s.bingo?.tv; if (!url) return;
+    const t = setTimeout(() => { window.location.href = url; }, 3500);
+    return () => clearTimeout(t);
+  }, [s.bingo?.tv]);
+  return (
+    <div className="center">
+      <div className="tonight">والآن</div>
+      <div className="bingo-w ls-gold" dir="ltr">BINGO</div>
+      <div className="caption" style={{ position: 'static', marginTop: '3vh' }}>افتح كرت البنغو على جوّالك… بحساب النادي</div>
+    </div>
   );
 }
 
@@ -296,9 +361,9 @@ function Draw({ s, e }: { s: any; e: number }) {
   const name = done ? s.winner?.name : names[(k * 7) % names.length];
   return (
     <div className="center">
-      <div className="tonight">{done ? 'صاحب النبوءة' : 'السحب بين من صدقت نبوءتهم'}</div>
-      <div className={`spin ${done ? 'ls-gold fadein' : ''}`} key={done ? 'w' : 's'}>{name}</div>
-      {done && <div className="prize fadein">{s.predict?.prize || 'مبروك'}</div>}
+      <div className="tonight">{done ? 'الفائز' : (s.draw?.title || 'السحب بين من خمّن اسم الموسم')}</div>
+      <div className={`spin ${done ? 'ls-gold fadein' : ''}`} key={done ? 'w' : 's'} dir="auto">{name}</div>
+      {done && <div className="prize fadein">{s.draw?.prize || 'مبروك'}</div>}
     </div>
   );
 }
@@ -317,7 +382,10 @@ export default function LaunchTV() {
       {s.stage === 'break' && <Break s={s} e={e} now={now} serverNow={serverNow} />}
       {s.stage === 'cards' && <Cards s={s} e={e} now={now} serverNow={serverNow} />}
       {s.stage === 'lineup' && <Lineup s={s} />}
-      {(s.stage === 'predict' || s.stage === 'predict_closed' || s.stage === 'result') && <Predict s={s} e={e} />}
+      {s.stage === 'club' && <Club s={s} />}
+      {s.stage === 'stats' && <Stats s={s} />}
+      {s.stage === 'certs' && <Certs s={s} />}
+      {s.stage === 'bingo' && <Bingo s={s} />}
       {s.stage === 'draw' && <Draw s={s} e={e} />}
       {s.stage === 'end' && (
         <div className="center">

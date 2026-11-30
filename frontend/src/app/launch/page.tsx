@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLaunch, countdown, toAr, deviceId, API, cardSrc, playerAccount, inApp, backToApp, iosBrowser, CUE, type Line, type Card } from './useLaunch';
 import { Prompter, SyncText, saidAll, words } from './Parts';
 
-const RANK = ['idle', 'countdown', 'break', 'cards', 'lineup', 'predict', 'predict_closed', 'result', 'draw', 'end'];
+const RANK = ['idle', 'countdown', 'club', 'stats', 'certs', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'];
 const at = (s: string) => RANK.indexOf(s);
 const SPIN_S = 7;
 
@@ -20,9 +20,9 @@ const first = (n: string) => String(n || '').trim().split(/\s+/)[0] || '';
 /** ما يُكتب أسفل الشاشة حين لا ينتظر الضيفَ ردٌّ */
 const QUIET: Record<string, string> = {
   idle: 'انتظر كسر الختم… عينك على الشاشة', countdown: 'انتظر كسر الختم… عينك على الشاشة',
+  club: 'عينك على الشاشة', stats: 'أرقام موسم العنقاء… على الشاشة', certs: 'الشهادات تُوزَّع… يمكن اسمك الجاي',
   break: 'نجوى تحكي… تابع الشاشة', cards: 'الكروت تنكشف… تابع الشاشة', lineup: 'الكروت تنكشف… تابع الشاشة',
-  predict: 'نبوءتك مختومة… النتيجة بعد أوّل لعبة', predict_closed: 'النتيجة بعد أوّل لعبة',
-  result: 'السحب بعد قليل… عينك على الشاشة', draw: 'عينك على الشاشة', end: 'شكراً إنّك كنت معنا الليلة',
+  draw: 'السحب الآن… عينك على الشاشة', bingo: 'البنغو بدأ', end: 'شكراً إنّك كنت معنا الليلة',
 };
 
 export default function LaunchGuest() {
@@ -74,7 +74,7 @@ export default function LaunchGuest() {
   const e = s ? (now - s.stageAt) / 1000 : 0;
   const st = s ? at(s.stage) : -1;
   const label = (k?: string | null) => (s?.predict?.options || []).find((o: any) => o.key === k)?.label || k || '';
-  const won = !!(s?.winner?.tail && pred && String(pred.phone).endsWith(s.winner.tail));
+  const won = false;   // سحب إنستجرام لا يربط الفائز بجوّال
   const drawDone = !!s && (s.stage !== 'draw' || e >= SPIN_S);
 
   // الاهتزاز: لحظة كسر الختم، ولحظة فوز صاحب الجوّال
@@ -84,6 +84,15 @@ export default function LaunchGuest() {
     if (s.stage === 'break' && e >= 0.6 && e < 6) buzz('break' + s.seq, [220, 90, 220]);
     if (won && drawDone) buzz('win' + s.seq, [300, 120, 300, 120, 500]);
   });
+
+  // البنغو: الجوّال ينتقل وحده إلى كرت البنغو بعد لحظة (والرسالة فيها زرّ لمن رجع)
+  useEffect(() => {
+    if (s?.stage !== 'bingo' || !s?.bingo?.player) return;
+    const k = 'launch_bingo_' + s.seq; let done = false; try { done = sessionStorage.getItem(k) === '1'; } catch { /* */ }
+    if (done) return;
+    const t = setTimeout(() => { try { sessionStorage.setItem(k, '1'); } catch { /* */ } window.location.href = s.bingo.player; }, 2500);
+    return () => clearTimeout(t);
+  }, [s?.stage, s?.seq, s?.bingo?.player]);
 
   async function vote(k: string) {
     setPoll(k); save('launch_poll', k);
@@ -126,7 +135,7 @@ export default function LaunchGuest() {
     n('env', <div className="env-b"><img src="/launch/seal-intact.webp" alt="" /><span>ورقتك المختومة</span></div>, 'media');
     n('wait', 'لا تفتحها قبل ما ينكسر الختم.');
     if (st < at('break')) {
-      n('clock', left == null ? 'الختم يُكسر الساعة ٨' : left > 0 ? <>الختم يُكسر بعد <b className="num">{countdown(left)}</b></> : 'الآن…');
+      n('clock', left == null ? 'الختم يُكسر الساعة ٩' : left > 0 ? <>الختم يُكسر بعد <b className="num">{countdown(left)}</b></> : 'الآن…');
       if (s.poll?.open && s.poll?.question) {
         n('pq', s.poll.question);
         if (poll) {
@@ -134,6 +143,15 @@ export default function LaunchGuest() {
           const total = Object.values(s.poll.counts || {}).reduce((a: number, b: any) => a + Number(b || 0), 0) as number;
           n('pres', <div className="bars">{(s.poll.options || []).map((o: any) => { const pct = total ? Math.round((Number(s.poll.counts?.[o.key] || 0) / total) * 100) : 0; return <div key={o.key}><span>{o.label}</span><i><b style={{ width: `${pct}%` }} /></i><em>{toAr(pct)}٪</em></div>; })}</div>);
         }
+      }
+      if (st >= at('club')) n('club', s.club?.title ? <>{s.club.title}</> : 'هذا نادي المافيا… عينك على الشاشة.');
+      if (st >= at('stats')) {
+        n('stt', s.stats?.title || 'موسم العنقاء بالأرقام');
+        (s.stats?.items || []).forEach((x: any, k: number) => n('st' + k, <><b className="num">{toAr(x.n)}</b> {x.label}</>, 'gold'));
+      }
+      if (st >= at('certs') && (s.certs?.items || []).length) {
+        n('cet', s.certs?.title || 'شهادات الموسم');
+        (s.certs.items || []).forEach((x: any, k: number) => n('ce' + k, <><b>{x.name}</b>{x.nick ? <> — «{x.nick}»</> : null}</>));
       }
       return { m, typing };
     }
@@ -175,34 +193,18 @@ export default function LaunchGuest() {
       ), 'card');
     });
     if (s.stage === 'cards' && (s.cards || []).length < (s.cardsTotal || 5) && e > 0.5) typing = true;
-    if (st < at('predict')) return { m, typing };
-
-    // النبوءة
-    const p = s.predict || {};
-    n('pp', 'والآن… نبوءتك أنت.');
-    n('pq2', <b>{p.question}</b>);
-    if (pred) {
-      me('mc', label(pred.choice)); if (!pred.app) me('mn', pred.name);
-      n('ok', <>{pred.app ? `ختمتها عندي باسمك يا ${first(pred.name)}` : 'ختمتها عندي'}: «{label(pred.choice)}».{p.prize ? <span className="sub">{p.prize}</span> : null}</>);
-    } else if (s.stage === 'predict') {
-      if (draft.choice) { me('mc', label(draft.choice)); n('askn', 'وقبل ما أختمها… شو اسمك؟'); }
-      if (draft.name) { me('mn', draft.name); n('askp', 'ورقمك؟ عشان نوصلك إذا فزت.'); }
-    } else n('late', 'أُغلق باب النبوءات قبل ما توصلني نبوءتك… الليلة الجاية إلك.');
-    if (st < at('result')) return { m, typing };
-
-    if (p.answer) {
-      n('ans', <>النبوءة الصحيحة: «{label(p.answer)}». صدقت نبوءة <b className="num">{toAr(p.correct || 0)}</b> من <b className="num">{toAr(p.count || 0)}</b>.</>);
-      if (pred) n('mine', pred.choice === p.answer ? `صدقت يا ${first(pred.name)}! أنت في السحب.` : `ما صدقت هالمرّة يا ${first(pred.name)}… بس الحكاية لسّا بأوّلها.`);
-    }
     if (st < at('draw')) return { m, typing };
 
-    n('dr', 'السحب الآن… عينك على الشاشة.');
+    // سحب مسابقة إنستجرام (من خمّن اسم الموسم)
+    n('dr', s.draw?.title || 'سحب مسابقة اسم الموسم… عينك على الشاشة.');
     if (drawDone && s.winner?.name) {
-      n('win', <>صاحب النبوءة: <b>{s.winner.name}</b></>, 'gold');
-      if (won) n('mewin', 'مبروك! هذا أنت. تعال على المسرح.', 'gold');
-    } else typing = true;
+      n('win', <>الفائز: <b>{s.winner.name}</b>{s.draw?.prize ? <span className="sub">{s.draw.prize}</span> : null}</>, 'gold');
+    } else if (s.stage === 'draw') typing = true;
+    if (st >= at('bingo') && s.bingo?.player) n('bingo', <>البنغو بدأ! <a className="ch-go" href={s.bingo.player}>افتح كرت البنغو</a></>, 'gold');
     if (st >= at('end') && s.end?.text) n('end', s.end.text);
     return { m, typing };
+
+
   }, [s, now, e, st, poll, pred, draft, won, drawDone, storyOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const count = view.m.length + (view.typing ? 1 : 0);
@@ -235,19 +237,6 @@ export default function LaunchGuest() {
   // ── أسفل الشاشة: أزرار ردّ جاهزة، أو خانة كتابة ──
   let composer: React.ReactNode = <div className="cmp-quiet">{s ? QUIET[s.stage] || 'تابع الشاشة' : ''}</div>;
   if (s && st < at('break') && s.poll?.open && !poll) composer = <div className="qr-btns">{(s.poll.options || []).map((o: any) => <button key={o.key} type="button" onClick={() => vote(o.key)}>{o.label}</button>)}</div>;
-  if (s && s.stage === 'predict' && !pred) {
-    if (!draft.choice) composer = <div className="qr-btns">{(s.predict?.options || []).map((o: any) => <button key={o.key} type="button" disabled={busy} onClick={() => choose(o.key)}>{o.label}</button>)}</div>;
-    else {
-      const asking = !draft.name ? 'name' : 'phone';
-      composer = (
-        <form className="cmp-form" onSubmit={ev => { ev.preventDefault(); const v = input.trim(); if (!v) return; if (asking === 'name') { if (v.length < 2) { setErr('اكتب اسمك'); return; } setErr(''); setDraft(d => ({ ...d, name: v.slice(0, 40) })); setInput(''); } else submit(v); }}>
-          <input id="launch-input" value={input} onChange={x => setInput(x.target.value)} placeholder={asking === 'name' ? 'اسمك' : '07XXXXXXXX'} inputMode={asking === 'phone' ? 'tel' : 'text'} autoComplete={asking === 'phone' ? 'tel' : 'given-name'} dir={asking === 'phone' ? 'ltr' : 'rtl'} maxLength={40} autoFocus />
-          <button type="submit" disabled={busy} aria-label="إرسال">{busy ? '…' : 'إرسال'}</button>
-        </form>
-      );
-    }
-  }
-
   return (
     <div className="ch">
       <header className="ch-top">
@@ -258,7 +247,7 @@ export default function LaunchGuest() {
       </header>
       {iosHint && (
         <div className="ch-hint">
-          <span>عندك تطبيق النادي على شاشة جوّالك؟ افتحه من هناك: «ليلة الإطلاق» بأعلى الرئيسيّة، وتختم نبوءتك باسمك.</span>
+          <span>عندك تطبيق النادي على شاشة جوّالك؟ افتحه من هناك: «ليلة الإطلاق» بأعلى الرئيسيّة، وتدخل البنغو بحسابك.</span>
           <button type="button" onClick={hideIosHint} aria-label="إخفاء">✕</button>
         </div>
       )}

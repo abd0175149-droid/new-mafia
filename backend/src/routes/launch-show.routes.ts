@@ -11,7 +11,7 @@ import { authenticate, adminOnly, type JwtPayload } from '../middleware/auth.js'
 import { isStaffTokenRevoked } from '../middleware/token-revocation.js';
 import { authenticatePlayer } from '../middleware/player-auth.middleware.js';
 import { rateLimit } from '../middleware/rate-limit.js';
-import { publicState, staffState, control, vote, predict, predictAs, cardAsset, audioFile, normPhone, touch, touchSound } from '../services/launch-show.service.js';
+import { publicState, staffState, control, vote, predict, predictAs, cardAsset, certBgAsset, audioFile, normPhone, touch, touchSound } from '../services/launch-show.service.js';
 
 const router = Router();
 const noStore = (res: Response) => res.set('Cache-Control', 'no-store, max-age=0');
@@ -60,6 +60,15 @@ router.get('/asset/card/:key', async (req: Request, res: Response) => {
   noStore(res);
   try {
     const p = await cardAsset(String(req.params.key || ''), String(req.query.k || ''));
+    if (!p) return res.status(404).end();
+    res.sendFile(p);
+  } catch { res.status(404).end(); }
+});
+
+router.get('/asset/cert-bg', async (req: Request, res: Response) => {
+  noStore(res);
+  try {
+    const p = await certBgAsset(String(req.query.k || ''));
     if (!p) return res.status(404).end();
     res.sendFile(p);
   } catch { res.status(404).end(); }

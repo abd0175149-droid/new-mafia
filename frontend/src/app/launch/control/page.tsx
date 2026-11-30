@@ -7,8 +7,8 @@ import Link from 'next/link';
 import { useLaunch, staffToken, toAr, API } from '../useLaunch';
 
 const STAGE_AR: Record<string, string> = {
-  idle: 'قبل البداية', countdown: 'العدّ التنازليّ', break: 'كسر الختم والنبوءة', cards: 'كشف الكروت', lineup: 'الكروت معاً',
-  predict: 'باب النبوءات مفتوح', predict_closed: 'باب النبوءات مغلق', result: 'النبوءة الصحيحة', draw: 'السحب', end: 'ختام الليلة',
+  idle: 'قبل البداية', countdown: 'الاستقبال والعدّ', club: 'تعريف بالنادي', stats: 'أرقام موسم العنقاء', certs: 'الشهادات',
+  break: 'كسر الختم والنبوءة', cards: 'كشف الكروت', lineup: 'الكروت معاً', draw: 'سحب مسابقة إنستجرام', bingo: 'البنغو', end: 'ختام الليلة',
 };
 const HOLD_MS = 2000;
 const mmss = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); return toAr(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`); };
@@ -35,6 +35,8 @@ export default function LaunchControl() {
   const [hold, setHold] = useState(0);
   const holdT = useRef<any>(null);
   const [restart, setRestart] = useState(false);
+  const [certTxt, setCertTxt] = useState<string | null>(null);
+  const [poolTxt, setPoolTxt] = useState<string | null>(null);
   useEffect(() => () => { clearTimeout(armT.current); clearInterval(holdT.current); }, []);
 
   async function send(action: string, extra: any = {}) {
@@ -60,7 +62,6 @@ export default function LaunchControl() {
 
   const c = s.content || {};
   const cards: any[] = c.cards || [];
-  const opts: any[] = c.predict?.options || [];
   const k = s.counts || {};
   const pr = s.presence || {};
   const now = serverNow();
@@ -69,19 +70,26 @@ export default function LaunchControl() {
   const liveNight = !!c.breakAt && now >= new Date(c.breakAt).getTime() - 3 * 3600_000;
   const locked = !!lock && now < lock.until;
 
-  // الخطوة التالية
+  // الخطوة التالية — بترتيب جدول الليلة
+  const step = Number(s.step ?? 0), steps = Number(s.steps || 0);
+  const certs: any[] = s.certs || [];
+  const pool: string[] = s.pool || [];
+  const within = (lbl: string) => (step + 1 < steps ? { key: s.stage + (step + 1), label: lbl, run: () => send('step', { dir: 1 }) } : null);
   let next: { key: string; label: string; run: () => void; confirm?: boolean } | null = null;
   switch (s.stage) {
-    case 'idle': next = { key: 'cd', label: 'ابدأ العدّ التنازليّ', run: () => send('goto', { stage: 'countdown' }) }; break;
-    case 'countdown': next = { key: 'break', label: 'اكسر الختم', run: () => send('goto', { stage: 'break' }), confirm: true }; break;
+    case 'idle': next = { key: 'cd', label: 'ابدأ الاستقبال (العدّ ورمز الدخول)', run: () => send('goto', { stage: 'countdown' }) }; break;
+    case 'countdown': next = { key: 'club', label: 'ابدأ التعريف بالنادي', run: () => send('goto', { stage: 'club' }) }; break;
+    case 'club': next = within(`الشريحة ${toAr(step + 2)} من ${toAr(steps)}`) || { key: 'stats', label: 'انتقل لأرقام موسم العنقاء', run: () => send('goto', { stage: 'stats' }) }; break;
+    case 'stats': next = within(`الرقم ${toAr(step + 2)} من ${toAr(steps)}`) || { key: 'certs', label: 'انتقل لتوزيع الشهادات', run: () => send('goto', { stage: 'certs' }) }; break;
+    case 'certs': next = within(`الشهادة التالية: ${certs[step + 1]?.name || ''}`) || { key: 'break', label: 'اكسر الختم', run: () => send('goto', { stage: 'break' }), confirm: true }; break;
     case 'break': next = { key: 'cards', label: 'ابدأ كشف الكروت', run: () => send('card_next') }; break;
     case 'cards': { const i = s.cardIndex + 1; next = i < cards.length ? { key: 'c' + i, label: `اكشف: ${cards[i]?.name || `الكرت ${toAr(i + 1)}`}`, run: () => send('card_next') } : { key: 'lu', label: 'اعرض الكروت معاً', run: () => send('card_next') }; break; }
-    case 'lineup': next = { key: 'po', label: 'افتح باب النبوءات', run: () => send('goto', { stage: 'predict' }) }; break;
-    case 'predict': next = { key: 'pc', label: 'أغلق باب النبوءات', run: () => send('goto', { stage: 'predict_closed' }), confirm: true }; break;
-    case 'result': next = { key: 'dr', label: 'اسحب الفائز', run: () => send('draw'), confirm: true }; break;
-    case 'draw': next = { key: 'end', label: 'اختم الليلة', run: () => send('goto', { stage: 'end' }) }; break;
+    case 'lineup': next = { key: 'dr', label: pool.length ? `اسحب فائز إنستجرام (بين ${toAr(pool.length)})` : 'الصق قائمة المشاركين أوّلاً (تحت)', run: () => send('draw'), confirm: true }; break;
+    case 'draw': next = { key: 'bingo', label: 'انتقل للبنغو (الشاشات والجوّالات)', run: () => send('goto', { stage: 'bingo' }), confirm: true }; break;
+    case 'bingo': next = { key: 'end', label: 'اختم الليلة', run: () => send('goto', { stage: 'end' }) }; break;
   }
   const hasClip = ['break', 'cards', 'draw'].includes(s.stage);
+  const certLines = certs.map((x: any) => [x.name, x.nick, x.proof].filter(Boolean).join(' | ')).join('\n');
 
   function press() {
     if (!next || busy) return;
@@ -95,7 +103,9 @@ export default function LaunchControl() {
   }
   function holdEnd() { clearInterval(holdT.current); setHold(0); }
 
-  const sub = s.stage === 'cards' ? (s.cardIndex < 0 ? 'المقدّمة' : `${cards[s.cardIndex]?.name || ''} — الكرت ${toAr(s.cardIndex + 1)} من ${toAr(cards.length)}`) : '';
+  const sub = s.stage === 'cards' ? (s.cardIndex < 0 ? 'المقدّمة' : `${cards[s.cardIndex]?.name || ''} — الكرت ${toAr(s.cardIndex + 1)} من ${toAr(cards.length)}`)
+    : s.stage === 'certs' ? (steps ? `${certs[step]?.name || ''} — ${toAr(step + 1)} من ${toAr(steps)}` : 'لا قائمة بعد')
+    : ['club', 'stats'].includes(s.stage) && steps ? `${toAr(step + 1)} من ${toAr(steps)}` : '';
   const soundTxt = !pr.sound?.alive ? 'غير متّصل' : pr.sound.playing ? `يشغّل ${pr.sound.playing}` : 'جاهز';
 
   return (
@@ -109,12 +119,7 @@ export default function LaunchControl() {
       <div className="stg"><b>{STAGE_AR[s.stage] || s.stage}</b>{sub && <span>{sub}</span>}</div>
       {!s.hasContent && <div className="err">المحتوى غير محمّل بعد على السيرفر.</div>}
 
-      {s.stage === 'predict_closed' ? (
-        <div className="answers">
-          <div className="hint">بعد انتهاء أوّل لعبة: من فاز؟ (ضغطتان)</div>
-          <div className="two">{opts.map(o => <button key={o.key} type="button" className={`gob sm ${armed === 'a-' + o.key ? 'armed' : ''}`} disabled={busy} onClick={() => twice('a-' + o.key, () => send('answer', { answer: o.key }))}>{armed === 'a-' + o.key ? 'مرّة ثانية' : o.label}</button>)}</div>
-        </div>
-      ) : next ? (
+      {next ? (
         <div className="gowrap">
           <button type="button" className={`gob ${locked ? 'lock' : ''} ${armed === next.key ? 'armed' : ''}`} disabled={busy}
             style={locked ? { background: `conic-gradient(rgba(231,205,134,.85) 0 ${hold * 100}%, transparent ${hold * 100}% 100%), radial-gradient(circle at 50% 35%,#3a2c1c,#1a130c)` } : undefined}
@@ -134,10 +139,10 @@ export default function LaunchControl() {
       {restart && (
         <div className="panel restart">
           <div className="pt">الرجوع لأوّل الليلة</div>
-          <div className="stat">كلّ الشاشات والجوّالات ترجع لما قبل العدّ التنازليّ. النبوءات المحفوظة الآن: <b>{toAr(k.predictions || 0)}</b></div>
-          {liveNight && <div className="err" style={{ marginTop: 0 }}>انتبه: هذه ليلة الإطلاق. المسح يحذف أصوات الضيوف ونبوءاتهم الحقيقيّة.</div>}
-          <button type="button" className="b warn" disabled={busy} onClick={() => { setRestart(false); send('reset', { wipe: true }); }}>تجربة جديدة: امسح الأصوات والنبوءات</button>
-          <button type="button" className="b" disabled={busy} onClick={() => { setRestart(false); send('reset', { wipe: false }); }}>للبداية مع الإبقاء على النبوءات</button>
+          <div className="stat">كلّ الشاشات والجوّالات ترجع لما قبل العدّ التنازليّ. قائمتا الشهادات والسحب تبقيان كما هما.</div>
+          {liveNight && <div className="err" style={{ marginTop: 0 }}>انتبه: هذه ليلة الإطلاق. المسح يحذف أصوات الضيوف الحقيقيّة في سؤال الانتظار.</div>}
+          <button type="button" className="b warn" disabled={busy} onClick={() => { setRestart(false); send('reset', { wipe: true }); }}>تجربة جديدة: امسح أصوات سؤال الانتظار</button>
+          <button type="button" className="b" disabled={busy} onClick={() => { setRestart(false); send('reset', { wipe: false }); }}>للبداية مع الإبقاء على الأصوات</button>
           <button type="button" className="b" onClick={() => setRestart(false)}>إلغاء</button>
         </div>
       )}
@@ -150,11 +155,24 @@ export default function LaunchControl() {
           <div className="stat">{(c.poll?.options || []).map((o: any) => `${o.label}: ${toAr(k.poll?.[o.key] || 0)}`).join('، ')}</div>
         </div>
       )}
-      {['predict', 'predict_closed', 'result', 'draw'].includes(s.stage) && (
+      {['club', 'stats', 'certs'].includes(s.stage) && step > 0 && (
+        <div className="panel"><button type="button" className="b" disabled={busy} onClick={() => send('step', { dir: -1 })}>الخطوة السابقة</button></div>
+      )}
+      {['idle', 'countdown', 'club', 'stats', 'certs'].includes(s.stage) && (
         <div className="panel">
-          <div className="pt">النبوءات: {toAr(k.predictions || 0)}</div>
-          <div className="stat">{opts.map(o => `${o.label}: ${toAr(k.byChoice?.[o.key] || 0)}`).join('، ')}</div>
-          {s.winner && <div className="stat">الفائز: <b>{s.winner.name}</b> — <span dir="ltr">{s.winner.phone}</span></div>}
+          <div className="pt">قائمة الشهادات: {toAr(certs.length)}</div>
+          <div className="stat">سطرٌ لكلّ شهادة بترتيب المناداة: <b>الاسم | اللقب | الدليل</b> (أو الصق أعمدة من جدول).</div>
+          <textarea className="ta" rows={6} dir="rtl" value={certTxt ?? certLines} onChange={ev => setCertTxt(ev.target.value)} placeholder={'أبو نوار | ملك المافيا | ١٢ فوزاً هذا الموسم'} />
+          <button type="button" className="b" disabled={busy || certTxt == null} onClick={async () => { await send('set_certs', { text: certTxt || '' }); setCertTxt(null); }}>احفظ القائمة</button>
+        </div>
+      )}
+      {['idle', 'countdown', 'club', 'stats', 'certs', 'break', 'cards', 'lineup', 'draw'].includes(s.stage) && (
+        <div className="panel">
+          <div className="pt">مسابقة إنستجرام: {toAr(pool.length)} مشارك</div>
+          <div className="stat">من خمّن اسم الموسم صحيحاً: اسمٌ أو حسابٌ في كلّ سطر. المكرّر يُحذف وحده.</div>
+          <textarea className="ta" rows={5} dir="auto" value={poolTxt ?? pool.join('\n')} onChange={ev => setPoolTxt(ev.target.value)} placeholder={'@name1\n@name2'} />
+          <button type="button" className="b" disabled={busy || poolTxt == null} onClick={async () => { await send('set_pool', { text: poolTxt || '' }); setPoolTxt(null); }}>احفظ القائمة</button>
+          {s.winner && <div className="stat">الفائز: <b dir="auto">{s.winner.name}</b></div>}
           {s.stage === 'draw' && <button type="button" className="b" disabled={busy} onClick={() => twice('redraw', () => send('draw', { redraw: true }))}>{armed === 'redraw' ? 'اضغط للتأكيد' : 'أعد السحب (يستبعد الفائز)'}</button>}
         </div>
       )}
@@ -163,7 +181,7 @@ export default function LaunchControl() {
         <summary>متقدّم</summary>
         <div className="grid">
           {(s.stages || []).map((st: string) => (
-            <button key={st} type="button" className={`b ${st === s.stage ? 'on' : ''}`} disabled={busy || st === s.stage || st === 'result' || st === 'draw'}
+            <button key={st} type="button" className={`b ${st === s.stage ? 'on' : ''}`} disabled={busy || st === s.stage || st === 'draw'}
               onClick={() => twice('go-' + st, () => send('goto', { stage: st }))}>{armed === 'go-' + st ? 'اضغط للتأكيد' : STAGE_AR[st]}</button>
           ))}
         </div>
