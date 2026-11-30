@@ -198,7 +198,7 @@
 /* ختم «مُثبت» على سطر الرقم الحاليّ في ملفّ الموسم */
 .t3 .fact .okst{flex:none;margin-inline-start:.6vw;font:700 .85vw/1 var(--sans);color:var(--gold);border:.14vw solid var(--gold2);padding:.25vw .45vw;transform:rotate(-8deg);animation:z-stamp .45s 2.7s cubic-bezier(.3,0,.2,1) both}
 /* ختم الشمع يُطبع على الشهادة في مكانه بين «الدون» و«التاريخ» */
-.tv.t3 .z-certs .cert .wax{position:absolute;left:50%;top:calc(var(--u) * 948);width:calc(var(--u) * 164);margin-left:calc(var(--u) * -82);filter:drop-shadow(0 calc(var(--u) * 6) calc(var(--u) * 10) rgba(0,0,0,.6));animation:z-seal .55s 1.4s cubic-bezier(.3,0,.2,1) both}
+.tv.t3 .z-certs .cert>img.wax{position:absolute;inset:auto;height:auto;object-fit:contain;left:50%;top:calc(var(--u) * 948);width:calc(var(--u) * 164);margin-left:calc(var(--u) * -82);filter:drop-shadow(0 calc(var(--u) * 6) calc(var(--u) * 10) rgba(0,0,0,.6));animation:z-seal .55s 1.4s cubic-bezier(.3,0,.2,1) both}
 @keyframes z-seal{from{opacity:0;transform:scale(2.2) rotate(-14deg)}70%{opacity:1;transform:scale(.94)}to{opacity:1;transform:none}}
 /* البرق لحظة كسر الختم: ومضتان باردتان على الزقاق */
 .t3 .z-bolt{position:absolute;inset:0;z-index:5;pointer-events:none;background:radial-gradient(90% 70% at 55% 0%,rgba(225,235,255,.95),rgba(190,205,240,.35) 45%,rgba(160,175,220,.08) 80%);animation:z-bolt 2.2s ease-out both}
