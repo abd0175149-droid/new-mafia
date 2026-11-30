@@ -224,7 +224,7 @@ export default function LaunchControl() {
   function holdEnd() { clearInterval(holdT.current); setHold(0); }
 
   const sub = s.stage === 'cards' ? (s.cardIndex < 0 ? 'المقدّمة' : `${cards[s.cardIndex]?.name || ''} — الكرت ${toAr(s.cardIndex + 1)} من ${toAr(cards.length)}`)
-    : s.stage === 'certs' ? (steps ? `${certs[step]?.name || ''} — ${toAr(step + 1)} من ${toAr(steps)}` : 'لا قائمة بعد')
+    : s.stage === 'certs' ? (steps ? `${toAr(step + 1)} من ${toAr(steps)}` : 'لا قائمة بعد')
     : ['club', 'stats'].includes(s.stage) && steps ? `${toAr(step + 1)} من ${toAr(steps)}` : '';
   const soundTxt = !pr.sound?.alive ? 'غير متّصل' : pr.sound.playing ? `يشغّل ${pr.sound.playing}` : 'جاهز';
 
