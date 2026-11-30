@@ -9,21 +9,24 @@ export const staffToken = () => {
   try { return localStorage.getItem('token') || localStorage.getItem('leader_token') || ''; } catch { return ''; }
 };
 
-/** role: من يسأل (للأضواء في جهاز الليدر) — tv · guest · sound. playing: ما يشغّله لابتوب الصوت الآن */
-export function useLaunch<T = any>(pollMs = 800, staff = false, role?: 'tv' | 'guest' | 'sound', playing?: () => string) {
+/** role: من يسأل (للأضواء في جهاز الليدر) — tv · guest · sound. playing: ما يشغّله لابتوب الصوت الآن.
+ *  clip: «seq|key|بدؤه الفعليّ بساعة السيرفر» من لابتوب الصوت — الشاشات تضيء الكلمات منه */
+export function useLaunch<T = any>(pollMs = 800, staff = false, role?: 'tv' | 'guest' | 'sound', playing?: () => string, clip?: () => string) {
   const [state, setState] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const offset = useRef(0);
-  const bestRtt = useRef(Infinity);
+  // فرق الساعة من أقصر رحلة بين آخر ٣٠ سؤالاً (كما يفعل NTP): أقلّ تذبذباً من آخر سؤالٍ وحده
+  const samples = useRef<{ rtt: number; off: number }[]>([]);
   const [, tick] = useState(0);
   const playRef = useRef(playing); playRef.current = playing;
+  const clipRef = useRef(clip); clipRef.current = clip;
 
   const pull = useCallback(async () => {
     const t0 = Date.now();
     try {
       const q = new URLSearchParams();
       if (!staff) { const k = previewKey(); if (k) q.set('k', k); }
-      if (role === 'sound') { q.set('r', 'sound'); q.set('p', playRef.current?.() || ''); }
+      if (role === 'sound') { q.set('r', 'sound'); q.set('p', playRef.current?.() || ''); const a = clipRef.current?.(); if (a) q.set('a', a); }
       else if (role) { q.set('r', role); q.set('c', deviceId()); }
       const qs = q.toString() ? `?${q}` : '';
       // جوّال الضيف يرسل رمز الأدمن إن وُجد (تجربة الدخول من التطبيق قبل يوم الإطلاق)؛ غيره يبقى عامّاً
@@ -36,9 +39,9 @@ export function useLaunch<T = any>(pollMs = 800, staff = false, role?: 'tv' | 'g
       const b = await r.json();
       if (!r.ok) throw new Error(b?.error || 'تعذّر الاتّصال');
       const rtt = t1 - t0;
-      if (typeof b.now === 'number' && (rtt < bestRtt.current * 1.5 || rtt < 400)) {
-        bestRtt.current = Math.min(bestRtt.current, rtt);
-        offset.current = b.now - (t0 + t1) / 2;
+      if (typeof b.now === 'number') {
+        const xs = samples.current; xs.push({ rtt, off: b.now - (t0 + t1) / 2 }); if (xs.length > 30) xs.shift();
+        offset.current = xs.reduce((p, x) => (x.rtt < p.rtt ? x : p)).off;
       }
       if (typeof b.pk === 'string') runtimeKey = b.pk;
       setError(null);
@@ -124,6 +127,8 @@ export function countdown(ms: number) {
 }
 
 export type Line = { t: number; text: string; kind?: 'narr' | 'verse' };
+/** ws/we: بداية كلّ كلمة من كلمات الحكاية ونهايتها (ثوانٍ من بدء صوت نجوى)؛ at: بدؤه الفعليّ بساعة السيرفر */
+export type Prophecy = { lead?: number; lines: Line[]; ws?: number[] | null; we?: number[] | null; at?: number | null };
 export type Card = { key: string; name: string; slogan: string; text: string; entry: string; image: string; wt?: number[] | null };
 
 /** متى يبدأ لابتوب الصوت مقاطع الراوي بعد ضغطة الليدر (ثوانٍ من stageAt) — الشاشات تحسب منها ظهور الكلمات */

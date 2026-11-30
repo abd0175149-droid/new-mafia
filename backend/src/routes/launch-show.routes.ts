@@ -68,7 +68,7 @@ router.get('/asset/card/:key', async (req: Request, res: Response) => {
 // ── الطاقم ──
 router.get('/control/state', authenticate, adminOnly, async (req: Request, res: Response) => {
   noStore(res);
-  if (req.query.r === 'sound') touchSound(String(req.query.p || ''));
+  if (req.query.r === 'sound') touchSound(String(req.query.p || ''), String(req.query.a || ''));
   try { res.json(await staffState()); } catch (e) { fail(res, e); }
 });
 router.post('/control', authenticate, adminOnly, async (req: Request, res: Response) => {

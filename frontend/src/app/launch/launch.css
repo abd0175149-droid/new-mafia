@@ -61,6 +61,22 @@
 .tv .verse span{display:block;animation:ls-fade 1.2s ease both}
 .tv .caption{position:absolute;left:8vw;right:8vw;bottom:8vh;font:500 2.5vw/1.55 var(--text);color:var(--bone);text-align:center;animation:ls-fade .9s ease both}
 .tv .motto{font:700 3.3vw/1.3 var(--disp);color:var(--gold2);margin-top:3.2vh}
+/* حكاية نجوى على التلفاز: النصّ يمرّ مع الصوت، سطر القراءة عند ٤٢٪ من الصندوق،
+   وما قُرئ يتلاشى صعوداً وما لم يُقرأ بعد يتلاشى نزولاً. الكلمة التي تُقال الآن مضاءة. */
+.tv .nj{position:relative;width:74vw;height:58vh;margin-top:2.2vh;overflow:hidden;animation:ls-fade 1s ease both;
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,.28) 13%,#000 32%,#000 52%,rgba(0,0,0,.3) 76%,transparent 100%);
+  mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,.28) 13%,#000 32%,#000 52%,rgba(0,0,0,.3) 76%,transparent 100%)}
+.tv .nj-in{position:relative;will-change:transform}
+.tv .nj.ready .nj-in{transition:transform .85s cubic-bezier(.3,0,.2,1),opacity .6s ease}
+.tv .nj-l{margin:0 0 1.6vh;font:500 3vw/1.72 var(--text);text-align:center}
+.tv .nj-l.v{font:700 3.3vw/1.62 var(--ruqaa);margin-bottom:.6vh}
+.tv .nj-l.v + .nj-l:not(.v){margin-top:1.8vh}
+.tv .nj .w{color:rgba(242,233,216,.3);transition:color .45s ease,text-shadow .45s ease}
+.tv .nj .w.p{color:rgba(242,233,216,.6)}
+.tv .nj .w.c{color:#FFF4D6;text-shadow:0 0 .8vw rgba(255,216,140,.8),0 0 2.2vw rgba(231,205,134,.45);transition-duration:.07s}
+.tv .nj .v .w{color:rgba(231,205,134,.3)}
+.tv .nj .v .w.p{color:rgba(231,205,134,.68)}
+.tv .nj .v .w.c{color:#FFE9A8;text-shadow:0 0 .9vw rgba(255,206,110,.85),0 0 2.4vw rgba(231,180,90,.5)}
 
 /* الكروت */
 .tv .cardstage{position:absolute;inset:0 0 21vh 0;display:grid;grid-template-columns:auto 1fr;align-items:center;padding:4vh 8vw 0;gap:4.5vw}

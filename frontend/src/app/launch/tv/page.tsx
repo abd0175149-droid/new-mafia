@@ -1,7 +1,7 @@
 'use client';
 // 📺 شاشة التلفاز في ليلة الإطلاق — تتبع حالة السيرفر، والتوقيت كلّه من stageAt بساعة السيرفر
-import { useMemo } from 'react';
-import { useLaunch, countdown, toAr, cardSrc, CUE, type Line, type Card } from '../useLaunch';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLaunch, countdown, toAr, cardSrc, CUE, type Line, type Card, type Prophecy } from '../useLaunch';
 import { SyncText, saidAll, words } from '../Parts';
 
 const SPIN_S = 7;
@@ -51,33 +51,109 @@ function Countdown({ s, now }: { s: any; now: number }) {
   );
 }
 
-function Break({ s, e }: { s: any; e: number }) {
-  const lines: Line[] = s.prophecy?.lines || [];
-  const lead = Number(s.prophecy?.lead ?? 4);
-  const t = e - lead;
-  const shown = lines.filter(l => l.t <= t);
-  const verse = shown.filter(l => l.kind === 'verse');
-  const last = shown[shown.length - 1];
-  const endT = lines.length ? lines[lines.length - 1].t + 7 : 9999;
+// ── حكاية نجوى: النصّ كلّه يمرّ مع صوتها، والكلمة التي تُقال الآن مضاءة ──
+// التوقيت: ws/we لكلّ كلمة (من محاذاة الصوت بالنصّ) + بدء الصوت الفعليّ على لابتوب الصوت (prophecy.at)،
+// والساعة إطاراً إطاراً (requestAnimationFrame) لا كلّ ٢٠٠ ملّي ثانية.
+const HOLD = 0.12;      // تبقى الكلمة مضاءة لحظةً بعد آخر حروفها
+const ANCHOR = 0.42;    // موضع سطر القراءة من ارتفاع الصندوق
+
+type NjWord = { text: string; line: number };
+/** كلمات الحكاية بالترتيب وأوقاتها. بلا ws صالحة: تتوزّع كلمات كلّ سطر على مدّته بعدد حروفها (تقريبيّ) */
+function najwaWords(lines: Line[], ws?: number[] | null, we?: number[] | null) {
+  const W: NjWord[] = [];
+  lines.forEach((l, k) => words(l.text).forEach(w => W.push({ text: w, line: k })));
+  if (ws && we && ws.length === W.length && we.length === W.length) return { W, ws, we };
+  const s: number[] = [], e: number[] = [];
+  lines.forEach((l, k) => {
+    const ix = W.map((w, i) => (w.line === k ? i : -1)).filter(i => i >= 0);
+    const end = (lines[k + 1]?.t ?? l.t + 6) - 0.45; const len = ix.reduce((a, i) => a + W[i].text.length + 1, 0);
+    let at = l.t;
+    for (const i of ix) { const d = ((end - l.t) * (W[i].text.length + 1)) / Math.max(1, len); s[i] = at; e[i] = at + d * 0.85; at += d; }
+  });
+  return { W, ws: s, we: e };
+}
+
+function NajwaReader({ lines, ws, we, startAt, serverNow }: { lines: Line[]; ws?: number[] | null; we?: number[] | null; startAt: number; serverNow: () => number }) {
+  const N = useMemo(() => najwaWords(lines, ws, we), [lines, ws, we]);
+  const start = useRef(startAt); start.current = startAt;
+  const [pos, setPos] = useState({ i: -1, on: false });
+  useEffect(() => {
+    let id = 0;
+    const f = () => {
+      const t = (serverNow() - start.current) / 1000;
+      let lo = 0, hi = N.ws.length - 1, i = -1;
+      while (lo <= hi) { const m = (lo + hi) >> 1; if (N.ws[m] <= t) { i = m; lo = m + 1; } else hi = m - 1; }
+      const on = i >= 0 && t <= N.we[i] + HOLD;
+      setPos(p => (p.i === i && p.on === on ? p : { i, on }));
+      id = requestAnimationFrame(f);
+    };
+    id = requestAnimationFrame(f);
+    return () => cancelAnimationFrame(id);
+  }, [N, serverNow]);
+
+  // التمرير: سطر الكلمة الحاليّة يبقى عند خطّ القراءة؛ ينتقل سطراً سطراً بانسياب
+  const box = useRef<HTMLDivElement>(null); const inner = useRef<HTMLDivElement>(null);
+  const [y, setY] = useState<number | null>(null); const [rev, setRev] = useState(0); const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const el = box.current; if (!el) return;
+    const ro = new ResizeObserver(() => setRev(r => r + 1)); ro.observe(el);
+    (document as any).fonts?.ready?.then(() => setRev(r => r + 1));
+    const id = requestAnimationFrame(() => requestAnimationFrame(() => setReady(true)));
+    return () => { ro.disconnect(); cancelAnimationFrame(id); };
+  }, []);
+  useLayoutEffect(() => {
+    const b = box.current, root = inner.current; if (!b || !root) return;
+    const w = root.querySelector<HTMLElement>(`[data-i="${Math.max(0, pos.i)}"]`); if (!w) return;
+    let top = 0; for (let n: HTMLElement | null = w; n && n !== root; n = n.offsetParent as HTMLElement | null) top += n.offsetTop;
+    const target = b.clientHeight * ANCHOR - (top + w.offsetHeight / 2);
+    setY(o => (o != null && Math.abs(o - target) < 0.5 ? o : target));
+  }, [pos.i, rev]);
+
+  const cls = (i: number) => (i === pos.i && pos.on ? 'w c' : i <= pos.i ? 'w p' : 'w');
+  return (
+    <div className={`nj${ready && y != null ? ' ready' : ''}`} ref={box}>
+      <div className="nj-in" ref={inner} style={{ transform: `translateY(${y ?? 0}px)`, opacity: y == null ? 0 : 1 }}>
+        {lines.map((l, k) => (
+          <p key={k} className={`nj-l${l.kind === 'verse' ? ' v' : ''}`}>
+            {N.W.map((w, i) => (w.line === k ? <Fragment key={i}><span data-i={i} className={cls(i)}>{w.text}</span>{' '}</Fragment> : null))}
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Break({ s, e, now, serverNow }: { s: any; e: number; now: number; serverNow: () => number }) {
+  const p: Prophecy = s.prophecy || { lines: [] };
+  const lines: Line[] = p.lines || [];
+  const lead = Number(p.lead ?? 4);
+  // بدء صوت نجوى: كما قاسه لابتوب الصوت، وإلّا الموعد المخطّط
+  const startAt = typeof p.at === 'number' ? p.at : s.stageAt + lead * 1000;
+  const t = (now - startAt) / 1000;
+  const N = najwaWords(lines, p.ws, p.we);
+  const tEnd = N.we.length ? N.we[N.we.length - 1] : 0;
+  const reading = lines.length > 0 && t >= -0.8 && t < tEnd + 2.5;
+  const done = lines.length > 0 && t >= tEnd + 2.5;
   const cracked = e >= 1.3;
-  const big = verse.length === 0;
+  const big = !reading;
   return (
     <>
       {e >= 1.3 && e < 3.2 && <div className="flash" />}
-      <div className="center" style={{ justifyContent: big ? 'center' : 'flex-start', paddingTop: big ? 0 : '5vh', paddingBottom: big ? '18vh' : 0 }}>
+      <div className="center" style={{ justifyContent: big ? 'center' : 'flex-start', paddingTop: big ? 0 : '4.5vh', paddingBottom: big && !done ? '18vh' : 0 }}>
         {!cracked
           ? <img className={`seal ${e >= 0.6 ? 'crack' : ''}`} src="/launch/seal-intact.webp" alt="" style={{ width: '18vw' }} />
-          : <img className="seal fadein" src="/launch/seal-broken.webp" alt="" style={{ width: big ? '18vw' : '7vw', transition: 'width 1.2s ease' }} />}
-        {e >= 2 && s.title && <div className="wordmark ls-gold fadein" style={{ fontSize: big ? '7.5vw' : '3.8vw', transition: 'font-size 1.2s ease' }}>{s.title}</div>}
-        {verse.length > 0 && <div className="verse" style={{ marginTop: '1.5vh' }}>{verse.map((l, i) => <span key={i}>{l.text}</span>)}</div>}
-        {t > endT && s.motto && <div className="motto fadein">{s.motto}</div>}
+          : <img className="seal fadein" src="/launch/seal-broken.webp" alt="" style={{ width: big ? (done ? '12vw' : '18vw') : '5.5vw', transition: 'width 1.2s ease' }} />}
+        {e >= 2 && s.title && <div className="wordmark ls-gold fadein" style={{ fontSize: big ? '7.5vw' : '3.4vw', transition: 'font-size 1.2s ease' }}>{s.title}</div>}
+        {reading && <NajwaReader lines={lines} ws={p.ws} we={p.we} startAt={startAt} serverNow={serverNow} />}
+        {done && s.motto && <div className="motto fadein">{s.motto}</div>}
       </div>
-      {last && last.kind !== 'verse' && t <= endT && <div className="caption" key={last.t}>{last.text}</div>}
     </>
   );
 }
 
-function Cards({ s, e }: { s: any; e: number }) {
+function Cards({ s, e, now }: { s: any; e: number; now: number }) {
+  // ثواني مقطع الراوي: من بدئه الفعليّ على لابتوب الصوت إن وصل، وإلّا من الموعد المخطّط (CUE)
+  const clipEl = (cue: number) => (typeof s.clipAt === 'number' ? (now - s.clipAt) / 1000 : e - cue);
   const cards: Card[] = s.cards || [];
   const total = Number(s.cardsTotal || 5);
   const cur = s.cardIndex >= 0 ? cards[s.cardIndex] : null;
@@ -95,13 +171,13 @@ function Cards({ s, e }: { s: any; e: number }) {
       <>
         <div className="center" style={{ paddingBottom: '18vh' }}>
           <div className="big ls-gold fadein" style={{ fontSize: '6vw' }}>{toAr(total)} كروت جديدة</div>
-          {s.cardsIntro?.text && <div className="caption" style={{ position: 'static', marginTop: '4vh', maxWidth: '70vw' }}><SyncText text={s.cardsIntro.text} wt={s.cardsIntro.wt} el={e - CUE.intro} /></div>}
+          {s.cardsIntro?.text && <div className="caption" style={{ position: 'static', marginTop: '4vh', maxWidth: '70vw' }}><SyncText text={s.cardsIntro.text} wt={s.cardsIntro.wt} el={clipEl(CUE.intro)} /></div>}
         </div>
         {row}
       </>
     );
   }
-  const el = e - CUE.card;
+  const el = clipEl(CUE.card);
   const nN = words(cur.name).length, sN = words(cur.slogan).length;
   return (
     <>
@@ -191,8 +267,8 @@ export default function LaunchTV() {
       <Stage />
       {s.stage === 'idle' && <div className="center"><img className="logo" src="/launch/logo-gold.svg" alt="" /><div className="club" style={{ marginTop: '2vh' }}>نادي المافيا</div></div>}
       {s.stage === 'countdown' && <Countdown s={s} now={now} />}
-      {s.stage === 'break' && <Break s={s} e={e} />}
-      {s.stage === 'cards' && <Cards s={s} e={e} />}
+      {s.stage === 'break' && <Break s={s} e={e} now={now} serverNow={serverNow} />}
+      {s.stage === 'cards' && <Cards s={s} e={e} now={now} />}
       {s.stage === 'lineup' && <Lineup s={s} />}
       {(s.stage === 'predict' || s.stage === 'predict_closed' || s.stage === 'result') && <Predict s={s} e={e} />}
       {s.stage === 'draw' && <Draw s={s} e={e} />}

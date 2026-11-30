@@ -86,10 +86,22 @@ const cardsOf = (c: any): any[] => Array.isArray(c?.cards) ? c.cards : [];
 // ── الحضور: من يتّصل الآن (للأضواء في جهاز الليدر) — في الذاكرة فقط، لا يُحفظ ──
 const seen = { tv: new Map<string, number>(), guest: new Map<string, number>() };
 let soundSeen = { at: 0, playing: '' };
+// متى بدأ المقطع فعلاً على لابتوب الصوت (بساعة السيرفر، مقيساً من موضع التشغيل لا من الموعد المخطّط):
+// الشاشات تضيء الكلمة من هذا الوقت، فلا يدخل تأخّرُ بدء التشغيل في التزامن
+let soundClip = { seq: -1, key: '', at: 0 };
 export function touch(role: string, id: string) {
   if ((role === 'tv' || role === 'guest') && /^[\w-]{6,64}$/.test(id)) seen[role].set(id, Date.now());
 }
-export function touchSound(playing: string) { soundSeen = { at: Date.now(), playing: String(playing || '').slice(0, 40) }; }
+export function touchSound(playing: string, clip?: string) {
+  soundSeen = { at: Date.now(), playing: String(playing || '').slice(0, 40) };
+  const m = /^(\d{1,9})\|([\w-]{1,40})\|(\d{12,14})$/.exec(String(clip || ''));
+  if (m) soundClip = { seq: Number(m[1]), key: m[2], at: Number(m[3]) };
+}
+/** بدء المقطع الفعليّ إن كان المقطعَ المنتظر لهذه المرحلة نفسها (seq)، وإلّا null فتعود الشاشات للموعد المخطّط */
+function clipAt(r: Row, key?: string | null): number | null {
+  return key && soundClip.seq === r.seq && soundClip.key === key && Math.abs(soundClip.at - Date.now()) < 3600_000 ? soundClip.at : null;
+}
+const nums = (v: any): number[] | null => (Array.isArray(v) && v.every(x => typeof x === 'number' && Number.isFinite(x)) ? v : null);
 function presence() {
   const now = Date.now();
   const cnt = (m: Map<string, number>, ms: number) => { let n = 0; for (const [k, t] of m) { if (now - t < ms) n++; else if (now - t > 600_000) m.delete(k); } return n; };
@@ -129,7 +141,11 @@ export async function publicState(previewKey?: string, opts: { admin?: boolean }
   if (opts.admin && early && c.previewKey) out.pk = c.previewKey;
   if (st >= rank('break')) {
     out.title = c.title || null; out.motto = c.motto || null;
-    out.prophecy = c.prophecy ? { lead: c.prophecy.lead ?? 4, lines: c.prophecy.lines || [] } : null;
+    // ws/we: بداية كلّ كلمة ونهايتها (ثوانٍ من بدء صوت نجوى) من محاذاة الصوت بالنصّ؛ at: بدؤه الفعليّ
+    out.prophecy = c.prophecy ? {
+      lead: c.prophecy.lead ?? 4, lines: c.prophecy.lines || [], ws: nums(c.prophecy.ws), we: nums(c.prophecy.we),
+      at: r.stage === 'break' ? clipAt(r, c.prophecy.audio) : null,
+    } : null;
   }
   if (st >= rank('cards')) {
     // wt: أوقات ظهور الكلمات (ثوانٍ من بدء مقطع الراوي) — النصّ يظهر مع الصوت لا قبله
@@ -139,6 +155,7 @@ export async function publicState(previewKey?: string, opts: { admin?: boolean }
       wt: Array.isArray(x.wt) ? x.wt : null,
     }));
     out.cardsTotal = cardsOf(c).length;
+    out.clipAt = r.stage === 'cards' ? clipAt(r, r.card_index === -1 ? c.cardsIntro?.audio : cardsOf(c)[r.card_index]?.audio) : null;
   }
   if (st >= rank('predict')) {
     out.predict = { question: c.predict?.question || null, options: c.predict?.options || [], prize: c.predict?.prize || null, count: k.predictions };

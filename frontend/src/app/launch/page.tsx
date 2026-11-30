@@ -144,7 +144,8 @@ export default function LaunchGuest() {
     // الحكاية: شريطٌ يمرّ مع صوت نجوى (السطر الحاليّ + نصف الذي قبله + نصف الذي بعده)؛ وبعد انتهائها تُقرأ كاملة بضغطة
     const lines: Line[] = s.prophecy?.lines || [];
     const live = s.stage === 'break';
-    const t = live ? e - Number(s.prophecy?.lead ?? 4) : 1e9;
+    // من بدء صوت نجوى الفعليّ على لابتوب الصوت إن وصل، وإلّا الموعد المخطّط
+    const t = live ? (typeof s.prophecy?.at === 'number' ? (now - s.prophecy.at) / 1000 : e - Number(s.prophecy?.lead ?? 4)) : 1e9;
     if (lines.length && t >= (lines[0]?.t ?? 0)) {
       n('story', storyOpen && !live
         ? <div className="pr-all">{lines.map((l, k) => <div key={k} className={`ln${l.kind === 'verse' ? ' v' : ''}`}>{l.text}</div>)}</div>
@@ -153,10 +154,11 @@ export default function LaunchGuest() {
     if (st < at('cards')) return { m, typing };
 
     // الكروت: نصّ الراوي يظهر مع صوته كلمةً كلمة (لا كلمة قبل أن تُقال)
-    const introEl = s.stage === 'cards' && s.cardIndex === -1 ? e - CUE.intro : Infinity;
+    const clipEl = (cue: number) => (typeof s.clipAt === 'number' ? (now - s.clipAt) / 1000 : e - cue);
+    const introEl = s.stage === 'cards' && s.cardIndex === -1 ? clipEl(CUE.intro) : Infinity;
     n('ci', s.cardsIntro?.text ? <SyncText text={s.cardsIntro.text} wt={s.cardsIntro.wt} el={introEl} reserve={false} /> : 'خمسة كروت جديدة تدخل المدينة…');
     (s.cards || []).forEach((c: Card, k: number) => {
-      const el = s.stage === 'cards' && k === s.cardIndex ? e - CUE.card : Infinity;
+      const el = s.stage === 'cards' && k === s.cardIndex ? clipEl(CUE.card) : Infinity;
       const nN = words(c.name).length, sN = words(c.slogan).length;
       // الكرت مقلوبٌ حتّى يقول الراوي اسمه (في صورته اسمه وقدرته مكتوبان)، ثمّ النصّ يكبر مع الكلام
       const named = saidAll(c.wt, 0, nN, el);

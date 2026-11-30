@@ -4,7 +4,7 @@
 // ويبلّغ جهاز التحكّم أنّه حيّ وماذا يشغّل الآن. الرجوع لا يشغّل شيئاً، وإعادة المقطع تعيده.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useLaunch, staffToken, API, CUE } from '../useLaunch';
+import { useLaunch, staffToken, API, CUE, toAr } from '../useLaunch';
 
 type Cue = { key: string; at: number; label: string };
 
@@ -12,7 +12,13 @@ export default function LaunchSound() {
   const clips = useRef<Record<string, HTMLAudioElement>>({});
   const nowPlaying = useRef<{ key: string; label: string } | null>(null);
   const playingLabel = useCallback(() => nowPlaying.current?.label || '', []);
-  const { state: s, serverNow, error } = useLaunch<any>(300, true, 'sound', playingLabel);
+  // بدء المقطع الفعليّ بساعة السيرفر (من موضع التشغيل نفسه) + ضبطٌ يدويّ للتزامن يُحفظ في هذا الجهاز
+  const started = useRef<{ seq: number; key: string; at: number } | null>(null);
+  const [sync, setSyncState] = useState(() => { try { return Number(localStorage.getItem('launch_sync_ms')) || 0; } catch { return 0; } });
+  const syncRef = useRef(sync); syncRef.current = sync;
+  const setSync = (v: number) => { const x = Math.max(-1000, Math.min(1000, Math.round(v))); setSyncState(x); try { localStorage.setItem('launch_sync_ms', String(x)); } catch { /* */ } };
+  const clipReport = useCallback(() => { const c = started.current; return c ? `${c.seq}|${c.key}|${Math.round(c.at + syncRef.current)}` : ''; }, []);
+  const { state: s, serverNow, error } = useLaunch<any>(300, true, 'sound', playingLabel, clipReport);
   const [loaded, setLoaded] = useState<Record<string, 'ok' | 'missing'>>({});
   const [armed, setArmed] = useState(false);
   const [vol, setVol] = useState(1);
@@ -52,11 +58,27 @@ export default function LaunchSound() {
 
   useEffect(() => { for (const a of Object.values(clips.current)) a.volume = vol; }, [vol, loaded]);
 
-  const stopAll = () => { for (const a of Object.values(clips.current)) { a.pause(); a.currentTime = 0; } timers.current.forEach(clearTimeout); timers.current = []; nowPlaying.current = null; };
+  const stopAll = () => { for (const a of Object.values(clips.current)) { a.pause(); a.currentTime = 0; } timers.current.forEach(clearTimeout); timers.current = []; nowPlaying.current = null; started.current = null; };
+  /** متى سُمعت الثانية صفر من المقطع؟ = ساعة السيرفر الآن − موضع التشغيل؛ وسيط عيّنات أوّل ثانيتين */
+  const measure = (key: string, seq: number) => {
+    const a = clips.current[key]; if (!a) return;
+    const xs: number[] = []; let n = 0;
+    const step = () => {
+      if (a.paused || nowPlaying.current?.key !== key) return;
+      if (a.currentTime > 0.05) {
+        xs.push(serverNow() - a.currentTime * 1000);
+        const so = [...xs].sort((p, q) => p - q);
+        started.current = { seq, key, at: so[so.length >> 1] };
+      }
+      if (++n < 50) setTimeout(step, 40);
+    };
+    setTimeout(step, 80);
+  };
   const play = (key: string, label: string) => {
     const a = clips.current[key]; if (!a) { add(`غير محمّل: ${label}`); return; }
-    a.currentTime = 0; a.volume = vol;
-    a.play().then(() => { nowPlaying.current = { key, label }; add(`▶ ${label}`); }).catch(() => add(`لم يبدأ (اضغط «تفعيل الصوت»): ${label}`));
+    a.currentTime = 0; a.volume = vol; started.current = null;
+    const seq = Number(s?.seq ?? -1);
+    a.play().then(() => { nowPlaying.current = { key, label }; add(`▶ ${label}`); measure(key, seq); }).catch(() => add(`لم يبدأ (اضغط «تفعيل الصوت»): ${label}`));
   };
   const tone = () => {
     try {
@@ -109,6 +131,16 @@ export default function LaunchSound() {
       <h2>مستوى الصوت</h2>
       <input type="range" min={0} max={1} step={0.05} value={vol} onChange={e => setVol(Number(e.target.value))} style={{ width: '100%' }} aria-label="مستوى الصوت" />
       <div className="grid"><button className="b" type="button" onClick={tone}>نغمة تجربة (بلا محتوى)</button><button className="b warn" type="button" onClick={() => { stopAll(); add('■ أوقفت كلّ الأصوات'); }}>أوقف كلّ الأصوات</button></div>
+      {/* الشاشات تضيء كلّ كلمة من بدء المقطع الفعليّ هنا؛ إن ظهر فرقٌ ثابت في القاعة (سمّاعات أو تلفاز بطيء) يُضبط من هنا */}
+      <h2>تزامن النصّ على الشاشات مع الصوت</h2>
+      <div className="grid">
+        <button className="b" type="button" onClick={() => setSync(sync - 40)}>الكلمة تُضاء بعد ما تُقال</button>
+        <button className="b" type="button" onClick={() => setSync(sync + 40)}>الكلمة تُضاء قبل ما تُقال</button>
+      </div>
+      <div className="now" style={{ marginTop: 8 }}>
+        {sync === 0 ? 'بلا ضبط: التزامن كما قيس من الصوت.' : `الضبط: ${toAr(Math.abs(sync))} جزءاً من الألف من الثانية ${sync > 0 ? '(الإضاءة أبطأ)' : '(الإضاءة أبكر)'}`}
+        {sync !== 0 && <button className="b" type="button" style={{ marginInlineStart: 8, padding: '2px 10px' }} onClick={() => setSync(0)}>صفّر</button>}
+      </div>
       <h2>المقاطع (للطوارئ فقط: فيها المحتوى السرّيّ)</h2>
       <div className="grid">
         {keys.map(k => (
