@@ -135,7 +135,7 @@ function ChampSheet({ s, busy, send }: { s: any; busy: boolean; send: (a: string
         <div className="ed">
           {pool.map(x => (
             <div key={x.id} className={`er ${x.skipped ? 'off' : ''}`}>
-              <span className="pos">{toAr(x.pos)}</span>
+              <span className="pos">{x.pos ? toAr(x.pos) : '—'}</span>
               <input defaultValue={x.name} key={x.name} disabled={busy} dir="auto" aria-label={`الاسم على الشاشة: ${x.raw}`}
                 onBlur={ev => { const v = ev.target.value.trim(); if (v && v !== x.name) send('champ_name', { id: x.id, name: v }); }} />
               <button type="button" className="b" disabled={busy} onClick={() => send('champ_skip', { id: x.id, skip: !x.skipped })}>{x.skipped ? 'أرجعه' : 'استبعد'}</button>

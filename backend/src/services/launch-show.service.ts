@@ -167,10 +167,12 @@ async function champPool(r: Row, limit = 8): Promise<Champ[]> {
      ORDER BY CASE s.rank_tier WHEN 'GODFATHER' THEN 5 WHEN 'UNDERBOSS' THEN 4 WHEN 'CAPO' THEN 3 WHEN 'SOLDIER' THEN 2 ELSE 1 END DESC,
               s.rank_rr DESC, s.level DESC, s.total_wins DESC, s.player_id ASC
      LIMIT ${limit + skip.length}`));
-  const list: Champ[] = rs.map((x: any, i: number) => {
-    const id = Number(x.player_id); const raw = String(x.name || '').trim();
-    return { id, pos: i + 1, raw, name: String(names[String(id)] || raw).trim() || raw, photo: x.avatar_url || null, tier: x.rank_tier || 'INFORMANT',
-      rr: Number(x.rank_rr) || 0, games: Number(x.total_matches) || 0, wins: Number(x.total_wins) || 0, skipped: skip.includes(id) };
+  // المستبعَدون خارج الترتيب تماماً: لا مركز لهم، ومن بعدهم يصعد مكانهم
+  let k = 0;
+  const list: Champ[] = rs.map((x: any) => {
+    const id = Number(x.player_id); const raw = String(x.name || '').trim(); const skipped = skip.includes(id);
+    return { id, pos: skipped ? 0 : ++k, raw, name: String(names[String(id)] || raw).trim() || raw, photo: x.avatar_url || null, tier: x.rank_tier || 'INFORMANT',
+      rr: Number(x.rank_rr) || 0, games: Number(x.total_matches) || 0, wins: Number(x.total_wins) || 0, skipped };
   });
   champCache = { at: Date.now(), key, list };
   return list;
