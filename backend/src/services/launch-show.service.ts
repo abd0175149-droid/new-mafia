@@ -415,7 +415,7 @@ export async function certBgAsset(previewKey?: string): Promise<string | null> {
 
 /** صور حملة الموسم على التلفاز (الشخصيّات في الزقاق، وعنوان الموسم المجسّم) — خاصّة لا ثابتة:
  *  قبل يوم الإطلاق بمفتاح المعاينة فقط (فيها شخصيّات الكروت الجديدة)، والعنوان لا يُخدم قبل كسر الختم (اسم الموسم). */
-const ART = new Set(['lineup', 'alley-a', 'alley-b', 'title']);
+const ART = new Set(['lineup', 'lineup-blur', 'alley-a', 'alley-b', 'alley-b-blur', 'title']);
 export async function artAsset(name: string, previewKey?: string): Promise<string | null> {
   if (!ART.has(name)) return null;
   const r = await load(); const c = r.content || {};

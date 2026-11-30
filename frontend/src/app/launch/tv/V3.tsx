@@ -28,12 +28,12 @@ const SCENE: Record<string, { bg: string; dim: number; blur?: number; rain: numb
   idle: { bg: 'lineup', dim: 0.62, rain: 0.6 },
   countdown: { bg: 'lineup', dim: 0.25, rain: 0.7 },
   club: { bg: 'alley-a', dim: 0.55, rain: 0.6 },
-  stats: { bg: 'lineup', dim: 0.62, blur: 3, rain: 0.5 },
-  certs: { bg: 'lineup', dim: 0.72, blur: 4, rain: 0.4 },
+  stats: { bg: 'lineup-blur', dim: 0.6, rain: 0.5 },
+  certs: { bg: 'lineup-blur', dim: 0.7, rain: 0.4 },
   break: { bg: 'alley-a', dim: 0.5, rain: 1 },
-  cards: { bg: 'alley-b', dim: 0.68, blur: 6, rain: 0.5 },
-  lineup: { bg: 'alley-b', dim: 0.7, blur: 5, rain: 0.5 },
-  draw: { bg: 'lineup', dim: 0.66, blur: 3, rain: 0.6 },
+  cards: { bg: 'alley-b-blur', dim: 0.62, rain: 0.5 },
+  lineup: { bg: 'alley-b-blur', dim: 0.66, rain: 0.5 },
+  draw: { bg: 'lineup-blur', dim: 0.62, rain: 0.6 },
   bingo: { bg: 'lineup', dim: 0.5, rain: 0.6 },
   end: { bg: 'alley-a', dim: 0.4, rain: 0.8 },
 };
@@ -92,8 +92,8 @@ function File({ className = '', d = 0, tilt = 0, children }: { className?: strin
   );
 }
 /** سطرٌ بنقاطٍ متتابعة: «التسمية ........ القيمة» */
-function Fact({ k, v, num = false, on = false }: { k: string; v: React.ReactNode; num?: boolean; on?: boolean }) {
-  return <div className={`fact ${on ? 'on' : ''}`}><span className="k">{k}</span><i /><span className={`v ${num ? 'n' : ''}`}>{v}</span></div>;
+function Fact({ k, v, num = false, on = false, stamp }: { k: string; v: React.ReactNode; num?: boolean; on?: boolean; stamp?: string }) {
+  return <div className={`fact ${on ? 'on' : ''}`}><span className="k">{k}</span><i /><span className={`v ${num ? 'n' : ''}`}>{v}</span>{stamp && <em className="okst">{stamp}</em>}</div>;
 }
 
 // ── البداية ──
@@ -180,7 +180,7 @@ function Stats({ s }: { s: any }) {
         <div className="head"><b>موسم العنقاء</b><span>سرّيّ للغاية</span></div>
         {Array.from({ length: s.stats?.total || it.length }, (_, i) => {
           const x = it[i];
-          return x ? <motion.div key={i} initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.6, delay: i === it.length - 1 ? 2.2 : 0 }}><Fact k={x.label} v={Number(x.n).toLocaleString('en-US')} num on={i === it.length - 1} /></motion.div>
+          return x ? <motion.div key={i} initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.6, delay: i === it.length - 1 ? 2.2 : 0 }}><Fact k={x.label} v={Number(x.n).toLocaleString('en-US')} num on={i === it.length - 1} stamp={i === it.length - 1 ? 'مُثبت' : undefined} /></motion.div>
             : <div key={i} className="fact ghost"><span className="k">—</span><i /><span className="v n">؟</span></div>;
         })}
       </File>
@@ -209,6 +209,7 @@ function Certs({ s }: { s: any }) {
             {cur.nick && <div className="nk"><span>بلقب </span>«<b>{cur.nick}</b>»</div>}
             {cur.proof && <div className="pf"><b>والدليل: </b>{cur.proof}</div>}
           </div>
+          <img className="wax" src="/launch/tex/seal-red.webp" alt="" />
         </motion.div>
         <div className="side">
           <div className="cnt">{s.certs?.title || 'شهادات الموسم'} — {toAr(it.length)} من {toAr(s.certs?.total || it.length)}</div>
@@ -306,7 +307,7 @@ function Break({ s, e, now, serverNow }: { s: any; e: number; now: number; serve
   const big = !reading;
   return (
     <>
-      {e >= 1.3 && e < 3.2 && <div className="z-flash" />}
+      {e >= 1.2 && e < 3.4 && <div className="z-bolt" />}
       <div className={`z-break ${big ? 'big' : 'read'}`}>
         {!cracked && <img className={`seal ${e >= 0.6 ? 'crack' : 'breathe'}`} src="/launch/tex/seal-red.webp" alt="" />}
         {cracked && big && !(e >= 2) && <img className="seal in" src="/launch/tex/seal-red-broken.webp" alt="" />}
@@ -489,8 +490,13 @@ export default function TvV3() {
   const e = s ? (now - s.stageAt) / 1000 : 0;
   const stage: string = s?.stage || 'idle';
   const sc = SCENE[stage] || SCENE.idle;
-  // بعد الكسر يصفو الزقاق قليلاً (الضوء يعود مع العنوان)
-  const dim = stage === 'break' ? (e < 2 ? 0.82 : 0.55) : sc.dim;
+  // كسر الختم: الزقاق معتمٌ حتّى البرق، ثمّ يصفو مع العنوان، ويعتم أكثر أثناء حكاية نجوى ليُقرأ النصّ فوق الوجوه
+  let dim = sc.dim;
+  if (stage === 'break') {
+    const pr = s?.prophecy || {}; const at = typeof pr.at === 'number' ? pr.at : (s?.stageAt || 0) + Number(pr.lead ?? 4) * 1000;
+    const we: number[] = Array.isArray(pr.we) ? pr.we : []; const tEnd = we.length ? we[we.length - 1] : 70; const t = (now - at) / 1000;
+    dim = e < 2 ? 0.82 : t >= -0.8 && t < tEnd + 2.5 ? 0.8 : 0.5;
+  }
   const view = ['club', 'stats', 'certs', 'cards'].includes(stage) ? stage : `${stage}:${s?.seq ?? 0}`;
   return (
     <div className={`tv t3 st-${stage}`}>

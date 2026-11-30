@@ -56,10 +56,10 @@
 .t3 .z-cd{position:absolute;left:24vw;right:24vw;bottom:8vh;display:flex;flex-direction:column;align-items:center;text-align:center}
 .t3 .z-cd .q{font:700 2.8vw/1.35 var(--amiri);color:var(--bone);text-shadow:0 0 .8vw #000,0 0 2vw rgba(0,0,0,.85)}
 .t3 .z-cd .clock{display:flex;align-items:center;gap:1.6vw;margin-top:2.4vh}
-.t3 .z-cd .clock .seal{width:7vw;filter:drop-shadow(0 .6vw 1vw rgba(0,0,0,.6));animation:z-breath 5s ease-in-out infinite}
+.t3 .z-cd .clock .seal{width:8.6vw;filter:drop-shadow(0 .6vw 1vw rgba(0,0,0,.6));animation:z-breath 5s ease-in-out infinite}
 @keyframes z-breath{50%{transform:scale(1.04)}}
 .t3 .z-cd .clock .l{display:block;font:700 1.7vw/1.2 var(--amiri);color:var(--gold);text-align:right}
-.t3 .z-cd .clock .c{display:block;font:700 5.2vw/1.1 var(--amiri);color:var(--bone);text-shadow:0 0 1.2vw #000;letter-spacing:.1vw}
+.t3 .z-cd .clock .c{display:block;font:700 6.8vw/1.05 var(--amiri);color:var(--bone);text-shadow:0 0 1.2vw #000;letter-spacing:.1vw}
 .t3 .z-cd .poll{width:40vw;margin-top:2.4vh;display:grid;gap:1.2vh}
 .t3 .z-cd .poll .b{display:grid;grid-template-columns:12vw 1fr 5vw;align-items:center;gap:1vw;font:700 1.6vw/1 var(--sans);color:var(--bone)}
 .t3 .z-cd .poll .b i{height:1.3vh;background:rgba(236,226,205,.15);display:block}
@@ -144,8 +144,8 @@
 .t3 .glint{position:absolute;inset:0;pointer-events:none;background:linear-gradient(105deg,transparent 38%,rgba(255,240,200,.26) 50%,transparent 62%);transform:translateX(-130%);animation:z-glint 1.6s 1.3s cubic-bezier(.77,0,.175,1) both}
 @keyframes z-glint{to{transform:translateX(130%)}}
 .t3 .z-card .info{text-align:right}
-.t3 .z-card .cnt{font:700 1.4vw/1.3 var(--sans);color:var(--mute);margin-bottom:1.4vh}
-.tv.t3 .cw .nm{font:700 6.2vw/1.15 var(--amiri)}
+.t3 .z-card .cnt{font:700 1.4vw/1.3 var(--sans);color:var(--mute);margin-bottom:3.2vh}
+.tv.t3 .cw .nm{font:700 6.2vw/1.3 var(--amiri)}
 .tv.t3 .cw .nm .w{color:var(--gold3)}
 .tv.t3 .cw .sl{font:700 2.8vw/1.45 var(--amiri);margin-top:1.6vh}
 .tv.t3 .cw .tx{font:700 2vw/1.7 var(--amiri);margin-top:2vh;max-width:46vw}
@@ -194,3 +194,12 @@
 .t3 .z-end .s{font:700 1.8vw/1.5 var(--amiri);color:var(--cream);margin-top:1.6vh}
 
 @media (prefers-reduced-motion:reduce){.t3 *,.t3 *::before,.t3 *::after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}}
+
+/* ختم «مُثبت» على سطر الرقم الحاليّ في ملفّ الموسم */
+.t3 .fact .okst{flex:none;margin-inline-start:.6vw;font:700 .85vw/1 var(--sans);color:var(--gold);border:.14vw solid var(--gold2);padding:.25vw .45vw;transform:rotate(-8deg);animation:z-stamp .45s 2.7s cubic-bezier(.3,0,.2,1) both}
+/* ختم الشمع يُطبع على الشهادة في مكانه بين «الدون» و«التاريخ» */
+.tv.t3 .z-certs .cert .wax{position:absolute;left:50%;top:calc(var(--u) * 948);width:calc(var(--u) * 164);margin-left:calc(var(--u) * -82);filter:drop-shadow(0 calc(var(--u) * 6) calc(var(--u) * 10) rgba(0,0,0,.6));animation:z-seal .55s 1.4s cubic-bezier(.3,0,.2,1) both}
+@keyframes z-seal{from{opacity:0;transform:scale(2.2) rotate(-14deg)}70%{opacity:1;transform:scale(.94)}to{opacity:1;transform:none}}
+/* البرق لحظة كسر الختم: ومضتان باردتان على الزقاق */
+.t3 .z-bolt{position:absolute;inset:0;z-index:5;pointer-events:none;background:radial-gradient(90% 70% at 55% 0%,rgba(225,235,255,.95),rgba(190,205,240,.35) 45%,rgba(160,175,220,.08) 80%);animation:z-bolt 2.2s ease-out both}
+@keyframes z-bolt{0%{opacity:0}4%{opacity:.95}9%{opacity:.08}13%{opacity:.75}22%{opacity:.15}100%{opacity:0}}
