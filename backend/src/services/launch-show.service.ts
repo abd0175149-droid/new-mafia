@@ -16,7 +16,7 @@ import { getDB } from '../config/db.js';
 
 // ترتيب الليلة (جدول المالك 2026-11-30): استقبال وعدّ ⟵ تعريف بالنادي ⟵ أرقام الموسم ⟵ الشهادات ⟵ كسر الختم ⟵ الكروت
 // ⟵ الكروت معاً ⟵ سحب مسابقة إنستجرام ⟵ البنغو. (توقّع «أوّل لعبة» حُذف: لا لعب تلك الليلة)
-export const STAGES = ['idle', 'countdown', 'club', 'stats', 'certs', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'] as const;
+export const STAGES = ['idle', 'countdown', 'club', 'stats', 'certs', 'sponsors', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'] as const;
 /** مراحل بخطوات داخلها (شريحة/رقم/شهادة) — موضعها في card_index */
 const STEPPED: readonly string[] = ['club', 'stats', 'certs'];
 export type Stage = typeof STAGES[number];
@@ -29,9 +29,11 @@ const rows = (r: any): any[] => r?.rows ?? (Array.isArray(r) ? r : []);
 interface Row {
   stage: Stage; seq: number; stage_at: string; card_index: number; poll_open: boolean;
   answer: string | null; winner: any; content: any; updated_at: string; last_action: string | null; run_id: string | null;
-  extra: { certs?: Cert[]; pool?: string[] } | null;
+  extra: { certs?: Cert[]; pool?: string[]; guessOn?: number[]; revealed?: Record<string, number>; winners?: Record<string, GuessWinner> } | null;
 }
-type Cert = { name: string; nick: string; proof: string };
+type Cert = { name: string; nick: string; proof: string; noLabel?: boolean };
+/** لعبة «توقّع الرقم» في أرقام الموسم: أيّ الأرقام فيها توقّع، ومتى كُشف كلٌّ منها، ومن فاز */
+type GuessWinner = { id: number; name: string; value: number; photo: string | null; diff: number; ms: number };
 
 let cache: { at: number; row: Row } | null = null;
 const CACHE_MS = 250;
@@ -59,6 +61,12 @@ export async function ensureLaunchTables(db: any) {
   await db.execute(sql`CREATE TABLE IF NOT EXISTS launch_poll_votes (
     device_id VARCHAR(64) PRIMARY KEY, choice VARCHAR(24) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`);
+  // توقّعات الجمهور لأرقام الموسم: توقّعٌ واحد لكلّ جهاز (ولكلّ لاعبٍ مسجّل) في كلّ رقم — الأوّل هو المحسوب (السرعة جزءٌ من الحكم)
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS launch_guesses (
+    id SERIAL PRIMARY KEY, stat_idx INTEGER NOT NULL, device_id VARCHAR(64) NOT NULL, player_id INTEGER, name VARCHAR(60) NOT NULL,
+    value BIGINT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE (stat_idx, device_id)
+  )`);
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS launch_guesses_player ON launch_guesses (stat_idx, player_id) WHERE player_id IS NOT NULL`);
   await db.execute(sql`CREATE TABLE IF NOT EXISTS launch_predictions (
     id SERIAL PRIMARY KEY, phone VARCHAR(20) NOT NULL UNIQUE, name VARCHAR(80) NOT NULL, choice VARCHAR(24) NOT NULL,
     device_id VARCHAR(64), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -92,6 +100,26 @@ async function cachedCounts() {
 const cardsOf = (c: any): any[] => Array.isArray(c?.cards) ? c.cards : [];
 const certsOf = (r: Row): Cert[] => (Array.isArray(r.extra?.certs) ? r.extra!.certs! : []);
 const poolOf = (r: Row): string[] => (Array.isArray(r.extra?.pool) ? r.extra!.pool! : []);
+const guessOn = (r: Row): number[] => (Array.isArray(r.extra?.guessOn) ? r.extra!.guessOn! : []);
+const revealedAt = (r: Row, i: number): number | null => { const v = r.extra?.revealed?.[String(i)]; return typeof v === 'number' ? v : null; };
+/** هل هذا الرقم مخفيٌّ الآن لأنّ الجمهور يتوقّعه؟ */
+const guessHidden = (r: Row, i: number) => guessOn(r).includes(i) && revealedAt(r, i) == null;
+/** التوقّع مفتوحٌ الآن: نحن على هذا الرقم نفسه، وفيه توقّع، ولم يُكشف */
+const guessOpenNow = (r: Row) => r.stage === 'stats' && guessHidden(r, Math.max(0, r.card_index));
+const sponsorsOf = (c: any): any[] => (Array.isArray(c?.sponsors) ? c.sponsors : []);
+
+/** أقرب التوقّعات للرقم الصحيح: الفرق أوّلاً، ثمّ الأسرع؛ ومعها الصورة إن كان لاعباً له صورة */
+async function guessBoard(r: Row, idx: number, limit = 5) {
+  const db = getDB(); if (!db) return { count: 0, top: [] as any[] };
+  const items = Array.isArray(r.content?.stats?.items) ? r.content.stats.items : [];
+  const truth = Number(items[idx]?.n);
+  const [{ n }] = rows(await db.execute(sql`SELECT count(*)::int n FROM launch_guesses WHERE stat_idx = ${idx}`));
+  if (!Number.isFinite(truth)) return { count: n, top: [] };
+  const top = rows(await db.execute(sql`SELECT g.id, g.name, g.value, g.player_id, g.created_at, p.avatar_url
+      FROM launch_guesses g LEFT JOIN players p ON p.id = g.player_id
+     WHERE g.stat_idx = ${idx} ORDER BY abs(g.value - ${truth}) ASC, g.created_at ASC, g.id ASC LIMIT ${limit}`));
+  return { count: n, truth, top: top.map((g: any) => ({ id: Number(g.id), name: g.name, value: Number(g.value), diff: Math.abs(Number(g.value) - truth), at: new Date(g.created_at).getTime(), photo: g.avatar_url || null, player: g.player_id ? Number(g.player_id) : null })) };
+}
 /** عدد خطوات المرحلة ذات الخطوات */
 function stepsOf(r: Row, stage: string): number {
   const c = r.content || {};
@@ -163,7 +191,18 @@ export async function publicState(previewKey?: string, opts: { admin?: boolean }
     out.club = { title: c.club.title || null, slides: (c.club.slides || []).slice(0, upto('club')), total: (c.club.slides || []).length };
   }
   if (st >= rank('stats') && c.stats) {
-    out.stats = { title: c.stats.title || null, sub: c.stats.sub || null, items: (c.stats.items || []).slice(0, upto('stats')), total: (c.stats.items || []).length };
+    const items = (c.stats.items || []).slice(0, upto('stats')).map((x: any, i: number) => (guessHidden(r, i)
+      ? { label: x.label, sub: x.sub || null, n: null, digits: String(Math.round(Number(x.n) || 0)).length, guess: true }
+      : { ...x, guess: guessOn(r).includes(i) }));
+    out.stats = { title: c.stats.title || null, sub: c.stats.sub || null, items, total: (c.stats.items || []).length };
+    if (r.stage === 'stats') {
+      const i = Math.max(0, r.card_index);
+      if (guessOn(r).includes(i)) {
+        const db = getDB(); let count = 0;
+        if (db) { const [x] = rows(await db.execute(sql`SELECT count(*)::int n FROM launch_guesses WHERE stat_idx = ${i}`)); count = x?.n || 0; }
+        out.guess = { idx: i, open: guessOpenNow(r), revealedAt: revealedAt(r, i), count, winner: r.extra?.winners?.[String(i)] || null };
+      }
+    }
   }
   if (st >= rank('certs')) {
     // الشهادات تُكشف واحدةً واحدة: لا يصل اسم صاحب الشهادة التالية قبل مناداته
@@ -171,6 +210,8 @@ export async function publicState(previewKey?: string, opts: { admin?: boolean }
     out.certs = { title: c.certs?.title || null, items: list.slice(0, upto('certs')), total: list.length, bg: certBgFile() ? '/api/launch-show/asset/cert-bg' : null };
   }
   out.step = STEPPED.includes(r.stage) ? Math.max(0, r.card_index) : null;
+  // الرعاة: على شاشة الاستقبال بالتناوب، وجدارهم قبل الكسر، وفي الختام (أسماؤهم وشعاراتهم ليست سرّاً)
+  out.sponsors = sponsorsOf(c).map((x: any) => ({ name: x.name, logo: x.logo ? `/api/launch-show/asset/sponsor/${encodeURIComponent(x.logo)}` : null, main: !!x.main, prize: x.prize || null }));
   if (st >= rank('break')) {
     out.title = c.title || null; out.motto = c.motto || null;
     // ws/we: بداية كلّ كلمة ونهايتها (ثوانٍ من بدء صوت نجوى) من محاذاة الصوت بالنصّ؛ at: بدؤه الفعليّ
@@ -213,6 +254,10 @@ export async function staffState() {
     step: STEPPED.includes(r.stage) ? Math.max(0, r.card_index) : null,
     steps: STEPPED.includes(r.stage) ? stepsOf(r, r.stage) : 0,
     certs: certsOf(r), pool: poolOf(r), certBg: !!certBgFile(),
+    guessOn: guessOn(r), revealed: r.extra?.revealed || {}, winners: r.extra?.winners || {},
+    guess: r.stage === 'stats' && guessOn(r).includes(Math.max(0, r.card_index))
+      ? { idx: Math.max(0, r.card_index), open: guessOpenNow(r), revealedAt: revealedAt(r, Math.max(0, r.card_index)), openedAt: new Date(r.stage_at).getTime(), ...(await guessBoard(r, Math.max(0, r.card_index))) }
+      : null,
   };
 }
 
@@ -270,6 +315,32 @@ export async function control(action: string, body: any) {
       await writeExtra({ ...(r.extra || {}), certs: list }, r.stage === 'certs');
       break;
     }
+    case 'set_guess_on': {   // هل يتوقّع الجمهور هذا الرقم؟ (قبل عرضه)
+      const i = Number(body?.idx); const n = stepsOf(r, 'stats');
+      if (!Number.isInteger(i) || i < 0 || i >= n) throw new Error('رقم غير معروف');
+      if (revealedAt(r, i) != null) throw new Error('هذا الرقم كُشف');
+      const on = new Set(guessOn(r)); if (body?.on) on.add(i); else on.delete(i);
+      await writeExtra({ ...(r.extra || {}), guessOn: [...on].sort((a, b) => a - b) }, r.stage === 'stats' && Math.max(0, r.card_index) === i);
+      break;
+    }
+    case 'guess_reveal': {   // اكشف الرقم: يقف العدّاد على الشاشة ويُغلق التوقّع
+      if (!guessOpenNow(r)) throw new Error('لا توقّع مفتوح الآن');
+      const i = Math.max(0, r.card_index);
+      await writeExtra({ ...(r.extra || {}), revealed: { ...(r.extra?.revealed || {}), [String(i)]: Date.now() } });
+      break;
+    }
+    case 'guess_winner': {   // اعرض هذا الفائز على الشاشة (أو امسحه)
+      if (r.stage !== 'stats') throw new Error('لسنا في أرقام الموسم');
+      const i = Math.max(0, r.card_index); const winners = { ...(r.extra?.winners || {}) };
+      if (body?.clear) delete winners[String(i)];
+      else {
+        const b = await guessBoard(r, i, 200); const g = b.top.find((x: any) => x.id === Number(body?.id));
+        if (!g) throw new Error('توقّع غير معروف');
+        winners[String(i)] = { id: g.id, name: g.name, value: g.value, photo: g.photo, diff: g.diff, ms: Math.max(0, g.at - new Date(r.stage_at).getTime()) };
+      }
+      await writeExtra({ ...(r.extra || {}), winners });
+      break;
+    }
     case 'set_pool': {
       // من خمّن اسم الموسم صحيحاً على إنستجرام: اسمٌ أو حسابٌ في كلّ سطر، بلا تكرار
       const seen = new Set<string>(); const list: string[] = [];
@@ -321,7 +392,8 @@ export async function control(action: string, body: any) {
     case 'reset': {
       const db = getDB(); if (!db) throw new Error('قاعدة البيانات غير متّصلة');
       if (body?.wipe) {
-        await db.execute(sql`DELETE FROM launch_poll_votes`); await db.execute(sql`DELETE FROM launch_predictions`);
+        await db.execute(sql`DELETE FROM launch_poll_votes`); await db.execute(sql`DELETE FROM launch_predictions`); await db.execute(sql`DELETE FROM launch_guesses`);
+        await writeExtra({ ...(r.extra || {}), revealed: {}, winners: {} });
         await db.execute(sql`UPDATE launch_show SET run_id = substr(md5(random()::text), 1, 12) WHERE id = 1`);
       }
       await write({ stage: 'idle', card_index: -1, poll_open: false, answer: null, winner: null }, true, 'reset');
@@ -337,6 +409,33 @@ export function normPhone(p: any): string | null {
   if (d.startsWith('00962')) d = d.slice(5); else if (d.startsWith('962')) d = d.slice(3);
   if (d.length === 9 && d.startsWith('7')) d = '0' + d;
   return /^07[789]\d{7}$/.test(d) ? d : null;
+}
+
+/** توقّع رقمٍ من أرقام الموسم: مرّة واحدة لكلّ جهاز ولكلّ لاعب، وفقط والرقم مفتوحٌ للتوقّع */
+export async function guess(input: { deviceId: string; name?: any; value: any; playerId?: number | null }) {
+  const r = await load(true);
+  if (!guessOpenNow(r)) throw Object.assign(new Error('التوقّع مغلق الآن'), { status: 409 });
+  const idx = Math.max(0, r.card_index);
+  const value = Math.round(Number(String(input.value ?? '').replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[^\d]/g, '')));
+  if (!Number.isFinite(value) || value < 0 || value > 1e9) throw Object.assign(new Error('اكتب رقماً'), { status: 400 });
+  const db = getDB(); if (!db) throw new Error('قاعدة البيانات غير متّصلة');
+  // لاعبٌ مسجّل: اسمه من حسابه (ما في الرمز قد يكون قديماً أو فارغاً)
+  let raw = String(input.name || '');
+  if (input.playerId) { const [p] = rows(await db.execute(sql`SELECT name FROM players WHERE id = ${input.playerId} LIMIT 1`)); if (p?.name) raw = p.name; }
+  const name = raw.trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (name.length < 2) throw Object.assign(new Error('اكتب اسمك'), { status: 400 });
+  const ins = rows(await db.execute(sql`INSERT INTO launch_guesses (stat_idx, device_id, player_id, name, value)
+      VALUES (${idx}, ${input.deviceId}, ${input.playerId ?? null}, ${name}, ${value}) ON CONFLICT DO NOTHING RETURNING id, value`));
+  if (ins[0]) return { idx, id: Number(ins[0].id), value: Number(ins[0].value), first: true };
+  const [old] = rows(await db.execute(sql`SELECT id, value FROM launch_guesses WHERE stat_idx = ${idx} AND (device_id = ${input.deviceId} OR (${input.playerId ?? null}::int IS NOT NULL AND player_id = ${input.playerId ?? null}::int)) LIMIT 1`));
+  return { idx, id: Number(old?.id), value: Number(old?.value), first: false };
+}
+
+/** شعار راعٍ (ليس سرّاً، لكنّه خارج المستودع العلنيّ) */
+export function sponsorLogo(file: string): string | null {
+  if (!/^[\w.-]{1,80}$/.test(file)) return null;
+  const p = path.join(LAUNCH_DIR, 'sponsors', file);
+  return fs.existsSync(p) ? p : null;
 }
 
 export async function vote(deviceId: string, choice: string) {

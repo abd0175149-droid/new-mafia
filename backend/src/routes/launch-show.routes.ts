@@ -11,7 +11,7 @@ import { authenticate, adminOnly, type JwtPayload } from '../middleware/auth.js'
 import { isStaffTokenRevoked } from '../middleware/token-revocation.js';
 import { authenticatePlayer } from '../middleware/player-auth.middleware.js';
 import { rateLimit } from '../middleware/rate-limit.js';
-import { publicState, staffState, control, vote, predict, predictAs, cardAsset, certBgAsset, artAsset, audioFile, normPhone, touch, touchSound } from '../services/launch-show.service.js';
+import { publicState, staffState, control, vote, predict, predictAs, cardAsset, certBgAsset, artAsset, guess, sponsorLogo, audioFile, normPhone, touch, touchSound } from '../services/launch-show.service.js';
 
 const router = Router();
 const noStore = (res: Response) => res.set('Cache-Control', 'no-store, max-age=0');
@@ -63,6 +63,28 @@ router.get('/asset/card/:key', async (req: Request, res: Response) => {
     if (!p) return res.status(404).end();
     res.sendFile(p);
   } catch { res.status(404).end(); }
+});
+
+// توقّع أرقام الموسم: من الجوّال (اسمٌ يكتبه الضيف) أو من داخل التطبيق (اسم حسابه وصورته)
+const guessLimit = rateLimit({ windowMs: 60_000, max: 900, keyPrefix: 'launch-guess', identity: req => String(req.body?.deviceId || ''), identityMax: 10 });
+router.post('/guess', guessLimit, async (req: Request, res: Response) => {
+  noStore(res);
+  const deviceId = String(req.body?.deviceId || '');
+  if (!DEVICE.test(deviceId)) return res.status(400).json({ error: 'جهاز غير معروف' });
+  try { res.json({ success: true, ...(await guess({ deviceId, name: req.body?.name, value: req.body?.value })) }); } catch (e) { fail(res, e); }
+});
+router.post('/guess/me', authenticatePlayer, guessLimit, async (req: Request, res: Response) => {
+  noStore(res);
+  const deviceId = String(req.body?.deviceId || '');
+  if (!DEVICE.test(deviceId)) return res.status(400).json({ error: 'جهاز غير معروف' });
+  const acct: any = req.playerAccount || {};
+  try { res.json({ success: true, ...(await guess({ deviceId, name: acct.name, value: req.body?.value, playerId: Number(acct.playerId) || null })) }); } catch (e) { fail(res, e); }
+});
+router.get('/asset/sponsor/:file', (req: Request, res: Response) => {
+  const p = sponsorLogo(String(req.params.file || ''));
+  if (!p) return res.status(404).end();
+  res.set('Cache-Control', 'public, max-age=3600');
+  res.sendFile(p);
 });
 
 router.get('/asset/art/:name', async (req: Request, res: Response) => {

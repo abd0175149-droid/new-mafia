@@ -203,3 +203,48 @@
 /* البرق لحظة كسر الختم: ومضتان باردتان على الزقاق */
 .t3 .z-bolt{position:absolute;inset:0;z-index:5;pointer-events:none;background:radial-gradient(90% 70% at 55% 0%,rgba(225,235,255,.95),rgba(190,205,240,.35) 45%,rgba(160,175,220,.08) 80%);animation:z-bolt 2.2s ease-out both}
 @keyframes z-bolt{0%{opacity:0}4%{opacity:.95}9%{opacity:.08}13%{opacity:.75}22%{opacity:.15}100%{opacity:0}}
+
+/* الاستقبال مع التصويت: العدّاد يبقى، أصغر قليلاً */
+.t3 .z-cd .clock.sm{margin-top:1.4vh}
+.t3 .z-cd .clock.sm .seal{width:6vw}
+.t3 .z-cd .clock.sm .c{font-size:4.6vw}
+/* «برعاية» يتبدّل أسفل شاشة الاستقبال */
+.t3 .z-spt{position:absolute;bottom:2vh;left:0;right:0;display:flex;justify-content:center;align-items:center;gap:1vw;z-index:4}
+.t3 .z-spt .k{font:700 1.05vw/1 var(--sans);color:var(--mute)}
+.t3 .z-spt .v{display:inline-flex;align-items:center;gap:.8vw;font:700 1.5vw/1 var(--amiri);color:var(--cream);text-shadow:0 0 .8vw #000}
+.t3 .z-spt .lg{width:3vw;height:3vw;background:#EEE5D1;border:1px solid var(--gold2);padding:.25vw;display:grid;place-items:center}
+.t3 .z-spt .lg img{max-width:100%;max-height:100%;mix-blend-mode:multiply}
+
+/* لعبة توقّع الرقم */
+.t3 .z-big .ask{font:700 4.4vw/1.3 var(--amiri);color:var(--bone);text-shadow:0 0 1.2vw #000}
+.t3 .x-spin{display:inline-flex;direction:ltr}
+.t3 .x-spin span{display:inline-block;width:.62em;text-align:center;color:rgba(242,233,216,.8)}
+.t3 .z-big .how{font:700 1.6vw/1.4 var(--sans);color:var(--cream);margin-top:1.4vh;text-shadow:0 0 .8vw #000}
+.t3 .z-big .how b{color:var(--gold3);font-size:1.25em}
+.t3 .z-gwin{position:absolute;left:9vw;bottom:4.5vh;width:42vw;z-index:4;display:grid;grid-template-columns:auto 1fr;column-gap:1.8vw;align-items:center;padding:1.6vw 2vw;background:#141210 url(/launch/tex/noir.jpg) center/100% 100%;box-shadow:0 2vw 4vw rgba(0,0,0,.7)}
+.t3 .z-gwin .sec{grid-column:1/-1;font:700 1.9vw/1 var(--ruqaa);color:var(--gold);margin-bottom:1vh}
+.t3 .z-gwin .ph{grid-row:2/4;width:8.4vw;height:8.4vw;border-radius:50%;object-fit:cover;border:.22vw solid var(--gold2);box-shadow:0 0 2vw rgba(233,200,115,.3)}
+.t3 .z-gwin .ph.none{display:grid;place-items:center;background:#1c1714}
+.t3 .z-gwin .ph.none img{width:55%}
+.t3 .z-gwin .nm{font:700 3vw/1.2 var(--amiri);color:var(--gold3)}
+.t3 .z-gwin .gv{font:700 1.4vw/1.4 var(--sans);color:#ECE2CD}
+.t3 .z-gwin .gv b{font-family:var(--amiri);color:var(--gold)}
+
+/* شركاء الليلة: بطاقة «الجهة المانحة» من القسيمة */
+.t3 .z-spons{position:absolute;inset:13vh 5vw 5vh;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.t3 .z-spons .ttl{font:700 4vw/1.25 var(--amiri);color:var(--bone);text-shadow:0 0 1.2vw #000}
+.t3 .z-spons .grid{display:flex;flex-wrap:wrap;justify-content:center;gap:1.8vw;margin-top:4vh;max-width:88vw}
+.t3 .z-spons .z-file.sp{position:relative;width:20vw;display:flex;align-items:center;gap:1.2vw;padding:1.3vw 1.4vw}
+.t3 .z-spons .sp .ph{flex:none;width:6.6vw;height:6.6vw;background:#EEE5D1;border:1px solid var(--gold2);padding:.5vw;display:flex;align-items:center;justify-content:center}
+.t3 .z-spons .sp .ph img{max-width:100%;max-height:100%;mix-blend-mode:multiply}
+.t3 .z-spons .sp .who{min-width:0}
+.t3 .z-spons .sp .who span{display:block;font:700 .9vw/1.2 var(--sans);color:var(--mute)}
+.t3 .z-spons .sp .who b{display:block;font:800 1.7vw/1.25 var(--sans);color:#ECE2CD;margin-top:.4vh;overflow-wrap:anywhere}
+.t3 .z-spons .sp.main{width:28vw}
+/* الختام: شكرٌ للرعاة */
+.t3 .z-end .title{width:54vw}
+.t3 .z-end .thanks{margin-top:3vh;display:flex;flex-direction:column;align-items:center;gap:1.2vh}
+.t3 .z-end .thanks span{font:700 1.15vw/1 var(--sans);color:var(--mute)}
+.t3 .z-end .thanks .row{display:flex;gap:1.1vw}
+.t3 .z-end .thanks b{width:4.4vw;height:4.4vw;background:#EEE5D1;border:1px solid var(--gold2);padding:.35vw;display:grid;place-items:center}
+.t3 .z-end .thanks b img{max-width:100%;max-height:100%;mix-blend-mode:multiply}

@@ -8,7 +8,7 @@ import { useLaunch, countdown, toAr, deviceId, API, cardSrc, playerAccount, inAp
 import { Prompter, SyncText, saidAll, words } from './Parts';
 import './g2.css';
 
-const RANK = ['idle', 'countdown', 'club', 'stats', 'certs', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'];
+const RANK = ['idle', 'countdown', 'club', 'stats', 'certs', 'sponsors', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'];
 const at = (s: string) => RANK.indexOf(s);
 const SPIN_S = 7;
 
@@ -52,6 +52,11 @@ export default function LaunchGuest() {
   const [storyOpen, setStoryOpen] = useState(false);
   // التصميم الثاني «ديكو نوار» للمراجعة: ‎?v=2‎ (يُحفظ على الجوّال)، و‎?v=1‎ يرجع للأوّل
   const [g2, setG2] = useState(false);
+  // توقّعات أرقام الموسم: ما أرسله هذا الجوّال لكلّ رقم (يبقى بعد إعادة الفتح)، واسم الضيف إن لم يكن لاعباً مسجّلاً
+  const [guesses, setGuesses] = useState<Record<string, { id: number; value: number }>>({});
+  const [gName, setGName] = useState('');
+  const [gInput, setGInput] = useState('');
+  useEffect(() => { setGuesses(load('launch_guesses', {})); try { setGName(localStorage.getItem('launch_name') || ''); } catch { /* */ } }, []);
   useEffect(() => {
     let q = new URLSearchParams(window.location.search).get('v');
     try { if (q) localStorage.setItem('launch_ph_v', q); else q = localStorage.getItem('launch_ph_v'); } catch { /* */ }
@@ -101,6 +106,20 @@ export default function LaunchGuest() {
     const t = setTimeout(() => { try { sessionStorage.setItem(k, '1'); } catch { /* */ } window.location.href = s.bingo.player; }, 2500);
     return () => clearTimeout(t);
   }, [s?.stage, s?.seq, s?.bingo?.player]);
+
+  async function sendGuess() {
+    const idx = s?.guess?.idx; if (idx == null) return;
+    const acct = playerAccount();
+    const digits = gInput.replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/\D/g, '');
+    if (!digits) { setErr('اكتب رقماً'); return; }
+    setBusy(true); setErr('');
+    try {
+      const r = await fetch(`${API}/api/launch-show/guess${acct ? '/me' : ''}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(acct ? { Authorization: `Bearer ${acct.token}` } : {}) }, body: JSON.stringify({ deviceId: deviceId(), name: gName, value: digits }) });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(b.error || 'ما وصل توقّعك، جرّب مرّة ثانية');
+      const next = { ...guesses, [`${s.run}:${b.idx}`]: { id: b.id, value: b.value } }; setGuesses(next); save('launch_guesses', next); setGInput('');
+    } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+  }
 
   async function vote(k: string) {
     setPoll(k); save('launch_poll', k);
@@ -155,8 +174,18 @@ export default function LaunchGuest() {
       if (st >= at('club')) n('club', s.club?.title ? <>{s.club.title}</> : 'هذا نادي المافيا… عينك على الشاشة.');
       if (st >= at('stats')) {
         n('stt', s.stats?.title || 'موسم العنقاء بالأرقام');
-        (s.stats?.items || []).forEach((x: any, k: number) => n('st' + k, <><b className="num">{toAr(x.n)}</b> {x.label}</>, 'gold'));
+        (s.stats?.items || []).forEach((x: any, k: number) => {
+          const mine = guesses[`${s.run}:${k}`];
+          if (x.n == null) n('st' + k, <>توقّع: كم <b>{x.label}</b>؟ الأقرب يربح هديّة.</>, 'gold');
+          else n('st' + k, <><b className="num">{toAr(x.n)}</b> {x.label}</>, 'gold');
+          if (mine) me('gm' + k, <>توقّعي: {toAr(mine.value)}</>);
+          if (mine && x.n != null) {
+            const won = s.guess?.idx === k && s.guess?.winner?.id === mine.id;
+            n('gr' + k, won ? <>مبروك! أنت الفائز. تعال استلم هديّتك.</> : mine.value === Number(x.n) ? <>توقّعك صحّ بالضبط!</> : <>الفرق بين توقّعك والرقم {toAr(Math.abs(mine.value - Number(x.n)))}.</>, won ? 'gold' : '');
+          }
+        });
       }
+      if (st >= at('sponsors') && (s.sponsors || []).length) n('spons', <>هذه الليلة برعاية: <b>{(s.sponsors || []).map((x: any) => x.name).join('، ')}</b></>);
       if (st >= at('certs') && (s.certs?.items || []).length) {
         n('cet', s.certs?.title || 'شهادات الموسم');
         (s.certs.items || []).forEach((x: any, k: number) => n('ce' + k, <><b>{x.name}</b>{x.nick ? <> — «{x.nick}»</> : null}</>));
@@ -213,7 +242,7 @@ export default function LaunchGuest() {
     return { m, typing };
 
 
-  }, [s, now, e, st, poll, pred, draft, won, drawDone, storyOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [s, now, e, st, poll, pred, draft, won, drawDone, storyOpen, guesses]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const count = view.m.length + (view.typing ? 1 : 0);
   const toBottom = (smooth: boolean) => {
@@ -245,6 +274,16 @@ export default function LaunchGuest() {
   // ── أسفل الشاشة: أزرار ردّ جاهزة، أو خانة كتابة ──
   let composer: React.ReactNode = <div className="cmp-quiet">{s ? QUIET[s.stage] || 'تابع الشاشة' : ''}</div>;
   if (s && st < at('break') && s.poll?.open && !poll) composer = <div className="qr-btns">{(s.poll.options || []).map((o: any) => <button key={o.key} type="button" onClick={() => vote(o.key)}>{o.label}</button>)}</div>;
+  // توقّع الرقم: الاسم مرّة واحدة لمن ليس لاعباً مسجّلاً، ثمّ الرقم
+  if (s && s.stage === 'stats' && s.guess?.open && !guesses[`${s.run}:${s.guess.idx}`]) {
+    const needName = !playerAccount() && gName.trim().length < 2;
+    composer = (
+      <form className="cmp-form" onSubmit={ev => { ev.preventDefault(); if (needName) { const v = gInput.trim(); if (v.length < 2) { setErr('اكتب اسمك'); return; } setGName(v); try { localStorage.setItem('launch_name', v); } catch { /* */ } setGInput(''); setErr(''); } else sendGuess(); }}>
+        <input id="launch-guess" value={gInput} onChange={x => setGInput(x.target.value)} placeholder={needName ? 'اسمك (مرّة وحدة)' : 'توقّعك… رقم'} inputMode={needName ? 'text' : 'numeric'} dir={needName ? 'rtl' : 'ltr'} maxLength={needName ? 40 : 9} autoFocus />
+        <button type="submit" disabled={busy}>{busy ? '…' : needName ? 'التالي' : 'أرسل'}</button>
+      </form>
+    );
+  }
   return (
     <div className={`ch${g2 ? ' g2' : ''}`}>
       <header className="ch-top">

@@ -30,6 +30,7 @@ const SCENE: Record<string, { bg: string; dim: number; blur?: number; rain: numb
   club: { bg: 'alley-a', dim: 0.55, rain: 0.6 },
   stats: { bg: 'lineup-blur', dim: 0.6, rain: 0.5 },
   certs: { bg: 'lineup-blur', dim: 0.7, rain: 0.4 },
+  sponsors: { bg: 'lineup-blur', dim: 0.66, rain: 0.5 },
   break: { bg: 'alley-a', dim: 0.5, rain: 1 },
   cards: { bg: 'alley-b-blur', dim: 0.62, rain: 0.5 },
   lineup: { bg: 'alley-b-blur', dim: 0.66, rain: 0.5 },
@@ -96,6 +97,31 @@ function Fact({ k, v, num = false, on = false, stamp }: { k: string; v: React.Re
   return <div className={`fact ${on ? 'on' : ''}`}><span className="k">{k}</span><i /><span className={`v ${num ? 'n' : ''}`}>{v}</span>{stamp && <em className="okst">{stamp}</em>}</div>;
 }
 
+/** «برعاية»: شعارٌ واسمٌ يتبدّلان كلّ ٧ ثوانٍ (شاشة الاستقبال) */
+function SponsorTicker({ list }: { list: any[] }) {
+  const [i, setI] = useState(0);
+  useEffect(() => { if (list.length < 2) return; const t = setInterval(() => setI(x => (x + 1) % list.length), 7000); return () => clearInterval(t); }, [list.length]);
+  if (!list.length) return null;
+  const x = list[i % list.length];
+  return (
+    <div className="z-spt">
+      <span className="k">برعاية</span>
+      <AnimatePresence mode="wait">
+        <motion.span key={i} className="v" initial={{ opacity: 0, y: 12, filter: 'blur(6px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -10, filter: 'blur(6px)' }} transition={{ duration: 0.6 }}>
+          {x.logo && <b className="lg"><img src={x.logo} alt="" /></b>}<span>{x.name}</span>
+        </motion.span>
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** عدّادٌ يدور ولا يقف (رقمٌ يتوقّعه الجمهور): خانات بعدد خانات الرقم الحقيقيّ */
+function Spinner({ digits }: { digits: number }) {
+  const [t, setT] = useState(0);
+  useEffect(() => { const id = setInterval(() => setT(x => x + 1), 70); return () => clearInterval(id); }, []);
+  return <span className="x-spin" dir="ltr">{Array.from({ length: Math.max(1, digits) }, (_, i) => <span key={i} style={{ filter: `blur(${1 + (i % 2)}px)` }}>{toAr((t * (3 + i * 2) + i * 7) % 10)}</span>)}</span>;
+}
+
 // ── البداية ──
 function Idle() {
   return <div className="z-center"><Club /></div>;
@@ -114,20 +140,20 @@ function Countdown({ s, now }: { s: any; now: number }) {
       <div className="z-top"><Club /></div>
       <div className="z-cd">
         <div className="q"><KT text={poll ? s.poll.question : 'بتصدّق اللي بتشوفه… ولا اللي بنقال لك؟'} d={0.4} /></div>
-        {poll ? (
+        {poll && (
           <div className="poll">
             {(s.poll.options || []).map((o: any) => {
               const pct = total ? Math.round((Number(s.poll.counts?.[o.key] || 0) / total) * 100) : 0;
               return <div className="b" key={o.key}><span>{o.label}</span><i><b style={{ width: `${pct}%` }} /></i><em>{toAr(pct)}٪</em></div>;
             })}
           </div>
-        ) : (
-          <div className="clock">
-            <img className="seal" src="/launch/tex/seal-red.webp" alt="" />
-            <div><span className="l">الختم يُكسر بعد</span><span className="c">{left == null ? 'قليل' : left > 0 ? countdown(left) : 'الآن'}</span></div>
-          </div>
         )}
+        <div className={`clock ${poll ? 'sm' : ''}`}>
+          <img className="seal" src="/launch/tex/seal-red.webp" alt="" />
+          <div><span className="l">الختم يُكسر بعد</span><span className="c">{left == null ? 'قليل' : left > 0 ? countdown(left) : 'الآن'}</span></div>
+        </div>
       </div>
+      <SponsorTicker list={s.sponsors || []} />
       <File className="z-prog" d={0.5} tilt={-1.5}>
         <div className="ref"><span>برنامج الليلة</span><b className="n">01/12</b></div>
         {prog.map((p, i) => <Fact key={i} k={p.label} v={p.t} num on={i === cur} />)}
@@ -169,10 +195,18 @@ function Stats({ s }: { s: any }) {
       <div className="z-top"><Club small /></div>
       <AnimatePresence mode="wait">
         {cur && <motion.div key={it.length} className="z-big" initial={{ opacity: 0, filter: 'blur(14px)' }} animate={{ opacity: 1, filter: 'blur(0px)' }} exit={{ opacity: 0, filter: 'blur(12px)', transition: { duration: 0.45 } }} transition={{ duration: 0.9 }}>
-          <div className="kick">{s.stats?.title || 'موسم العنقاء بالأرقام'}</div>
-          <div className="num"><Odometer n={Number(cur.n)} /></div>
-          <div className="lab"><KT text={cur.label} d={1.4} /></div>
-          {cur.sub && <div className="sub"><KT text={cur.sub} d={1.8} step={0.05} /></div>}
+          <div className="kick">{cur.n == null ? 'توقّع الرقم… الأقرب يربح هديّة' : (s.stats?.title || 'موسم العنقاء بالأرقام')}</div>
+          {cur.n == null
+            ? <>
+                <div className="ask"><KT text={`كم ${cur.label}؟`} d={0.3} /></div>
+                <div className="num spin"><Spinner digits={cur.digits || 3} /></div>
+                <div className="how">أرسل توقّعك من جوّالك — <b>{toAr(s.guess?.count || 0)}</b> توقّع حتّى الآن</div>
+              </>
+            : <>
+                <div className="num"><Odometer key={'r' + it.length} n={Number(cur.n)} /></div>
+                <div className="lab"><KT text={cur.label} d={1.4} /></div>
+                {cur.sub && <div className="sub"><KT text={cur.sub} d={1.8} step={0.05} /></div>}
+              </>}
         </motion.div>}
       </AnimatePresence>
       <File className="z-season" tilt={-1}>
@@ -180,10 +214,20 @@ function Stats({ s }: { s: any }) {
         <div className="head"><b>موسم العنقاء</b><span>سرّيّ للغاية</span></div>
         {Array.from({ length: s.stats?.total || it.length }, (_, i) => {
           const x = it[i];
-          return x ? <motion.div key={i} initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.6, delay: i === it.length - 1 ? 2.2 : 0 }}><Fact k={x.label} v={Number(x.n).toLocaleString('en-US')} num on={i === it.length - 1} stamp={i === it.length - 1 ? 'مُثبت' : undefined} /></motion.div>
+          return x ? <motion.div key={i} initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.6, delay: i === it.length - 1 ? 2.2 : 0 }}><Fact k={x.label} v={x.n == null ? '؟' : Number(x.n).toLocaleString('en-US')} num on={i === it.length - 1} stamp={i === it.length - 1 && x.n != null ? 'مُثبت' : undefined} /></motion.div>
             : <div key={i} className="fact ghost"><span className="k">—</span><i /><span className="v n">؟</span></div>;
         })}
       </File>
+      <AnimatePresence>
+        {s.guess?.winner && cur?.n != null && (
+          <motion.div key={'w' + s.guess.winner.id} className="z-gwin" initial={{ opacity: 0, y: 40, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 20 }} transition={{ duration: 0.9, ease: EASE_OUT }}>
+            <div className="sec">الفائز</div>
+            {s.guess.winner.photo ? <img className="ph" src={s.guess.winner.photo} alt="" /> : <div className="ph none"><img src="/launch/tex/logo-white.svg" alt="" /></div>}
+            <div className="nm">{s.guess.winner.name}</div>
+            <div className="gv">توقّع <b>{toAr(s.guess.winner.value)}</b>{s.guess.winner.diff === 0 ? ' — بالضبط!' : ` — الفرق ${toAr(s.guess.winner.diff)}`}</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 }
@@ -207,7 +251,7 @@ function Certs({ s }: { s: any }) {
             <div className="lead">بحضور العائلة كلّها، يُكرِّم نادي المافيا</div>
             <div className="nm" ref={nameRef}>{cur.name}</div>
             {cur.nick && <div className="nk"><span>بلقب </span>«<b>{cur.nick}</b>»</div>}
-            {cur.proof && <div className="pf"><b>والدليل: </b>{cur.proof}</div>}
+            {cur.proof && <div className="pf">{!cur.noLabel && <b>والدليل: </b>}{cur.proof}</div>}
           </div>
           <img className="wax" src="/launch/tex/seal-red.webp" alt="" />
         </motion.div>
@@ -469,6 +513,27 @@ function Bingo({ s }: { s: any }) {
   );
 }
 
+// ── شركاء الليلة: بطاقة «الجهة المانحة» من القسيمة لكلّ راعٍ ──
+function Sponsors({ s }: { s: any }) {
+  const list: any[] = s.sponsors || [];
+  return (
+    <>
+      <div className="z-top"><Club small /></div>
+      <div className="z-spons">
+        <div className="ttl"><KT text="هذه الليلة برعاية" d={0.2} /></div>
+        <div className="grid">
+          {list.map((x, i) => (
+            <motion.div key={i} className={`z-file sp ${x.main ? 'main' : ''}`} initial={{ opacity: 0, y: 40, rotate: (i % 2 ? 1.5 : -1.5) }} animate={{ opacity: 1, y: 0, rotate: (i % 2 ? 0.8 : -0.8) }} transition={{ duration: 0.9, delay: 0.5 + i * 0.18, ease: EASE_OUT }}>
+              <div className="ph">{x.logo ? <img src={x.logo} alt="" /> : null}</div>
+              <div className="who"><span>الجهة المانحة</span><b>{x.name}</b></div>
+            </motion.div>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
 // ── الختام ──
 function End({ s }: { s: any }) {
   return (
@@ -479,6 +544,7 @@ function End({ s }: { s: any }) {
         {s.motto && <div className="tag"><KT text={s.motto} d={1} /></div>}
         <div className="q"><KT text="بتصدّق اللي بتشوفه… ولا اللي بنقال لك؟" d={1.8} /></div>
         {s.end?.text && <div className="s"><KT text={s.end.text} d={2.6} step={0.05} /></div>}
+        {(s.sponsors || []).length > 0 && <div className="thanks"><span>شكراً لشركاء الليلة</span><div className="row">{(s.sponsors || []).map((x: any, i: number) => <b key={i} title={x.name}>{x.logo ? <img src={x.logo} alt={x.name} /> : x.name}</b>)}</div></div>}
       </div>
     </>
   );
@@ -517,6 +583,7 @@ export default function TvV3() {
             {stage === 'club' && <ClubIntro s={s} />}
             {stage === 'stats' && <Stats s={s} />}
             {stage === 'certs' && <Certs s={s} />}
+            {stage === 'sponsors' && <Sponsors s={s} />}
             {stage === 'break' && <Break s={s} e={e} now={now} serverNow={serverNow} />}
             {stage === 'cards' && <Cards s={s} e={e} now={now} serverNow={serverNow} />}
             {stage === 'lineup' && <Lineup s={s} />}

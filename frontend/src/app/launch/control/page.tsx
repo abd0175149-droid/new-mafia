@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { useLaunch, staffToken, toAr, API } from '../useLaunch';
 
 const STAGE_AR: Record<string, string> = {
-  idle: 'قبل البداية', countdown: 'الاستقبال والعدّ', club: 'تعريف بالنادي', stats: 'أرقام موسم العنقاء', certs: 'الشهادات',
+  idle: 'قبل البداية', countdown: 'الاستقبال والعدّ', club: 'تعريف بالنادي', stats: 'أرقام موسم العنقاء', certs: 'الشهادات', sponsors: 'شركاء الليلة',
   break: 'كسر الختم والنبوءة', cards: 'كشف الكروت', lineup: 'الكروت معاً', draw: 'سحب مسابقة إنستجرام', bingo: 'البنغو', end: 'ختام الليلة',
 };
 const HOLD_MS = 2000;
@@ -24,6 +24,72 @@ function clipLock(s: any): { until: number; label: string } | null {
   }
   if (s.stage === 'draw') return { until: T + 7500, label: 'الأسماء تدور' };
   return null;
+}
+
+/** ما على الشاشة الآن وما سيظهر بالضغطة التالية — ليعرف المقدّم ماذا يقول قبل أن يضغط */
+function Preview({ s }: { s: any }) {
+  const c = s.content || {}; const step = Number(s.step ?? 0);
+  const slides: any[] = c.club?.slides || []; const stats: any[] = c.stats?.items || []; const certs: any[] = s.certs || [];
+  const slide = (x: any) => x && <>{x.kicker && <small>{x.kicker}</small>}{x.num != null && <b className="pn">{toAr(x.num)}</b>}<b>{x.title}</b>{x.text && <span>{x.text}</span>}</>;
+  const stat = (x: any, i: number) => x && <><b className="pn">{toAr(x.n)}</b><b>{x.label}</b>{(s.guessOn || []).includes(i) && <em className="tag">الجمهور يتوقّع</em>}</>;
+  const cert = (x: any) => x && <><b>{x.name}</b><b className="nk">«{x.nick}»</b>{x.proof && <span>{!x.noLabel && 'والدليل: '}{x.proof}</span>}</>;
+  let now: React.ReactNode = null, nxt: React.ReactNode = null;
+  if (s.stage === 'countdown') nxt = slide(slides[0]);
+  if (s.stage === 'club') { now = slide(slides[step]); nxt = step + 1 < slides.length ? slide(slides[step + 1]) : stat(stats[0], 0); }
+  if (s.stage === 'stats') { now = stat(stats[step], step); nxt = step + 1 < stats.length ? stat(stats[step + 1], step + 1) : cert(certs[0]); }
+  if (s.stage === 'certs') { now = cert(certs[step]); nxt = step + 1 < certs.length ? cert(certs[step + 1]) : <b>شركاء الليلة ({toAr((c.sponsors || []).length)})</b>; }
+  if (!now && !nxt) return null;
+  return (
+    <div className="pv2">
+      {now && <div className="pvc now"><i>على الشاشة الآن</i>{now}</div>}
+      {nxt && <div className="pvc nxt"><i>بالضغطة التالية</i>{nxt}</div>}
+    </div>
+  );
+}
+
+/** لعبة «توقّع الرقم»: أيّ الأرقام يتوقّعها الجمهور، ولوحة الأقرب والأسرع، واختيار الفائز */
+function GuessPanel({ s, busy, send, twice, armed }: { s: any; busy: boolean; send: (a: string, x?: any) => void; twice: (k: string, run: () => void) => void; armed: string | null }) {
+  const items: any[] = s.content?.stats?.items || [];
+  const on: number[] = s.guessOn || []; const rev = s.revealed || {}; const g = s.guess;
+  const sec = (ms: number) => toAr((Math.max(0, ms) / 1000).toFixed(1));
+  return (
+    <div className="panel">
+      <div className="pt">توقّع الجمهور لأرقام الموسم</div>
+      <div className="stat">اختر قبل عرض الرقم: الرقم المختار يدور على الشاشة ولا يقف حتّى تضغط «اكشف الرقم».</div>
+      <div className="glist">
+        {items.map((x, i) => {
+          const shown = s.stage === 'stats' ? i <= Number(s.step ?? 0) : ['certs', 'sponsors', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'].includes(s.stage);
+          const locked = rev[String(i)] != null || (shown && !on.includes(i));
+          return (
+            <label key={i} className={`gi ${on.includes(i) ? 'on' : ''}`}>
+              <input type="checkbox" checked={on.includes(i)} disabled={busy || locked} onChange={ev => send('set_guess_on', { idx: i, on: ev.target.checked })} />
+              <span>{x.label}</span><b>{toAr(x.n)}</b>{rev[String(i)] != null && <em>كُشف</em>}
+            </label>
+          );
+        })}
+      </div>
+      {g && (
+        <div className="gnow">
+          <div className="stat"><b>{items[g.idx]?.label}</b> — الجواب {toAr(items[g.idx]?.n)} — <b>{toAr(g.count || 0)}</b> توقّع{g.open ? ' (مفتوح)' : ' (أُغلق)'}</div>
+          {g.open && <button type="button" className={`b ${armed === 'gr' ? 'on' : ''}`} disabled={busy} onClick={() => twice('gr', () => send('guess_reveal'))}>{armed === 'gr' ? 'اضغط للتأكيد' : 'اكشف الرقم الآن'}</button>}
+          {!g.open && (
+            <>
+              <div className="pt" style={{ marginTop: 10 }}>الأقرب للرقم الصحيح</div>
+              {(g.top || []).length === 0 && <div className="stat">لا توقّعات.</div>}
+              {(g.top || []).map((t: any, k: number) => (
+                <div key={t.id} className={`gtop ${s.winners?.[String(g.idx)]?.id === t.id ? 'win' : ''}`}>
+                  {t.photo ? <img src={t.photo} alt="" /> : <span className="ini">{String(t.name || '?').slice(0, 1)}</span>}
+                  <div className="gt"><b>{toAr(k + 1)}. {t.name}</b><span>توقّع {toAr(t.value)} — {t.diff === 0 ? 'بالضبط' : `الفرق ${toAr(t.diff)}`} — بعد {sec(t.at - g.openedAt)} ث</span></div>
+                  <button type="button" className="b" disabled={busy} onClick={() => send('guess_winner', { id: t.id })}>اعرضه فائزاً</button>
+                </div>
+              ))}
+              {s.winners?.[String(g.idx)] && <button type="button" className="b" disabled={busy} onClick={() => send('guess_winner', { clear: true })}>أخفِ الفائز عن الشاشة</button>}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function LaunchControl() {
@@ -80,8 +146,11 @@ export default function LaunchControl() {
     case 'idle': next = { key: 'cd', label: 'ابدأ الاستقبال (العدّ ورمز الدخول)', run: () => send('goto', { stage: 'countdown' }) }; break;
     case 'countdown': next = { key: 'club', label: 'ابدأ التعريف بالنادي', run: () => send('goto', { stage: 'club' }) }; break;
     case 'club': next = within(`الشريحة ${toAr(step + 2)} من ${toAr(steps)}`) || { key: 'stats', label: 'انتقل لأرقام موسم العنقاء', run: () => send('goto', { stage: 'stats' }) }; break;
-    case 'stats': next = within(`الرقم ${toAr(step + 2)} من ${toAr(steps)}`) || { key: 'certs', label: 'انتقل لتوزيع الشهادات', run: () => send('goto', { stage: 'certs' }) }; break;
-    case 'certs': next = within(`الشهادة التالية: ${certs[step + 1]?.name || ''}`) || { key: 'break', label: 'اكسر الختم', run: () => send('goto', { stage: 'break' }), confirm: true }; break;
+    case 'stats': next = s.guess?.open
+      ? { key: 'reveal' + step, label: 'اكشف الرقم الآن (يقف العدّاد ويُغلق التوقّع)', run: () => send('guess_reveal'), confirm: true }
+      : within(`الرقم ${toAr(step + 2)} من ${toAr(steps)}`) || { key: 'certs', label: 'انتقل لتوزيع الشهادات', run: () => send('goto', { stage: 'certs' }) }; break;
+    case 'certs': next = within(`الشهادة التالية: ${certs[step + 1]?.name || ''}`) || { key: 'spons', label: 'اعرض شركاء الليلة', run: () => send('goto', { stage: 'sponsors' }) }; break;
+    case 'sponsors': next = { key: 'break', label: 'اكسر الختم', run: () => send('goto', { stage: 'break' }), confirm: true }; break;
     case 'break': next = { key: 'cards', label: 'ابدأ كشف الكروت', run: () => send('card_next') }; break;
     case 'cards': { const i = s.cardIndex + 1; next = i < cards.length ? { key: 'c' + i, label: `اكشف: ${cards[i]?.name || `الكرت ${toAr(i + 1)}`}`, run: () => send('card_next') } : { key: 'lu', label: 'اعرض الكروت معاً', run: () => send('card_next') }; break; }
     case 'lineup': next = { key: 'dr', label: pool.length ? `اسحب فائز إنستجرام (بين ${toAr(pool.length)})` : 'الصق قائمة المشاركين أوّلاً (تحت)', run: () => send('draw'), confirm: true }; break;
@@ -117,6 +186,7 @@ export default function LaunchControl() {
       </div>
 
       <div className="stg"><b>{STAGE_AR[s.stage] || s.stage}</b>{sub && <span>{sub}</span>}</div>
+      <Preview s={s} />
       {!s.hasContent && <div className="err">المحتوى غير محمّل بعد على السيرفر.</div>}
 
       {next ? (
@@ -155,6 +225,7 @@ export default function LaunchControl() {
           <div className="stat">{(c.poll?.options || []).map((o: any) => `${o.label}: ${toAr(k.poll?.[o.key] || 0)}`).join('، ')}</div>
         </div>
       )}
+      {['idle', 'countdown', 'club', 'stats'].includes(s.stage) && <GuessPanel s={s} busy={busy} send={send} twice={twice} armed={armed} />}
       {['club', 'stats', 'certs'].includes(s.stage) && step > 0 && (
         <div className="panel"><button type="button" className="b" disabled={busy} onClick={() => send('step', { dir: -1 })}>الخطوة السابقة</button></div>
       )}
