@@ -97,6 +97,54 @@ function GuessPanel({ s, busy, send, twice, armed }: { s: any; busy: boolean; se
   );
 }
 
+/** كشف الشهادات أثناء الفعالية: من انتهى ✓، من على الشاشة الآن (بنصّه كاملاً)، ومن التالي — بترتيب المناداة.
+ *  التعديل اليدويّ مطويّ تحت (القائمة تأتي من صفحة الشهادات المعتمدة) */
+function CertSheet({ s, busy, send }: { s: any; busy: boolean; send: (a: string, x?: any) => Promise<void> | void }) {
+  const certs: any[] = s.certs || [];
+  const live = s.stage === 'certs';
+  const cur = live ? Number(s.step ?? 0) : -1;
+  const done = live ? cur : 0;
+  const [edit, setEdit] = useState<string | null>(null);
+  const box = useRef<HTMLOListElement>(null);
+  // الشهادة الحاليّة تبقى ظاهرة داخل القائمة (مع سطرٍ ممّا قبلها) دون تحريك الصفحة كلّها
+  useEffect(() => {
+    const el = box.current?.querySelector<HTMLElement>('.cr.cur'); if (!el || !box.current) return;
+    box.current.scrollTo({ top: Math.max(0, el.offsetTop - 56), behavior: 'smooth' });
+  }, [cur]);
+  const lines = certs.map((x: any) => [x.name, x.nick, x.proof].filter(Boolean).join(' | ')).join('\n');
+  return (
+    <div className="panel csh">
+      <div className="ch1">
+        <b>الشهادات</b>
+        <span>{live ? <>الشهادة <b>{toAr(cur + 1)}</b> من {toAr(certs.length)}</> : <>{toAr(certs.length)} بترتيب المناداة</>}</span>
+      </div>
+      {live && <div className="bar"><i style={{ width: `${certs.length ? ((cur + 1) / certs.length) * 100 : 0}%` }} /></div>}
+      {certs.length === 0 && <div className="stat">لا شهادات بعد.</div>}
+      <ol className="clist" ref={box}>
+        {certs.map((x, i) => {
+          const st = i < done ? 'done' : i === cur ? 'cur' : live && i === cur + 1 ? 'nx' : '';
+          return (
+            <li key={i} className={`cr ${st}`}>
+              <span className="no">{st === 'done' ? '✓' : toAr(i + 1)}</span>
+              <div className="cx">
+                <div className="nm"><b>{x.name}</b>{st === 'cur' && <em>على الشاشة الآن</em>}{st === 'nx' && <em className="n">التالية</em>}</div>
+                {x.nick && <div className="nk">«{x.nick}»</div>}
+                {st === 'cur' && x.proof && <p>{x.proof}</p>}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      <details className="cedit">
+        <summary>تعديل القائمة يدويّاً</summary>
+        <div className="stat">القائمة الحاليّة من صفحة الشهادات المعتمدة. للتعديل: سطرٌ لكلّ شهادة بالشكل <b>الاسم | اللقب | الدليل</b>.</div>
+        <textarea className="ta" rows={6} dir="rtl" value={edit ?? lines} onChange={ev => setEdit(ev.target.value)} />
+        <button type="button" className="b" disabled={busy || edit == null} onClick={async () => { await send('set_certs', { text: edit || '' }); setEdit(null); }}>احفظ التعديل</button>
+      </details>
+    </div>
+  );
+}
+
 export default function LaunchControl() {
   const { state: s, error, refresh, serverNow } = useLaunch<any>(900, true);
   const [busy, setBusy] = useState(false);
@@ -106,7 +154,6 @@ export default function LaunchControl() {
   const [hold, setHold] = useState(0);
   const holdT = useRef<any>(null);
   const [restart, setRestart] = useState(false);
-  const [certTxt, setCertTxt] = useState<string | null>(null);
   const [poolTxt, setPoolTxt] = useState<string | null>(null);
   useEffect(() => () => { clearTimeout(armT.current); clearInterval(holdT.current); }, []);
 
@@ -163,7 +210,6 @@ export default function LaunchControl() {
     case 'bingo': next = { key: 'end', label: 'اختم الليلة', run: () => send('goto', { stage: 'end' }) }; break;
   }
   const hasClip = ['break', 'cards', 'draw'].includes(s.stage);
-  const certLines = certs.map((x: any) => [x.name, x.nick, x.proof].filter(Boolean).join(' | ')).join('\n');
 
   function press() {
     if (!next || busy) return;
@@ -231,18 +277,11 @@ export default function LaunchControl() {
         </div>
       )}
       {['idle', 'countdown', 'club', 'stats'].includes(s.stage) && <GuessPanel s={s} busy={busy} send={send} twice={twice} armed={armed} />}
+      {['idle', 'countdown', 'club', 'stats', 'certs'].includes(s.stage) && <CertSheet s={s} busy={busy} send={send} />}
       {['club', 'stats', 'certs'].includes(s.stage) && step > 0 && (
         <div className="panel"><button type="button" className="b" disabled={busy} onClick={() => send('step', { dir: -1 })}>الخطوة السابقة</button></div>
       )}
-      {['idle', 'countdown', 'club', 'stats', 'certs'].includes(s.stage) && (
-        <div className="panel">
-          <div className="pt">قائمة الشهادات: {toAr(certs.length)}</div>
-          <div className="stat">سطرٌ لكلّ شهادة بترتيب المناداة: <b>الاسم | اللقب | الدليل</b> (أو الصق أعمدة من جدول).</div>
-          <textarea className="ta" rows={6} dir="rtl" value={certTxt ?? certLines} onChange={ev => setCertTxt(ev.target.value)} placeholder={'أبو نوار | ملك المافيا | ١٢ فوزاً هذا الموسم'} />
-          <button type="button" className="b" disabled={busy || certTxt == null} onClick={async () => { await send('set_certs', { text: certTxt || '' }); setCertTxt(null); }}>احفظ القائمة</button>
-        </div>
-      )}
-      {['idle', 'countdown', 'club', 'stats', 'certs', 'break', 'cards', 'lineup', 'draw'].includes(s.stage) && (
+      {['idle', 'countdown', 'club', 'stats', 'break', 'cards', 'lineup', 'draw'].includes(s.stage) && (
         <div className="panel">
           <div className="pt">مسابقة إنستجرام: {toAr(pool.length)} مشارك</div>
           <div className="stat">من خمّن اسم الموسم صحيحاً: اسمٌ أو حسابٌ في كلّ سطر. المكرّر يُحذف وحده.</div>
