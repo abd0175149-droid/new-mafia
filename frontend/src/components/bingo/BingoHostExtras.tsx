@@ -166,7 +166,8 @@ export function StageEditor({ gameId, status, stageIdx, prizes, onClose }: {
   useEffect(() => {
     Promise.all([api(`/admin/games/${gameId}`, { as: 'staff' }), api('/admin/meta', { as: 'staff' })]).then(([d, m]: any[]) => {
       setPats(m.patterns || []);
-      setSt((d.game?.stages || []).map((x: any) => ({ pattern: x.pattern, label: x.label || '', newCard: !!x.newCard, prizeId: x.prizeId ?? null, prizeText: x.prizeText || '',
+      // الاسم الظاهر يُرجعه الخادم باسم النمط إن لم يُكتب: لا نحفظه اسماً ثابتاً كي يتبع النمط إن تغيّر
+      setSt((d.game?.stages || []).map((x: any) => ({ pattern: x.pattern, label: x.label && x.label !== x.patternLabel ? x.label : '', newCard: !!x.newCard, prizeId: x.prizeId ?? null, prizeText: x.prizeText || '',
         pm: x.prizeId ? 'cat' : x.prizeText ? 'text' : 'none' })));
     }).catch((e: any) => setMsg(e?.message || 'تعذّر'));
   }, [gameId]);
