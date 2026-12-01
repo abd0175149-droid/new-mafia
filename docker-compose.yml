@@ -112,8 +112,38 @@ services:
     depends_on:
       - backend
 
+  # 🎵 عامل «فقرات» (فقرات البنغو) — يحوّل رابط يوتيوب إلى أغنية جاهزة: مقاطع + موسيقى بلا صوت المغنّي + كلمات.
+  #    ثقيل على المعالج: مهمّة واحدة بكل مرّة، nice 10، ٣ خيوط، ويتوقّف قبل الخطوات الثقيلة وقت أي لعبة حيّة.
+  #    الملفات على نفس uploads_data (الباكند يخدمها)، والنماذج على fakarat_models كي لا تُنزَّل كل بناء.
+  fakarat-worker:
+    build:
+      context: ./fakarat-worker
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=postgresql://mafia_user:mafia_pass@database:5432/${DB_NAME}
+      - REDIS_URL=redis://redis:6379
+      - UPLOADS_DIR=/app/uploads
+      - HF_HOME=/models/hf
+      - TORCH_HOME=/models/torch
+      - FQ_THREADS=3
+    depends_on:
+      - database
+      - redis
+    volumes:
+      - uploads_data:/app/uploads
+      - fakarat_models:/models
+    # الإيقاف المنظّم يرجّع المهمّة الجارية للدور — نعطيه وقتاً يكمل فيه الدفعة الحاليّة
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "3"
+          memory: 4g
+
 
 volumes:
   db_data:
   redis_data:
   uploads_data:
+  fakarat_models:

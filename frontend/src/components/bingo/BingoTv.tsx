@@ -9,6 +9,8 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useBingoLive } from './useBingoLive';
 import { LET, PATTERN_ICON, PATTERN_HINT, PRIZE_ICON, serverNow, type LiveState, type LiveStage, type LiveWinner } from './bingo-client';
 import './bingo-tv.css';
+import FakaratTv from '../fakarat/FakaratTv';
+import { TYPE_LABEL } from '../fakarat/fakarat-client';
 
 const W = 1920, H = 1080;
 
@@ -76,10 +78,10 @@ function Balls({ drawn }: { drawn: number[] }) {
 function Patz({ st }: { st: LiveStage }) {
   return <div className="patz noir"><PatIcon p={st.pattern} /><div className="tx"><b>{st.patternLabel}</b><small>{PATTERN_HINT[st.pattern]}</small></div>{st.prize && <span className="prize">{prizeTxt(st)}</span>}</div>;
 }
-function Foot({ s, drawn, joinUrl }: { s: LiveState; drawn: number[]; joinUrl: string }) {
+function Foot({ s, drawn, joinUrl, paused }: { s: LiveState; drawn: number[]; joinUrl: string; paused?: boolean }) {
   const g = s.game!, n = drawn.length;
   return <footer className="foot">
-    {n < g.settings.joinUntilDraw
+    {paused ? <div className="pill pause"><span className="dot" />السحب متوقّف للفقرة</div> : n < g.settings.joinUntilDraw
       ? <div className="pill join"><span className="qr"><QRCodeSVG value={joinUrl} bgColor="#ffffff" fgColor="#111111" /></span><span className="dot" />الانضمام مفتوح حتّى الرقم <b>{g.settings.joinUntilDraw}</b>{g.hallCode ? <> · الرمز <b>{g.hallCode}</b></> : null}</div>
       : <div className="pill shut"><span className="dot" />أُغلق الانضمام لهذه المرحلة</div>}
     {g.auto ? <div className="pill">سحب تلقائيّ كلّ <b>{g.settings.autoSeconds}</b> ثوانٍ</div> : <div className="pill"><b>{s.cards}</b> ورقة في المرحلة</div>}
@@ -98,6 +100,9 @@ function Scene({ s, now, shown, joinUrl }: { s: LiveState; now: number; shown: n
   const g = s.game!, tue = g.theme === 'launch', st = g.stages[g.stageIdx];
   const prevNames = useRef<Set<string> | null>(null);
   const live = (extra?: React.ReactNode) => <><Bg tue={tue} /><Top s={s} /><main className="lv"><Balls drawn={shown} /><section className="boardz"><Board drawn={shown} />{st && <Patz st={st} />}</section></main><Foot s={s} drawn={shown} joinUrl={joinUrl} />{extra}</>;
+
+  // الفقرة بين الأرقام: الرأس والشرائط كما هي، والفقرة مكان الكرة واللوحة
+  if (s.interlude && g.phase !== 'setup' && g.phase !== 'ended') return <><Bg tue={tue} /><Top s={s} sub={`فقرة بين الأرقام · ${TYPE_LABEL[s.interlude.type]}`} /><FakaratTv iv={s.interlude} now={now} names={s.names} /><Foot s={s} drawn={shown} joinUrl={joinUrl} paused /></>;
 
   if (g.phase === 'setup') return <><Bg tue={tue} /><div className="mid" style={{ justifyContent: 'flex-start', paddingTop: 120 }}><Brand big /><div className="k" style={{ marginTop: 40 }}>الليلة</div><h1>{g.title}</h1><p>الأبواب تُفتح قريباً</p></div></>;
 

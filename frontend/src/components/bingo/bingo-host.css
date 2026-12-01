@@ -141,3 +141,14 @@
 .bnhost .lk-wcards > div{ flex: 1 1 220px; max-width: 280px; display: flex; flex-direction: column; gap: 6px; }
 .bnhost .lk-wname{ text-align: center; color: #99dcba; font-size: 14px; }
 .bnhost .ltr{ direction: ltr; unicode-bidi: isolate; display: inline-block; }
+
+/* ── 🎤 الفقرات على جوّال الليدر ── */
+.bnhost .fq-host{z-index:80}
+.bnhost .lk-list{display:flex;flex-direction:column;gap:6px;max-height:46vh;overflow-y:auto}
+.bnhost .lk-list .lk-row{width:100%;text-align:right}
+.bnhost .lk-row.on{border-color:#C5A059;background:rgba(197,160,89,.10)}
+.bnhost .lk-row.dim{opacity:.55}
+.bnhost button.lk-chip{cursor:pointer}
+.bnhost button.lk-chip:disabled{opacity:.45}
+.bnhost .lk-chip small{opacity:.7;font-weight:500}
+.bnhost .lk-row .lk-input{flex:1;min-width:0}

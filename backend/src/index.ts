@@ -61,6 +61,7 @@ import bookingOfferRoutes from './routes/booking-offers.routes.js';
 import earlyPriceRoutes from './routes/early-price.routes.js';
 import launchShowRoutes from './routes/launch-show.routes.js';
 import bingoRoutes from './routes/bingo.routes.js';
+import fakaratRoutes from './routes/fakarat.routes.js';
 import carddavRoutes from './routes/carddav.routes.js';
 import contactsSyncRoutes from './routes/contacts-sync.routes.js';
 import seatingRoutes from './routes/seating.routes.js';
@@ -246,6 +247,7 @@ app.use('/api/whatsapp', waChannelsRoutes);     // 🔀 القناتان: الو
 app.use('/api/booking-offers', bookingOfferRoutes); // 🎟️ عروض الحجز الجماعيّ («جيب صحابك»)
 app.use('/api/early-price', earlyPriceRoutes);        // 💸 سعر الدون المبكّر + الغياب
 app.use('/api/launch-show', launchShowRoutes);        // 🎬 عرض ليلة الإطلاق (التلفازات + الهواتف + الصوت)
+app.use('/api/fakarat', fakaratRoutes);                // 🎤 فقرات البنجو (البنك المشترك + الفقرة الحيّة)
 app.use('/api/bingo', bingoRoutes);                    // 🎱 البنجو (شاشة القاعة + اللاعب + الليدر + القسائم)
 app.use('/api/contacts-sync', contactsSyncRoutes);    // 📇 دفتر أرقام MC — إعدادات وأجهزة المزامنة
 app.use('/api/seating', seatingRoutes);
@@ -1012,6 +1014,7 @@ async function main() {
       try { const { ensureLaunchTables } = await import('./services/launch-show.service.js'); await ensureLaunchTables(db); } catch (e: any) { console.warn('⚠️ launch show tables:', e.message); }
       // ── 🎱 البنجو (bingo.service): الجداول، ثمّ مؤقّت إغلاق نوافذ المقارنة والسحب التلقائيّ ──
       try { const { ensureBingoTables, startBingoTicker } = await import('./services/bingo.service.js'); await ensureBingoTables(db); startBingoTicker(); } catch (e: any) { console.warn('⚠️ bingo tables:', e.message); }
+      try { const { ensureFakaratTables } = await import('./services/fakarat.service.js'); await ensureFakaratTables(db); } catch (e: any) { console.warn('⚠️ fakarat tables:', e.message); }
       await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_bgm_group ON booking_group_members (group_id)`);
       await db.execute(sql`ALTER TABLE bookings ADD COLUMN IF NOT EXISTS group_id INTEGER`);
       await db.execute(sql`ALTER TABLE bookings ADD COLUMN IF NOT EXISTS offer_free BOOLEAN DEFAULT false`);

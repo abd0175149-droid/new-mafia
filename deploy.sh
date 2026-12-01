@@ -162,7 +162,7 @@ for svc in backend frontend; do
     && docker tag "mafia-prod-${svc}:latest" "mafia-prod-${svc}:rollback-${STAMP}" \
     && say "   📌 mafia-prod-${svc}:rollback-${STAMP}"
 done
-docker compose build --no-cache
+docker compose build --no-cache backend frontend   # عامل الفقرات يُبنى لحاله (ثقيل): docker compose build fakarat-worker
 
 # ── 4. الاستبدال ──
 say ""

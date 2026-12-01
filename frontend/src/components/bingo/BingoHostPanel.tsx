@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, AR, LET, PRIZE_ICON, serverNow, syncClock, roughClock, monoNow } from './bingo-client';
 import { NearList, TieDecision, Consolation, NightsPicker, StageEditor, type NearRow } from './BingoHostExtras';
 import './bingo-host.css';
+import FakaratHost from '../fakarat/FakaratHost';
 
 type HS = any;
 const sec = (title: string, body: React.ReactNode, tone = '', aside?: React.ReactNode) => (
@@ -46,6 +47,7 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
   const [err, setErr] = useState('');
   const [sheet, setSheet] = useState<'' | 'tools' | 'stages' | 'nights'>('');
   const [gift, setGift] = useState<number | null>(null);
+  const [fqOpen, setFqOpen] = useState(false);
   const [, tick] = useState(0);
 
   const pull = useCallback(async () => {
@@ -227,6 +229,7 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
         </main>
         <footer className="flex gap-2 px-3 pt-2.5 bg-[#0b0a08] border-t border-[#2a241c]" style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom))' }}>
           <button type="button" aria-label="الأدوات" className="w-14 min-h-[54px] rounded-[15px] border border-[#2a241c] bg-[#1a1612] text-[21px]" onClick={() => setSheet('tools')}>☰</button>
+          {g.status !== 'ended' && ['drawing', 'won', 'between', 'ready'].includes(g.phase) && <button type="button" aria-label="فقرة بين الأرقام" className="min-h-[54px] rounded-[15px] border border-[#C5A059] bg-[#1a1612] px-3 text-[14.5px] font-bold text-[#C5A059]" onClick={() => setFqOpen(true)}>🎤 فقرة</button>}
           {sec2 && <button type="button" className="min-h-[54px] rounded-[15px] border border-[#2a241c] bg-[#1a1612] px-3 text-[14.5px] font-bold disabled:opacity-40" disabled={busy} onClick={() => act(sec2![1] === 'auto-off' ? 'auto' : sec2![1], sec2![1] === 'auto-off' ? { on: false } : {})}>{sec2[0]}</button>}
           {pri && <button type="button" className="flex-1 min-h-[54px] rounded-[15px] border border-[#C5A059] bg-[#C5A059] text-[#110d08] text-[16px] font-bold px-3 disabled:opacity-40" disabled={busy || !!pri[3]} onClick={() => act(pri![2])}>
             {pri[0]}{pri[1] && <small className="block text-[11.5px] font-medium">{pri[1]}</small>}</button>}
@@ -237,12 +240,14 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
         <div className="bd">{sheet === 'stages'
           ? <StageEditor key={`${g.id}-${g.stageIdx}`} gameId={g.id} status={g.status} stageIdx={g.stageIdx} prizes={h.prizes || []} onClose={() => { setSheet(''); pull(); }} />
           : <NightsPicker onOpen={id => { setSheet(''); setSt(null); setGid(id); }} />}</div></section></div>}
+      {(fqOpen || st.interlude) && g.status !== 'ended' && <FakaratHost gameId={g.id} onClose={() => setFqOpen(false)} />}
       {sheet === 'tools' && <div className="lk-sheet"><div className="bk" onClick={() => setSheet('')} /><section role="dialog" aria-modal="true">
         <div className="hd"><h4>أدوات الليدر</h4><button type="button" className="x" aria-label="إغلاق" onClick={() => setSheet('')}>✕</button></div>
         <div className="bd">
           {g.status !== 'ended' && <button type="button" className="lk-btn line" onClick={() => setSheet('stages')}>المراحل والجوائز<small style={{ display: 'block', fontSize: 11.5, fontWeight: 500 }}>عدّل ما لم يبدأ وأضف مراحل</small></button>}
           <button type="button" className="lk-btn" onClick={() => setSheet('nights')}>الليالي ونوعها</button>
           <div className="lk-kv"><span>شاشة القاعة</span><b dir="ltr">/bingo/tv</b></div>
+          <div className="lk-kv"><span>لابتوب الصوت (الفقرات)</span><b dir="ltr">/bingo/sound</b></div>
           <div className="lk-kv"><span>رابط اللاعبين</span><b dir="ltr">/bingo</b></div>
           {g.status !== 'ended' && <><p className="lk-hint" style={{ marginTop: 4 }}>الخطِر بضغطة مطوّلة:</p>
             <Hold label="اضغط مطوّلاً: أنهِ البنجو الآن" onDone={() => act('end')} />

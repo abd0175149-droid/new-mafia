@@ -69,6 +69,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: '/admin/game-history', icon: '📜', label: 'سجل الألعاب' },
       { href: '/admin/bingo', icon: '🎱', label: 'البنجو', roles: ['admin', 'manager', 'leader'] },
+      { href: '/admin/fakarat', icon: '🎤', label: 'بنك الفقرات', roles: ['admin'] },
       { href: '/admin/anticheat', icon: '🕵️', label: 'مكافحة الغش', roles: ['admin'] },
       { href: '/admin/game-config', icon: '🧩', label: 'الأدوار والشخصيات', roles: ['admin'] },
       { href: '/admin/progression', icon: '🏆', label: 'نظام التقدم', roles: ['admin'] },

@@ -1,0 +1,10 @@
+# مكتبات عامل «فقرات».
+# ⚠️ torch و torchaudio تُثبَّتان قبل هذا الملف من فهرس CPU (انظر Dockerfile) — لا تُضافا هنا،
+#    وإلا سحب pip نسخة CUDA الضخمة (عدّة غيغابايت) من PyPI.
+demucs>=4.1.0          # 4.1 فيها demucs.api وتقرأ الصوت بـ sphn (بلا torchaudio)
+faster-whisper>=1.2,<2
+soundfile>=0.12
+numpy>=1.26
+yt-dlp[default]        # بلا تثبيت نسخة عمداً: يوتيوب يتغيّر أسبوعياً، وكل بناء يسحب الأحدث (مع yt-dlp-ejs)
+psycopg[binary]>=3.1
+redis>=5

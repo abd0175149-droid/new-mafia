@@ -30,7 +30,7 @@ export function useBingoLive(gameId?: number | null, opts: { fast?: number; slow
         const b: LiveState = await r.json();
         if (typeof b.now === 'number') roughClock(b.now, t0, t1);
         fails = 0; setErr('');
-        const key = `${b.game?.id}:${b.game?.seq}:${b.draws.length}:${b.joined}:${b.cards}:${b.pending}`;
+        const key = `${b.game?.id}:${b.game?.seq}:${b.draws.length}:${b.joined}:${b.cards}:${b.pending}:${b.interlude?.id ?? ''}:${b.interlude?.stage ?? ''}:${b.interlude?.answers ?? ''}:${b.interlude?.ratings?.n ?? ''}`;
         if (alive && key !== seqRef.current) { seqRef.current = key; setS(b); }
       } catch { fails++; if (fails > 2) setErr('الشبكة متقطّعة… نحاول'); }
       if (!alive) return;

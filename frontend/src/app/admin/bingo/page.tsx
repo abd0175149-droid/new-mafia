@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Badge, Banner, Card, Empty, Field, Seg, Setting, Skel, Toggle } from '../whatsapp/wa-ui';
+import FakaratGameConfig from '@/components/fakarat/FakaratGameConfig';
 import '../whatsapp/wa.css';
 import '../dash.css';
 
@@ -113,6 +114,7 @@ function GameEditor({ game, prizes, patterns, defaults, onSaved, onClose }: { ga
         <div style={{ display: 'flex', gap: 8 }}>
           <button type="button" className="wa-btn primary" disabled={busy} onClick={save}>{busy ? 'يحفظ…' : game ? 'احفظ التعديل' : 'أنشئ اللعبة'}</button>
         </div>
+        {game?.id && <FakaratGameConfig gameId={game.id} />}
       </div>
     </Card>
   );

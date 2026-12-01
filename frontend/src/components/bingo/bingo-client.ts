@@ -104,4 +104,6 @@ export interface LiveWinner {
 }
 export interface LiveState {
   now: number; game: LiveGame | null; draws: { n: number; at: number; s: number }[]; joined: number; cards: number; pending: number; names: string[]; winners: LiveWinner[];
+  /** الفقرة الشغّالة بين الأرقام (fakarat) أو null */
+  interlude?: import('../fakarat/fakarat-client').Interlude | null;
 }

@@ -1,0 +1,89 @@
+/* ══════════════════════════════════════════════════════
+   «بنك الفقرات» في لوحة التحكّم + «فقرات الليلة» في محرّر البنجو
+   أصناف fk-* وحدها، داخل عنصر يحمل الصنف wa، وبرموز wa.css (لا ألوان صريحة).
+   ══════════════════════════════════════════════════════ */
+
+.dash-sw.fk { max-width: 1040px; }
+.fk-stack { display: flex; flex-direction: column; gap: var(--space-3); }
+.fk-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.wa .fk-row > .grow { flex: 1 1 220px; min-width: 0; width: auto; }
+.fk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--space-3); align-items: start; }
+.fk-note { margin: 0; font: 400 13px/20px var(--font-sans); color: var(--ink-3); }
+.fk-sub { margin: var(--space-2) 0 0; font: 700 15px/22px var(--font-sans); color: var(--ink); }
+
+/* أرقام وأوقات: من اليسار، بخطّ ثابت العرض */
+.wa .fk-num { direction: ltr; text-align: center; font-family: var(--font-mono); width: 112px; flex: none; }
+.wa .fk-num.sm { width: 92px; min-height: 36px; padding: 6px 8px; font-size: 15px; }
+.wa .fk-ltr { direction: ltr; text-align: left; font-family: var(--font-mono); }
+
+/* الفلاتر */
+.fk-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--space-3); align-items: end; }
+.fk-count { font: 500 13px/20px var(--font-sans); color: var(--ink-3); }
+
+/* سطر عنصر في القائمة */
+.fk-item { display: grid; gap: 6px; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg-100); }
+.fk-item.off { opacity: .55; }
+.fk-item.sel { border-color: var(--gold); }
+.fk-item .q { font: 700 15px/24px var(--font-sans); color: var(--ink); overflow-wrap: anywhere; }
+.fk-item .a { color: var(--ok); font-weight: 700; }
+.fk-item .w { color: var(--ink-3); }
+.fk-item .rv { font: 400 13px/20px var(--font-sans); color: var(--ink-2); }
+.fk-item .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-inline-start: auto; }
+.fk-clue { font-size: 26px; line-height: 34px; letter-spacing: .06em; }
+
+/* تأكيد الحذف داخل الصفحة */
+.fk-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); font: 500 13px/18px var(--font-sans); }
+
+/* مربّعات اختيار */
+.fk-checks { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.fk-check { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-200); color: var(--ink-2); font: 700 13px/18px var(--font-sans); cursor: pointer; user-select: none; }
+.fk-check input { width: 18px; height: 18px; accent-color: var(--gold); margin: 0; cursor: pointer; }
+.fk-check:has(input:checked) { border-color: var(--gold); background: var(--gold-soft); color: var(--gold); }
+.fk-check:has(input:disabled) { opacity: .5; cursor: not-allowed; }
+
+/* الوسوم */
+.fk-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px; min-height: var(--hit); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg-200); }
+.fk-tags > .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border-radius: var(--radius-full); background: var(--gold-soft); color: var(--gold); font: 700 13px/20px var(--font-sans); }
+.fk-tags > .tag button { width: 22px; height: 22px; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; }
+.fk-tags > input { flex: 1; min-width: 120px; border: 0; background: transparent; color: var(--ink); font: 400 16px/22px var(--font-sans); padding: 4px; }
+.fk-tags > input:focus { outline: none; }
+
+/* الاستيراد */
+.wa .fk-json { direction: ltr; text-align: left; font: 400 13px/20px var(--font-mono); min-height: 160px; }
+
+/* الأغاني */
+.fk-pv { display: flex; gap: var(--space-3); align-items: flex-start; flex-wrap: wrap; }
+.fk-pv img { width: 160px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--radius-sm); background: var(--bg-300); flex: none; }
+.fk-song { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg-100); }
+.fk-song.off { opacity: .55; }
+.fk-song .t { flex: 1; min-width: 200px; display: grid; gap: 4px; }
+.fk-song .t > b { font: 700 15px/22px var(--font-sans); }
+.fk-song .wa-meter { height: 6px; }
+.fk-step { font: 500 13px/18px var(--font-sans); color: var(--ink-2); }
+.fk-err { font: 500 13px/18px var(--font-sans); color: var(--danger); }
+
+.fk-audio { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-3); }
+.fk-audio > div { display: grid; gap: 6px; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg-200); }
+.fk-audio b { font: 700 13px/18px var(--font-sans); }
+.fk-audio span { font: 400 12px/16px var(--font-sans); color: var(--ink-3); }
+.fk-audio audio { width: 100%; height: 40px; }
+
+/* محرّر الكلمات */
+.fk-lyr { display: grid; gap: 6px; max-height: 560px; overflow-y: auto; padding-inline-end: 4px; }
+.fk-lyr > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px; border-radius: var(--radius-sm); border: 1px solid transparent; }
+.fk-lyr > div.now { background: var(--gold-soft); border-color: var(--gold); }
+.fk-lyr > div.low { border-inline-start: 3px solid var(--warn); }
+.wa .fk-lyr .txt { flex: 1 1 200px; width: auto; min-width: 0; min-height: 36px; padding: 6px 10px; }
+.wa .fk-lyr .wa-btn.sm { min-height: 36px; padding: 0 10px; }
+
+/* معاينة الكاريوكي */
+.fk-kara { display: grid; gap: 10px; padding: var(--space-5) var(--space-4); border-radius: var(--radius-lg); background: var(--bg-000); border: 1px solid var(--line); text-align: center; min-height: 150px; align-content: center; }
+.fk-kara .prev, .fk-kara .next { font: 500 16px/24px var(--font-sans); color: var(--ink-3); min-height: 24px; }
+.fk-kara .cur { --p: 0; font: 700 26px/38px var(--font-display); min-height: 38px; color: var(--ink-2);
+  background: linear-gradient(to left, var(--gold) calc(var(--p) * 100%), var(--ink-2) calc(var(--p) * 100%)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+.fk-kara .cur.wait { -webkit-text-fill-color: var(--ink-3); background: none; }
+
+@media (max-width: 767px) {
+  .fk-item .acts { margin-inline-start: 0; }
+  .fk-kara .cur { font-size: 21px; line-height: 32px; }
+}

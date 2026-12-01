@@ -8,6 +8,7 @@ import Link from 'next/link';
 import BingoCard, { localComplete, type CardView } from '@/components/bingo/BingoCard';
 import BingoOffers, { type Offers } from '@/components/bingo/BingoOffers';
 import { useBingoLive } from '@/components/bingo/useBingoLive';
+import FakaratPlayer from '@/components/fakarat/FakaratPlayer';
 import {
   api, ApiError, AR, LET, PATTERN_HINT, PATTERN_ICON, PRIZE_ICON, clockInfo, deviceId, playerToken, serverNow, syncClock,
 } from '@/components/bingo/bingo-client';
@@ -278,6 +279,7 @@ export default function BingoPlayerPage() {
     )}
     {myCons && (g.phase === 'won' || g.phase === 'between') && <div className="bn-tip">🎁 <b>جائزة ترضية من الليدر:</b> {myCons.title}. القسيمة في حسابك.</div>}
     <Vouchers />
+    {s.interlude && !over && <FakaratPlayer iv={s.interlude} gameId={g.id} now={now} />}
     {over && <><div className="bn-scrim" onClick={() => over.k !== 'pending' && setOver(null)} />
       <div className="bn-over" role="dialog" aria-live="polite"><div className="bn-panel">
         {over.k === 'pending' && g.phase === 'tie' && <><div className="bn-spin" /><h2>ضغطات متقاربة</h2><p>ضغطتم بفارق أجزاء من الثانية. الليدر يحسم الآن: الأسرع وحده، أو تقاسم، أو قرعة.</p></>}

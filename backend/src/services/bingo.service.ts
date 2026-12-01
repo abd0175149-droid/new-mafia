@@ -420,11 +420,18 @@ export async function liveState(gameId: number | null) {
         kind: w.kind, how: w.how, shareOf: w.share_of, pool: Array.isArray(w.pool) ? w.pool.map((x: any) => String(x?.name || '')) : null,
       }));
   // من ضغطوا في نافذة المقارنة الحاليّة (عددٌ فقط — الأسماء بعد الحسم)
-  const v = { game: await publicGame(g), draws, joined: cnt?.joined ?? 0, cards: cnt?.cards ?? 0, pending: cnt?.pending ?? 0, names, winners };
+  let interlude: any = null;
+  try { interlude = fqHooks.live ? await fqHooks.live(g.id) : null; } catch { interlude = null; }
+  const v = { game: await publicGame(g), draws, joined: cnt?.joined ?? 0, cards: cnt?.cards ?? 0, pending: cnt?.pending ?? 0, names, winners, interlude };
   liveCache.set(id, { at: now, v });
   return { ...v, now: Date.now() };
 }
 const dropCache = (id: number) => liveCache.delete(id);
+/** للفقرات (fakarat.service): بعد كلّ تغيير تمسح نسخة الحالة الحيّة المؤقّتة */
+export const touchBingo = (id: number) => { liveCache.delete(id); };
+// الفقرات تُسجَّل هنا عند التشغيل (بلا استيراد دائريّ): حالتها العامّة، وهل في فقرة شغّالة
+let fqHooks: { live?: (id: number) => Promise<any>; active?: (id: number) => Promise<boolean> } = {};
+export function setInterludeHooks(h: typeof fqHooks) { fqHooks = h; }
 
 // ── اللاعب ─────────────────────────────────────────────
 export async function meState(gameId: number, playerId: number) {
@@ -691,6 +698,9 @@ async function award(t: any, g: Game, winners: any[], how: 'first' | 'shared' | 
 // ── أفعال الليدر ────────────────────────────────────────
 export type HostAction = 'open' | 'deal' | 'start' | 'draw' | 'auto' | 'next' | 'end' | 'reset' | 'unlock' | 'decide' | 'console';
 export async function hostAction(gameId: number, action: HostAction, body: any = {}) {
+  // وقت الفقرة السحب متوقّف: لا سحب ولا تلقائيّ ولا مرحلة جديدة حتّى يسكّرها الليدر
+  if (['draw', 'auto', 'start', 'next', 'deal'].includes(action) && fqHooks.active && (await fqHooks.active(gameId).catch(() => false)))
+    throw err('في فقرة شغّالة. سكّرها أول وبعدين كمّل السحب');
   const r = await inTx(async t => {
     const g = await lockGame(t, gameId);
     switch (action) {
