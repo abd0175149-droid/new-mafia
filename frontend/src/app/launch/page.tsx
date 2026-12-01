@@ -3,14 +3,43 @@
 // قبل الكسر ورقة مختومة وعدّ تنازليّ، ثمّ الحكاية سطراً سطراً مع صوت نجوى، ثمّ الكروت، ثمّ نبوءة الضيف
 // (نجوى تسأله عن اسمه ورقمه داخل المحادثة). بلا تطبيق ولا دخول، وبلا صوت على الجوّال.
 // ومن داخل تطبيق اللاعب (الويب المثبّت أو أندرويد): زرّ رجوع للتطبيق، والنبوءة بضغطة واحدة باسم حسابه.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLaunch, countdown, toAr, deviceId, API, cardSrc, playerAccount, inApp, backToApp, iosBrowser, CUE, type Line, type Card } from './useLaunch';
 import { Prompter, SyncText, saidAll, words } from './Parts';
+import { PhoneReader } from './Words';
+import { rankName } from '@/lib/ranks';
 import './g2.css';
+import './g3.css';
 
 const RANK = ['idle', 'countdown', 'club', 'stats', 'champs', 'certs', 'sponsors', 'break', 'cards', 'lineup', 'draw', 'bingo', 'end'];
 const at = (s: string) => RANK.indexOf(s);
 const SPIN_S = 7;
+/** صور الحملة (الزقاق، العنوان المجسّم) من مسارها الخاصّ — الخادم لا يخدمها قبل وقتها */
+const art = (n: string) => cardSrc(`/api/launch-show/asset/art/${n}`);
+/** برنامج الليلة على شريط الاستقبال (نفس التلفاز، بأسماء أقصر للجوّال) */
+const PROGRAM = [{ at: '19:30', t: '٧:٣٠', label: 'الاستقبال' }, { at: '20:30', t: '٨:٣٠', label: 'النادي والأرقام' }, { at: '21:00', t: '٩:٠٠', label: 'كسر الختم' }, { at: '21:30', t: '٩:٣٠', label: 'البنغو' }];
+const PLACE_AR = ['', 'المركز الأوّل', 'المركز الثاني', 'المركز الثالث'];
+
+/** الشهادة مصغّرة: نفس خلفيّتها المعتمدة، والاسم واللقب في مكانهما، وختم الشمع (الدليل يُقرأ تحتها بخطٍّ أكبر) */
+function MiniCert({ bg, name, nick }: { bg?: string | null; name: string; nick?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {   // الاسم الطويل يصغر حتّى يتّسع، كما في الشهادة المطبوعة
+    const el = ref.current; if (!el) return; el.style.fontSize = '';
+    const max = el.parentElement!.clientWidth * (600 / 706); const w = el.scrollWidth;
+    if (w > max) el.style.fontSize = `${Math.max(46 / 84, max / w) * parseFloat(getComputedStyle(el).fontSize)}px`;
+  }, [name]);
+  return (
+    <div className="mcert">
+      {bg && <img className="bg" src={cardSrc(bg)} alt="" />}
+      <div className="low">
+        <div className="lead">بحضور العائلة كلّها، يُكرِّم نادي المافيا</div>
+        <div className="nm" ref={ref}>{name}</div>
+        {nick && <div className="nk"><span>بلقب </span>«<b>{nick}</b>»</div>}
+      </div>
+      <img className="wax" src="/launch/tex/seal-red.webp" alt="" />
+    </div>
+  );
+}
 
 type Msg = { id: string; me?: boolean; cls?: string; body: React.ReactNode };
 type Pred = { choice: string; name: string; phone: string; app?: boolean };
@@ -52,6 +81,8 @@ export default function LaunchGuest() {
   const [storyOpen, setStoryOpen] = useState(false);
   // التصميم الثاني «ديكو نوار» للمراجعة: ‎?v=2‎ (يُحفظ على الجوّال)، و‎?v=1‎ يرجع للأوّل
   const [g2, setG2] = useState(false);
+  // ‎?v=3‎: هويّة الحملة المعتمدة (نفس شاشة العرض) — تجربة حتّى يعتمدها المالك
+  const [g3, setG3] = useState(false);
   // توقّعات أرقام الموسم: ما أرسله هذا الجوّال لكلّ رقم (يبقى بعد إعادة الفتح)، واسم الضيف إن لم يكن لاعباً مسجّلاً
   const [guesses, setGuesses] = useState<Record<string, { id: number; value: number }>>({});
   const [gName, setGName] = useState('');
@@ -60,7 +91,7 @@ export default function LaunchGuest() {
   useEffect(() => {
     let q = new URLSearchParams(window.location.search).get('v');
     try { if (q) localStorage.setItem('launch_ph_v', q); else q = localStorage.getItem('launch_ph_v'); } catch { /* */ }
-    setG2(q === '2');
+    setG2(q === '2'); setG3(q === '3');
   }, []);
   // نصٌّ يكبر داخل فقاعة (شريط الحكاية، كلمات الراوي): المحادثة تبقى عند آخرها ما دام الضيف لم يصعد ليقرأ.
   // لا نلمس autoAt هنا: فلو صعد الضيف بإصبعه تُحسب حركته فوراً ويتوقّف اللحاق.
@@ -159,10 +190,11 @@ export default function LaunchGuest() {
     const left = s.breakAt ? new Date(s.breakAt).getTime() - now : null;
 
     n('hi', 'أهلاً فيك… أنا نجوى. الليلة أنا اللي بحكيلك.');
-    n('env', <div className="env-b"><img src="/launch/seal-intact.webp" alt="" /><span>ورقتك المختومة</span></div>, 'media');
+    n('env', <div className="env-b"><img src={g3 ? '/launch/tex/seal-red.webp' : '/launch/seal-intact.webp'} alt="" /><span>ورقتك المختومة</span></div>, 'media');
     n('wait', 'لا تفتحها قبل ما ينكسر الختم.');
     if (st < at('break')) {
-      n('clock', left == null ? 'الختم يُكسر الساعة ٩' : left > 0 ? <>الختم يُكسر بعد <b className="num">{countdown(left)}</b></> : 'الآن…');
+      // هويّة الحملة: العدّ في شريطٍ ثابت أعلى المحادثة (مع برنامج الليلة) لا في رسالة
+      if (!g3) n('clock', left == null ? 'الختم يُكسر الساعة ٩' : left > 0 ? <>الختم يُكسر بعد <b className="num">{countdown(left)}</b></> : 'الآن…');
       if (s.poll?.open && s.poll?.question) {
         n('pq', s.poll.question);
         if (poll) {
@@ -172,12 +204,28 @@ export default function LaunchGuest() {
         }
       }
       if (st >= at('club')) n('club', s.club?.title ? <>{s.club.title}</> : 'هذا نادي المافيا… عينك على الشاشة.');
+      if (st >= at('stats') && g3) {
+        // «ملفّ الموسم» واحد يُكتب سطراً سطراً (كالتلفاز)، والرقم الذي يتوقّعه الجمهور «؟»
+        const items: any[] = s.stats?.items || []; const total = Number(s.stats?.total || items.length);
+        n('stfile', (
+          <div className="nf">
+            <div className="ref"><span>ملفّ الموسم</span><b className="n">#04</b></div>
+            <div className="head"><b>موسم العنقاء</b><span>سرّيّ للغاية</span></div>
+            {Array.from({ length: total }, (_, i) => {
+              const x = items[i];
+              return x
+                ? <div key={i} className={`fact ${s.stage === 'stats' && i === items.length - 1 ? 'on' : ''}`}><span className="k">{x.label}</span><i /><span className="v n">{x.n == null ? '؟' : Number(x.n).toLocaleString('en-US')}</span></div>
+                : <div key={i} className="fact ghost"><span className="k">—</span><i /><span className="v n">؟</span></div>;
+            })}
+          </div>
+        ), 'file');
+      }
       if (st >= at('stats')) {
-        n('stt', s.stats?.title || 'موسم العنقاء بالأرقام');
+        if (!g3) n('stt', s.stats?.title || 'موسم العنقاء بالأرقام');
         (s.stats?.items || []).forEach((x: any, k: number) => {
           const mine = guesses[`${s.run}:${k}`];
           if (x.n == null) n('st' + k, <>توقّع: كم <b>{x.label}</b>؟ الأقرب يربح هديّة.</>, 'gold');
-          else n('st' + k, <><b className="num">{toAr(x.n)}</b> {x.label}</>, 'gold');
+          else if (!g3) n('st' + k, <><b className="num">{toAr(x.n)}</b> {x.label}</>, 'gold');
           if (mine) me('gm' + k, <>توقّعي: {toAr(mine.value)}</>);
           if (mine && x.n != null) {
             const won = s.guess?.idx === k && s.guess?.winner?.id === mine.id;
@@ -189,29 +237,67 @@ export default function LaunchGuest() {
       if (st >= at('champs')) {
         n('cht', s.champs?.title || 'أبطال موسم العنقاء');
         const PL = ['', 'الأوّل', 'الثاني', 'الثالث'];
-        [...(s.champs?.items || [])].sort((a: any, b: any) => b.place - a.place).forEach((x: any) =>
-          n('chp' + x.place, <>المركز {PL[x.place]}: <b>{x.name}</b>{x.place === 1 ? <span className="sub">بطل موسم العنقاء</span> : null}</>, 'gold'));
+        [...(s.champs?.items || [])].sort((a: any, b: any) => b.place - a.place).forEach((x: any) => g3
+          ? n('chp' + x.place, (
+              <div className={`nf chp p${x.place}`}>
+                <div className="ref"><span>{PLACE_AR[x.place]}</span><b className="n">#0{x.place}</b></div>
+                <div className="cb">
+                  {x.photo ? <img className="ph" src={x.photo} alt="" /> : <span className="ph none"><img src="/launch/tex/logo-white.svg" alt="" /></span>}
+                  <div><b className="nm">{x.name}</b><span className="mt">{rankName(x.tier)}، {toAr(x.games)} لعبة، {toAr(x.wins)} فوز</span></div>
+                </div>
+                {x.place === 1 && <div className="stamp">بطل العنقاء</div>}
+              </div>
+            ), 'file')
+          : n('chp' + x.place, <>المركز {PL[x.place]}: <b>{x.name}</b>{x.place === 1 ? <span className="sub">بطل موسم العنقاء</span> : null}</>, 'gold'));
       }
-      if (st >= at('sponsors') && (s.sponsors || []).length) n('spons', <>هذه الليلة برعاية: <b>{(s.sponsors || []).map((x: any) => x.name).join('، ')}</b></>);
-      if (st >= at('certs') && (s.certs?.items || []).length) {
+      if (st >= at('certs') && (s.certs?.items || []).length && g3) {
+        // بطاقةٌ واحدة للشهادات: الحاليّة مصغّرةً بتصميمها ودليلها مقروءاً تحتها، والسابقة مطويّة (بدل ٣٢ رسالة)
+        const it: any[] = s.certs.items; const cur = it[it.length - 1];
+        n('certs', (
+          <div className="nf cc">
+            <div className="ref"><span>{s.certs?.title || 'شهادات الليلة'}</span><b>{toAr(it.length)} من {toAr(s.certs?.total || it.length)}</b></div>
+            <MiniCert key={it.length} bg={s.certs?.bg} name={cur.name} nick={cur.nick} />
+            <div className="cap" key={'c' + it.length}>
+              <b>{cur.name}</b>{cur.nick && <q>«{cur.nick}»</q>}
+              {cur.proof && <p>{!cur.noLabel && <em>والدليل: </em>}{cur.proof}</p>}
+            </div>
+            {it.length > 1 && (
+              <details className="prev">
+                <summary>الشهادات السابقة ({toAr(it.length - 1)})</summary>
+                <ol>{it.slice(0, -1).map((x: any, k: number) => <li key={k}><b>{x.name}</b>{x.nick ? <> — «{x.nick}»</> : null}</li>)}</ol>
+              </details>
+            )}
+          </div>
+        ), 'file');
+      } else if (st >= at('certs') && (s.certs?.items || []).length) {
         n('cet', s.certs?.title || 'شهادات الموسم');
         (s.certs.items || []).forEach((x: any, k: number) => n('ce' + k, <><b>{x.name}</b>{x.nick ? <> — «{x.nick}»</> : null}</>));
       }
+      // الرعاة بعد الشهادات (ترتيب الليلة)
+      if (st >= at('sponsors') && (s.sponsors || []).length) n('spons', g3
+        ? <div className="spn"><span>هذه الليلة برعاية</span><div className="row">{(s.sponsors || []).map((x: any, i: number) => <div key={i} className="sp"><b>{x.logo ? <img src={x.logo} alt="" /> : null}</b><small>{x.name}</small></div>)}</div></div>
+        : <>هذه الليلة برعاية: <b>{(s.sponsors || []).map((x: any) => x.name).join('، ')}</b></>, g3 ? 'file' : '');
       return { m, typing };
     }
 
     // كسر الختم والحكاية
-    n('broken', <div className="env-b"><img src="/launch/seal-broken.webp" alt="" /><span>انكسر الختم</span></div>, 'media');
-    if (s.title) n('title', <span className="ttl">{s.title}</span>, 'gold');
+    n('broken', <div className="env-b"><img src={g3 ? '/launch/tex/seal-red-broken.webp' : '/launch/seal-broken.webp'} alt="" /><span>انكسر الختم</span></div>, 'media');
+    // هويّة الحملة: عنوان الموسم المجسّم نفسه الذي ينزل على الشاشة
+    if (s.title) n('title', g3 ? <img className="t3d" src={art('title')} alt={s.title} /> : <span className="ttl">{s.title}</span>, g3 ? 'media bare' : 'gold');
     // الحكاية: شريطٌ يمرّ مع صوت نجوى (السطر الحاليّ + نصف الذي قبله + نصف الذي بعده)؛ وبعد انتهائها تُقرأ كاملة بضغطة
     const lines: Line[] = s.prophecy?.lines || [];
     const live = s.stage === 'break';
     // من بدء صوت نجوى الفعليّ على لابتوب الصوت إن وصل، وإلّا الموعد المخطّط
     const t = live ? (typeof s.prophecy?.at === 'number' ? (now - s.prophecy.at) / 1000 : e - Number(s.prophecy?.lead ?? 4)) : 1e9;
-    if (lines.length && t >= (lines[0]?.t ?? 0)) {
+    // هويّة الحملة: الكلمة التي تُقال الآن مضاءة (نفس التلفاز)؛ وإلّا شريط السطر الحاليّ
+    const ws0 = Array.isArray(s.prophecy?.ws) ? s.prophecy.ws[0] : null;
+    const storyAt = typeof s.prophecy?.at === 'number' ? s.prophecy.at : s.stageAt + Number(s.prophecy?.lead ?? 4) * 1000;
+    if (lines.length && t >= (g3 && ws0 != null ? ws0 - 0.8 : (lines[0]?.t ?? 0))) {
       n('story', storyOpen && !live
         ? <div className="pr-all">{lines.map((l, k) => <div key={k} className={`ln${l.kind === 'verse' ? ' v' : ''}`}>{l.text}</div>)}</div>
-        : <><Prompter lines={lines} t={t} onSize={keepBottom} />{!live && <button type="button" className="pr-more" onClick={() => setStoryOpen(true)}>اقرأ الحكاية كاملة</button>}</>, 'story');
+        : <>{g3
+            ? <PhoneReader lines={lines} ws={s.prophecy?.ws} we={s.prophecy?.we} startAt={live ? storyAt : -1e12} serverNow={serverNow} />
+            : <Prompter lines={lines} t={t} onSize={keepBottom} />}{!live && <button type="button" className="pr-more" onClick={() => setStoryOpen(true)}>اقرأ الحكاية كاملة</button>}</>, 'story');
     } else if (live && t > -1.5) typing = true;
     if (st < at('cards')) return { m, typing };
 
@@ -226,6 +312,7 @@ export default function LaunchGuest() {
       const named = saidAll(c.wt, 0, nN, el);
       n('c' + c.key, (
         <div className="crd">
+          {g3 && <div className="cnt">الكرت {toAr(k + 1)} من {toAr(s.cardsTotal || 5)}</div>}
           <div className="crd-face">
             <img src={cardSrc(c.image)} alt={named ? c.name : ''} className={`sw${named ? ' on' : ''}`} />
             <span className={`crd-back${named ? ' off' : ''}`} aria-hidden><img src="/launch/logo-gold.svg" alt="" /></span>
@@ -240,8 +327,24 @@ export default function LaunchGuest() {
     if (st < at('draw')) return { m, typing };
 
     // سحب مسابقة إنستجرام (من خمّن اسم الموسم)
-    n('dr', s.draw?.title || 'سحب مسابقة اسم الموسم… عينك على الشاشة.');
-    if (drawDone && s.winner?.name) {
+    if (g3 && s.winner?.name) {
+      // «ملفّ مكافأة» كالقسيمة: المشتبه به يدور حتّى يقف على الفائز (نفس التلفاز)
+      const w = s.winner.name; const pool: string[] = (s.drawNames || []).filter((x: string) => x !== w);
+      const names = pool.length ? pool : [w];
+      const p = s.stage === 'draw' ? Math.min(1, Math.max(0, e / SPIN_S)) : 1;
+      const kk = Math.floor(44 * (1 - Math.pow(1 - p, 2.6)));
+      const shown = drawDone ? w : names[(kk * 7) % names.length];
+      n('dr', (
+        <div className="nf rw">
+          <div className="ref"><span>ملفّ مكافأة</span><b className="n">#0001</b></div>
+          <div className="fact"><span className="k">المشتبه به</span><i /><span className={`v who ${drawDone ? 'won' : 'spin'}`} dir="auto">{shown}</span></div>
+          <div className="fact"><span className="k">التهمة</span><i /><span className="v">{s.draw?.title ? s.draw.title.replace(/^سحب /, 'الفوز بسحب ') : 'الفوز بسحب مسابقة اسم الموسم'}</span></div>
+          {drawDone && <div className="loot"><span>الغنيمة</span><b>{s.draw?.prize || 'مبروك'}</b></div>}
+          {drawDone && <div className="stamp">مكافأة</div>}
+        </div>
+      ), 'file');
+    } else n('dr', s.draw?.title || 'سحب مسابقة اسم الموسم… عينك على الشاشة.');
+    if (!g3 && drawDone && s.winner?.name) {
       n('win', <>الفائز: <b>{s.winner.name}</b>{s.draw?.prize ? <span className="sub">{s.draw.prize}</span> : null}</>, 'gold');
     } else if (s.stage === 'draw') typing = true;
     if (st >= at('bingo') && s.bingo?.player) n('bingo', <>البنغو بدأ! <a className="ch-go" href={s.bingo.player}>افتح كرت البنغو</a></>, 'gold');
@@ -249,7 +352,7 @@ export default function LaunchGuest() {
     return { m, typing };
 
 
-  }, [s, now, e, st, poll, pred, draft, won, drawDone, storyOpen, guesses]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [s, now, e, st, poll, pred, draft, won, drawDone, storyOpen, guesses, g3]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const count = view.m.length + (view.typing ? 1 : 0);
   const toBottom = (smooth: boolean) => {
@@ -292,13 +395,29 @@ export default function LaunchGuest() {
     );
   }
   return (
-    <div className={`ch${g2 ? ' g2' : ''}`}>
+    <div className={`ch${g2 ? ' g2' : ''}${g3 ? ' g3' : ''}`}>
+      {/* هويّة الحملة: الزقاق الممطر نفسه خلف المحادثة، معتماً ليُقرأ الكلام (قبل وقته لا يُخدم فتبقى الخلفيّة الداكنة) */}
+      {g3 && <img key={st >= at('break') ? 'b' : 'a'} className="g3-bg" src={art(st >= at('break') ? 'alley-b-blur' : 'lineup-blur')} alt="" aria-hidden onError={ev => { (ev.target as HTMLImageElement).style.display = 'none'; }} />}
+      {g3 && <div className="g3-dim" aria-hidden />}
       <header className="ch-top">
         {app && <button type="button" className="ch-back" onClick={backToApp} aria-label="رجوع إلى التطبيق"><svg viewBox="0 0 24 24" aria-hidden><path d="M9 5l7 7-7 7" /></svg></button>}
-        {g2 ? <img className="ava seal" src="/launch/seal-intact.webp" alt="" aria-hidden /> : <span className="ava" aria-hidden>ن</span>}
+        {g3 ? <img className="ava wax" src="/launch/tex/seal-red.webp" alt="" aria-hidden /> : g2 ? <img className="ava seal" src="/launch/seal-intact.webp" alt="" aria-hidden /> : <span className="ava" aria-hidden>ن</span>}
         <div><b>نجوى</b><small>{error && !s ? 'جارٍ الاتّصال…' : view.typing ? 'تكتب…' : 'متّصلة الآن'}</small></div>
-        <img src="/launch/logo-gold.svg" alt="نادي المافيا" className="ch-logo" />
+        {g3
+          ? <div className="mc" aria-label="نادي المافيا"><img src="/launch/tex/logo-white.svg" alt="" /><span dir="ltr"><i />MAFIA CLUB<i className="r" /></span></div>
+          : <img src="/launch/logo-gold.svg" alt="نادي المافيا" className="ch-logo" />}
       </header>
+      {g3 && s && st < at('break') && (() => {
+        const left = s.breakAt ? new Date(s.breakAt).getTime() - now : null;
+        const hm = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Amman', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(now));
+        let cur = -1; PROGRAM.forEach((x, i) => { if (hm >= x.at) cur = i; });
+        return (
+          <div className="g3-strip">
+            <div className="cl"><img src="/launch/tex/seal-red.webp" alt="" /><span>الختم يُكسر بعد</span><b>{left == null ? 'قليل' : left > 0 ? countdown(left) : 'الآن'}</b></div>
+            <div className="pg">{PROGRAM.map((x, i) => <div key={i} className={i === cur ? 'on' : i < cur ? 'past' : ''}><b>{x.t}</b><span>{x.label}</span></div>)}</div>
+          </div>
+        );
+      })()}
       {iosHint && (
         <div className="ch-hint">
           <span>عندك تطبيق النادي على شاشة جوّالك؟ افتحه من هناك: «ليلة الإطلاق» بأعلى الرئيسيّة، وتدخل البنغو بحسابك.</span>
