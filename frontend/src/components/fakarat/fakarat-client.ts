@@ -12,6 +12,8 @@ export interface Interlude {
   dq: { text: string; options: string[] | null } | null;
   people: string[]; score: [number, number]; answers: number; ratings: { n: number; avg: number };
   winner: string | null; prize: string | null; audio: { url: string; at: number | null; offset: number } | null;
+  /** لابتوب الصوت بيحمّله قبل «ابدأ» (موسيقى الكاريوكي ومقاطع التخمين) */
+  preload?: string | null;
 }
 
 export const TYPE_LABEL: Record<FqType, string> = {

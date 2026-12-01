@@ -8,20 +8,32 @@ import path from 'path';
 import { randomBytes } from 'crypto';
 import { sql } from 'drizzle-orm';
 import { connectDB, getDB } from '../config/db.js';
-import { ensureFakaratTables, SONGS_DIR } from '../services/fakarat.service.js';
+import { ensureFakaratTables, SONGS_DIR, cleanLyricEcho, karaokeFrom } from '../services/fakarat.service.js';
 
 const rows = (r: any): any[] => r?.rows ?? (Array.isArray(r) ? r : []);
 const KEYS = ['master', 'rev', 'ans', 'intro', 'lead', 'inst'];
 
 async function main() {
-  const dir = process.argv[2]; if (!dir) throw new Error('usage: fakarat-import.ts <dir>');
+  const dir = process.argv[2]; if (!dir) throw new Error('usage: fakarat-import.ts <dir> | --fix-lyrics');
   await connectDB(); const db = getDB(); if (!db) throw new Error('no db');
   await ensureFakaratTables(db);
+  // --fix-lyrics: نظّف تكرار التلميح من كلمات الأغاني الجاهزة اللي ما انعدّلت باليد
+  if (dir === '--fix-lyrics') {
+    let n = 0;
+    for (const s of rows(await db.execute(sql`SELECT id, title, artist, lyrics FROM fq_songs WHERE status = 'ready' AND NOT COALESCE(lyrics_edited, false)`))) {
+      const before = Array.isArray(s.lyrics) ? s.lyrics : [], after = cleanLyricEcho(before, s.artist);
+      if (JSON.stringify(after) === JSON.stringify(before)) continue;
+      await db.execute(sql`UPDATE fq_songs SET lyrics = ${JSON.stringify(after)}::jsonb, karaoke_start = ${karaokeFrom(after)} WHERE id = ${s.id}`);
+      n++; console.log('✓', s.id, s.title, before.length, '→', after.length, 'سطر');
+    }
+    console.log(`\nتنظّفت ${n}`); process.exit(0);
+  }
   let added = 0, skipped = 0;
   for (const sub of fs.readdirSync(dir).sort()) {
     const folder = path.join(dir, sub), rp = path.join(folder, 'result.json');
     if (!fs.existsSync(rp)) continue;
     const r = JSON.parse(fs.readFileSync(rp, 'utf8'));
+    r.lyrics = cleanLyricEcho(r.lyrics || [], r.artist || ''); r.karaoke_start = karaokeFrom(r.lyrics) ?? r.karaoke_start;
     const [dup] = rows(await db.execute(sql`SELECT id FROM fq_songs WHERE url = ${String(r.url || '')} AND status = 'ready' LIMIT 1`));
     if (dup) { skipped++; continue; }
     if (!KEYS.every(k => r.files?.[k] && fs.existsSync(path.join(folder, r.files[k])))) { console.log('ناقص ملفات:', sub, r.title); skipped++; continue; }

@@ -37,6 +37,7 @@ export default function BingoSoundPage() {
     if (!iv) { if (p.id) snd.stop(); prev.current = { id: null, stage: '', score: 0, tick: -1 }; return; }
     const changed = iv.id !== p.id || iv.stage !== p.stage;
     const score = (iv.score?.[0] || 0) + (iv.score?.[1] || 0);
+    if (changed && iv.preload) snd.prefetch(abs(iv.preload)); // جاهز قبل «ابدأ»
     if (iv.type === 'duel' && iv.id === p.id && score > p.score) snd.fx.point();
     if (changed) {
       const name = iv.item.title || iv.item.answer || TYPE_LABEL[iv.type];

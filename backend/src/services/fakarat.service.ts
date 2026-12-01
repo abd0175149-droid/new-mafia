@@ -244,6 +244,26 @@ export async function deleteSong(id: number) {
   return { deleted: true };
 }
 
+// ── تنظيف كلمات النموذج ────────────────────────────────
+/** النموذج أحياناً بيعيد نصّ التلميح («أغنية «العنوان» لـالفنّان.») كأنّه من الكلمات — منشيله. الكلمات الحقيقيّة ما فيها «». */
+export function cleanLyricEcho(lines: any[], artist: string) {
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const a = String(artist || '').trim();
+  const pats: RegExp[] = [/أغنية\s*«[^»]{0,40}»?/g, /[^\s«»]{0,20}(?:\s[^\s«»]{1,20}){0,3}»\s*لـ\s*[^.،«»]{1,30}\.?/g];
+  if (a) pats.push(new RegExp(`لـ\\s*${esc(a)}\\.?`, 'g'));
+  const out: any[] = [];
+  for (const l of Array.isArray(lines) ? lines : []) {
+    if (!l || typeof l.t !== 'string') { out.push(l); continue; }
+    let t = l.t;
+    for (const p of pats) t = t.replace(p, ' ');
+    t = t.replace(/[«»]/g, '').replace(/\s+/g, ' ').replace(/^[\s.،]+/, '').trim();
+    if (!t || /^[.،\s]*$/.test(t) || /^(أغنية\s*)+$/.test(t)) continue;
+    out.push(t === l.t ? l : { ...l, t });
+  }
+  return out;
+}
+export const karaokeFrom = (lines: any[]) => { const ss = (lines || []).map((l: any) => l?.s).filter((n: any) => typeof n === 'number'); return ss.length ? Math.max(0, Math.round((Math.min(...ss) - 5) * 100) / 100) : null; };
+
 // ── إعداد الليلة ────────────────────────────────────────
 export interface FqConfig { types: FqType[]; categoryIds: number[]; difficulty: [number, number]; songTags: string[]; emojiCategoryIds: number[] }
 const cleanConfig = (c: any): FqConfig => ({
@@ -301,11 +321,17 @@ export async function publicInterlude(gameId: number) {
     const key = r.type === 'rev' ? 'rev' : r.type === 'intro' ? 'intro' : r.type === 'complete' ? 'lead' : r.type === 'karaoke' ? 'inst' : null;
     if (key && f[key]) audio = { url: f[key], at: ms(r.t0), offset: r.type === 'karaoke' ? (it.karaokeStart || 0) : 0 };
   } else if (r.stage === 'reveal' && ['rev', 'intro', 'complete'].includes(r.type) && f.ans) audio = { url: f.ans, at: ms(r.stage_at), offset: 0 };
+  // تحميل مسبق للابتوب الصوت قبل «ابدأ» (موسيقى الكاريوكي أغنية كاملة ~٦ ميغا). مقطع الجواب لا يُسبق تحميله أبداً: بيكشف الجواب.
+  let preload: string | null = null;
+  if (r.stage === 'title' || r.stage === 'spun') {
+    const key = r.type === 'rev' ? 'rev' : r.type === 'intro' ? 'intro' : r.type === 'complete' ? 'lead' : r.type === 'karaoke' ? 'inst' : null;
+    if (key && f[key]) preload = f[key];
+  }
   return {
     id: r.id, type: r.type, mode: r.mode, showOpts, stage: r.stage, stageAt: ms(r.stage_at), t0: ms(r.t0), liveSec: LIVE_SEC,
     item, dq, people: (r.people || []).map((p: any) => p.name), score: r.score || [0, 0],
     answers: cnt?.answers || 0, ratings: { n: cnt?.ratings || 0, avg: Math.round((cnt?.avg || 0) * 10) / 10 },
-    winner: r.winner_name || null, prize: r.prize?.title || null, audio,
+    winner: r.winner_name || null, prize: r.prize?.title || null, audio, preload,
   };
 }
 
