@@ -34,7 +34,11 @@ async function main() {
     if (!fs.existsSync(rp)) continue;
     const r = JSON.parse(fs.readFileSync(rp, 'utf8'));
     r.lyrics = cleanLyricEcho(r.lyrics || [], r.artist || ''); r.karaoke_start = karaokeFrom(r.lyrics) ?? r.karaoke_start;
-    const [dup] = rows(await db.execute(sql`SELECT id FROM fq_songs WHERE url = ${String(r.url || '')} AND status = 'ready' LIMIT 1`));
+    // ملفّ محلّي (url = local:…): التكرار بالاسم والفنّان، ورابطه يصير ملفّه الأصليّ على الخادم بعد النسخ (للقصّ/الكلمات من جديد)
+    const local = String(r.url || '').startsWith('local:');
+    const [dup] = rows(await db.execute(local
+      ? sql`SELECT id FROM fq_songs WHERE title = ${String(r.title || '').slice(0, 160)} AND artist = ${String(r.artist || '').slice(0, 160)} AND status = 'ready' LIMIT 1`
+      : sql`SELECT id FROM fq_songs WHERE url = ${String(r.url || '')} AND status = 'ready' LIMIT 1`));
     if (dup) { skipped++; continue; }
     if (!KEYS.every(k => r.files?.[k] && fs.existsSync(path.join(folder, r.files[k])))) { console.log('ناقص ملفات:', sub, r.title); skipped++; continue; }
     const [row] = rows(await db.execute(sql`INSERT INTO fq_songs (url, video_id, title, artist, channel, official, status, step, progress, duration, hook_start, intro_start,
@@ -51,7 +55,9 @@ async function main() {
       fs.copyFileSync(path.join(folder, r.files[k]), path.join(dest, name));
       files[k] = `/uploads/fakarat/songs/${row.id}/${name}`;
     }
-    await db.execute(sql`UPDATE fq_songs SET files = ${JSON.stringify(files)}::jsonb WHERE id = ${row.id}`);
+    await db.execute(local
+      ? sql`UPDATE fq_songs SET files = ${JSON.stringify(files)}::jsonb, url = ${files.master} WHERE id = ${row.id}`
+      : sql`UPDATE fq_songs SET files = ${JSON.stringify(files)}::jsonb WHERE id = ${row.id}`);
     added++; console.log('✓', row.id, r.title, '·', (r.lyrics || []).length, 'سطر');
   }
   console.log(`\nانضافت ${added}، وتخطّيت ${skipped}`);

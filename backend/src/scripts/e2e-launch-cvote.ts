@@ -40,7 +40,7 @@ try {
   ok(pub.cardVote?.closed === true && pub.cardVote.open === false && pub.cardVote.top?.[0] === keys[1], 'بعد التسكير: الأعلى معلن');
   await throws(() => cardVote(D(5), keys[2]), 'صوت بعد التسكير مرفوض');
   ok(typeof (await staffState() as any).cvote?.closedAt === 'number', 'لحظة التسكير محفوظة (لصوت الفوز)');
-  await control('cvote_clear');
+  await control('cvote_clear', {});
   const after: any = await staffState();
   const [{ n: left }] = rows(await db.execute(sql`SELECT count(*)::int n FROM launch_card_votes`));
   ok(after.cvote == null && left === 0, 'المسح بيرجّع لما قبل التصويت');
