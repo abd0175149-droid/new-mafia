@@ -135,7 +135,8 @@ export default function FakaratHost({ gameId, onClose }: { gameId: number; onClo
               <input className="lk-input" type="search" value={win} onChange={e => setWin(e.target.value)} placeholder={`ابحث بالاسم أو رقم الورقة (${AR(players.length)} بالقاعة)`} aria-label="بحث عن الفائز" autoComplete="off" />
               <div className="lk-chips">{found.map(p => <button key={p.playerId} type="button" className="lk-chip" disabled={busy} onClick={() => act('winner', { playerId: p.playerId })}>{p.name}{p.cards ? ` · ورقة ${AR(p.cards)}` : ''}</button>)}
                 {!found.length && <span className="lk-hint">ما في حدا بهالاسم أو الرقم</span>}</div></>)}</>}
-        <button type="button" className="lk-btn line" disabled={busy} onClick={() => act('close')}>بدون فائز: رجوع للسحب</button></>}
+        {/* بعيد عن أسماء الحضور حتى ما ينضغط بالغلط بنصّ الليلة */}
+        <button type="button" className="lk-btn line" style={{ marginTop: 22 }} disabled={busy} onClick={() => act('close')}>بدون فائز: رجوع للسحب</button></>}
 
       {run.stage === 'winner' && S(`الفائز: ${run.winner} · اختار الهدية من البار`, <>
         <div className="lk-chips">{(v.prizes || []).map((p: any) => <button key={p.id} type="button" className="lk-chip" disabled={busy} onClick={() => act('prize', { prizeId: p.id })}>{p.title}</button>)}</div>

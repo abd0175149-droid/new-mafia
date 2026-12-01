@@ -221,7 +221,9 @@ export default function BingoPlayerPage() {
       <h2 className="bn-h">{g.phase === 'doors' ? `أهلاً ${me.name || ''}` : me.waitNext ? 'فاتك الانضمام لهذه المرحلة' : 'الأوراق تُولَّد الآن'}</h2>
       <p className="bn-note">{g.phase === 'doors' ? 'ورقتك تُولَّد للجميع معاً حين يبدأ الليدر المرحلة الأولى. ابقَ هنا.'
         : me.waitNext ? (me.nextFreshStage != null ? 'ورقتك تصلك مع المرحلة التالية بورقة جديدة.' : 'تابع على الشاشة، وتلعب في البنجو القادم.') : 'لحظات…'}</p>
-      <div className="bn-chip g">دخل {AR(s.joined)}</div></div><Vouchers /></>, sub);
+      <div className="bn-chip g">دخل {AR(s.joined)}</div></div><Vouchers />
+      {/* اللي فاتته المرحلة بيضلّ يشارك بالفقرات (يجاوب ويقيّم) */}
+      {s.interlude && <FakaratPlayer iv={s.interlude} gameId={g.id} now={now} />}</>, sub);
   }
 
   // اللعب

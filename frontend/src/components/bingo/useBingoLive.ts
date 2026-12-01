@@ -4,8 +4,9 @@
 // الأرقام تصل قبل لحظة ظهورها بثانية ونصف، وتظهر على كلّ الأجهزة معاً في لحظتها (r1).
 import { useEffect, useRef, useState } from 'react';
 import { API, roughClock, monoNow, serverNow, syncClock, type LiveState } from './bingo-client';
+import { workerTimers } from './worker-timers';
 
-export function useBingoLive(gameId?: number | null, opts: { fast?: number; slow?: number } = {}) {
+export function useBingoLive(gameId?: number | null, opts: { fast?: number; slow?: number; background?: boolean } = {}) {
   const [s, setS] = useState<LiveState | null>(null);
   const [err, setErr] = useState('');
   const [, tick] = useState(0);
@@ -15,12 +16,16 @@ export function useBingoLive(gameId?: number | null, opts: { fast?: number; slow
 
   useEffect(() => {
     let alive = true, h: any, fails = 0;
+    // background: الصفحة ممكن تكون مخفيّة (لابتوب الصوت) ← السؤال الدوري من عامل خلفيّ ما بيتبطّأ
+    const T = opts.background ? workerTimers() : null;
+    const later = (fn: () => void, ms: number) => (T ? T.setTimeout(fn, ms) : setTimeout(fn, ms));
+    const cancel = (id: any) => { if (id == null) return; if (T) T.clear(id); else clearTimeout(id); };
     syncClock().catch(() => { });
     const resync = setInterval(() => { syncClock().catch(() => { }); }, 60_000);
     const onVis = () => { if (document.visibilityState === 'visible') { syncClock().catch(() => { }); pull(); } };
     document.addEventListener('visibilitychange', onVis);
     async function pull() {
-      clearTimeout(h);
+      cancel(h); h = null;
       const t0 = monoNow();
       try {
         const q = gameId ? `?game=${gameId}` : '';
@@ -34,12 +39,12 @@ export function useBingoLive(gameId?: number | null, opts: { fast?: number; slow
         if (alive && key !== seqRef.current) { seqRef.current = key; setS(b); }
       } catch { fails++; if (fails > 2) setErr('الشبكة متقطّعة… نحاول'); }
       if (!alive) return;
-      h = setTimeout(pull, fails ? Math.min(5000, 800 * fails) : busy() ? fast : slow);
+      h = later(pull, fails ? Math.min(5000, 800 * fails) : busy() || (opts.background && latest.current?.interlude) ? fast : slow);
     }
     const busy = () => { const g = latest.current?.game; return !!g && ['drawing', 'checking', 'ready', 'doors'].includes(g.phase); };
     pull();
     const t = setInterval(() => tick(x => (x + 1) % 1e6), 250);
-    return () => { alive = false; clearTimeout(h); clearInterval(t); clearInterval(resync); document.removeEventListener('visibilitychange', onVis); };
+    return () => { alive = false; cancel(h); T?.close(); clearInterval(t); clearInterval(resync); document.removeEventListener('visibilitychange', onVis); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameId]);
 

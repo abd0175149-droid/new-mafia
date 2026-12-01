@@ -19,7 +19,7 @@ export function createSnd(status: SndStatus) {
     }
     return cache[url];
   }
-  function stop() { cur.forEach(n => { try { n.stop(); } catch { } }); cur = []; if (bed) { clearInterval(bed); bed = null; } }
+  function stop() { cur.forEach(n => { try { n.stop(); } catch { } }); cur = []; if (bed) { try { bed.disconnect(); } catch { } bed = null; } }
   /** يشغّل ملفاً عند لحظة بساعة الخادم (atMs) من موضع offset، ولو تأخّرنا يدخل من مكانه الصحيح */
   async function clip(url: string, label: string, atMs: number | null, offset: number, serverNow: () => number) {
     if (!ensure()) return; stop(); status('بحمّل ' + label + '…');
@@ -37,10 +37,10 @@ export function createSnd(status: SndStatus) {
     } catch (e: any) { status('ما اشتغل ' + label + ': ' + (e?.message || e), 'bad'); }
   }
   function prefetch(url: string) { if (ctx) buf(url).catch(() => { }); }
-  function tone(f: number, t0: number, dur: number, type: OscillatorType = 'sine', vol = 0.2) {
+  function tone(f: number, t0: number, dur: number, type: OscillatorType = 'sine', vol = 0.2, dest?: AudioNode) {
     const o = ctx!.createOscillator(), g = ctx!.createGain(); o.type = type; o.frequency.value = f;
     g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0 + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    o.connect(g); g.connect(master!); o.start(t0); o.stop(t0 + dur + 0.05);
+    o.connect(g); g.connect(dest || master!); o.start(t0); o.stop(t0 + dur + 0.05);
   }
   const fx = {
     sting() { if (!ensure()) return; const t = ctx!.currentTime; [392, 523, 659, 784].forEach((f, i) => tone(f, t + i * 0.08, 0.6, 'triangle', 0.2)); status('♪ بداية فقرة', 'on'); },
@@ -49,7 +49,14 @@ export function createSnd(status: SndStatus) {
     fanfare() { if (!ensure()) return; const t = ctx!.currentTime; [523, 659, 784, 1047].forEach((f, i) => tone(f, t + i * 0.13, 0.5, 'triangle', 0.24)); [523, 659, 784, 1047].forEach(f => tone(f, t + 0.6, 1.6, 'triangle', 0.12)); status('♪ الفائز', 'on'); },
     spin() { if (!ensure()) return; let t = ctx!.currentTime, gap = 0.05; for (let i = 0; i < 34; i++) { tone(1400, t, 0.03, 'square', 0.06); t += gap; gap *= 1.06; } status('♪ القرعة', 'on'); },
     tick() { if (!ensure()) return; tone(1050, ctx!.currentTime, 0.06, 'square', 0.08); },
-    think() { if (!ensure()) return; stop(); let k = 0; const beat = () => { const t = ctx!.currentTime; tone(k % 4 < 2 ? 110 : 98, t, 0.32, 'sine', 0.22); tone(k % 2 ? 660 : 880, t, 0.05, 'square', 0.035); k++; }; beat(); bed = setInterval(beat, 500); status('♪ موسيقى التفكير', 'on'); },
+    // دقّتين كلّ ثانية، مجدولة مسبقاً على ساعة الصوت لدقيقتين (مش setInterval: الصفحة المخفيّة بتتبطّأ مؤقّتاتها)؛ stop() بيفصل الخطّ كلّه
+    think() {
+      if (!ensure()) return; stop();
+      bed = ctx!.createGain(); bed.connect(master!);
+      const t = ctx!.currentTime + 0.02;
+      for (let k = 0; k < 240; k++) { const at = t + k * 0.5; tone(k % 4 < 2 ? 110 : 98, at, 0.32, 'sine', 0.22, bed); tone(k % 2 ? 660 : 880, at, 0.05, 'square', 0.035, bed); }
+      status('♪ موسيقى التفكير', 'on');
+    },
   };
   return { ensure, stop, clip, prefetch, fx, unlocked: () => !!ctx && ctx.state === 'running' };
 }

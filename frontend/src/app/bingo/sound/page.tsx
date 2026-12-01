@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useBingoLive } from '@/components/bingo/useBingoLive';
 import { serverNow, staffToken } from '@/components/bingo/bingo-client';
+import { workerTimers } from '@/components/bingo/worker-timers';
 import { AR, TYPE_LABEL, secsLeft, type Interlude } from '@/components/fakarat/fakarat-client';
 import { createSnd } from '@/components/fakarat/fakarat-sound';
 
@@ -23,8 +24,10 @@ export default function BingoSoundPage() {
     setGame(Number.isInteger(n) && n > 0 ? n : null); setTok(staffToken());
   }, []);
   const snd = useMemo(() => (typeof window === 'undefined' ? null : createSnd((t, k) => { setSt({ t, k: k || '' }); setLog(l => [new Date().toLocaleTimeString('en-GB', { hour12: false }) + '  ' + t, ...l].slice(0, 12)); })), []);
-  const { s, err } = useBingoLive(game ?? null);
+  // background: نافذة اللابتوب ممكن تتغطّى (VirtualDJ) ← السؤال الدوري والتكتكة من عامل خلفيّ ما بيتبطّأ
+  const { s, err } = useBingoLive(game ?? null, { background: true });
   const iv: Interlude | null = s?.interlude ?? null;
+  const ivRef = useRef<Interlude | null>(null); ivRef.current = iv;
   const prev = useRef<{ id: number | null; stage: string; score: number; tick: number }>({ id: null, stage: '', score: 0, tick: -1 });
 
   // كلّ تغيير بالمرحلة ← صوته
@@ -53,13 +56,14 @@ export default function BingoSoundPage() {
   // تكتكة آخر ٥ ثوانٍ للجواب من التطبيق
   useEffect(() => {
     if (!snd || !on) return;
-    const h = setInterval(() => {
-      const x = iv; if (!x || x.stage !== 'live' || x.mode !== 'app' || !x.item.options || !x.t0) return;
+    const T = workerTimers();
+    T.setInterval(() => {
+      const x = ivRef.current; if (!x || x.stage !== 'live' || x.mode !== 'app' || !x.item.options || !x.t0) return;
       const left = secsLeft(x, serverNow());
       if (left <= 5 && left > 0 && left !== prev.current.tick) { prev.current.tick = left; snd.fx.tick(); }
     }, 200);
-    return () => clearInterval(h);
-  }, [iv, on, snd]);
+    return () => T.close();
+  }, [on, snd]);
 
   if (game === undefined || tok === null) return <div style={{ position: 'fixed', inset: 0, background: '#050505' }} />;
   if (!tok) return <div dir="rtl" style={{ position: 'fixed', inset: 0, background: '#050505', color: '#efe8da', display: 'grid', placeItems: 'center', fontFamily: 'Tajawal, sans-serif', padding: 24, textAlign: 'center' }}>
