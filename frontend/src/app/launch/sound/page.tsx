@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useLaunch, staffToken, API, CUE, toAr } from '../useLaunch';
+import BingoSound from '@/components/fakarat/BingoSound';
 
 type Cue = { key: string; at: number; label: string };
 
@@ -171,7 +172,7 @@ export default function LaunchSound() {
       <h1>لابتوب الصوت</h1>
       <div className="now">وصّل هذا اللابتوب بسمّاعات القاعة، واترك الصفحة مفتوحة طول الليلة ولا تحدّثها. التلفازات صامتة.</div>
       {!armed
-        ? <button className="next" onClick={() => { for (const x of Object.values(clips.current)) { x.muted = true; x.play().then(() => { x.pause(); x.currentTime = 0; x.muted = false; }).catch(() => { x.muted = false; }); } setArmed(true); lastSeq.current = s?.seq ?? null; add('الصوت مفعّل: ينتظر ضغطات الليدر'); }}>تفعيل الصوت</button>
+        ? <button className="next" onClick={() => { for (const x of Object.values(clips.current)) { x.muted = true; x.play().then(() => { x.pause(); x.currentTime = 0; x.muted = false; }).catch(() => { x.muted = false; }); } window.dispatchEvent(new Event('sound-unlock')); setArmed(true); lastSeq.current = s?.seq ?? null; add('الصوت مفعّل: ينتظر ضغطات الليدر (والبنغو كمان)'); }}>تفعيل الصوت</button>
         : <div className={`bigstate ${np && !paused ? 'on' : ''}`}><b>{paused ? `متوقّف مؤقّتاً${np ? `: ${np.label}` : ''}` : np ? `يشغّل: ${np.label}` : 'جاهز · ينتظر'}</b><i><span style={{ width: `${pct}%` }} /></i></div>}
       <h2>مستوى الصوت</h2>
       <input type="range" min={0} max={1} step={0.05} value={vol} onChange={e => setVol(Number(e.target.value))} style={{ width: '100%' }} aria-label="مستوى الصوت" />
@@ -195,6 +196,8 @@ export default function LaunchSound() {
         ))}
       </div>
       <div className="log">{log.map((l, i) => <div key={i}>{l}</div>)}</div>
+      {/* رابطٌ واحد للصوت كلّه: فقرات البنغو من نفس الصفحة ونفس الضغطة */}
+      <BingoSound embedded />
     </div>
   );
 }

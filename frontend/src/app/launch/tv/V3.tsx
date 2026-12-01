@@ -177,7 +177,23 @@ function ClubIntro({ s }: { s: any }) {
     <>
       <div className="z-top"><Club small /></div>
       <AnimatePresence mode="wait">
-        {cur && <motion.div key={sl.length} className="z-center z-slide" initial={{ opacity: 0, filter: 'blur(14px)' }} animate={{ opacity: 1, filter: 'blur(0px)' }} exit={{ opacity: 0, filter: 'blur(12px)', transition: { duration: 0.45 } }} transition={{ duration: 0.9 }}>
+        {/* شريحة المواسم: الرقم والعنوان من جهة، ولقطة صفحة الرانك لكلّ موسمٍ سابق بإطار جوّال (الانطلاقة ثمّ العهد) */}
+        {cur && Array.isArray(cur.seasons) && cur.seasons.length > 0 && <motion.div key={sl.length} className="z-slide z-seasons" initial={{ opacity: 0, filter: 'blur(14px)' }} animate={{ opacity: 1, filter: 'blur(0px)' }} exit={{ opacity: 0, filter: 'blur(12px)', transition: { duration: 0.45 } }} transition={{ duration: 0.9 }}>
+          <div className="sx">
+            {cur.num != null && <div className="num"><Odometer n={Number(cur.num)} /></div>}
+            <div className="ttl sm"><KT text={cur.title} d={1.2} /></div>
+            {cur.text && <div className="txt"><KT text={cur.text} d={1.8} step={0.05} /></div>}
+          </div>
+          <div className="phones">
+            {cur.seasons.map((x: any, i: number) => (
+              <motion.div key={i} className="ph" initial={{ opacity: 0, y: 70, rotate: i % 2 ? 5 : -5 }} animate={{ opacity: 1, y: 0, rotate: i % 2 ? 2 : -2 }} transition={{ duration: 1.1, delay: 1.4 + i * 0.6, ease: EASE_OUT }}>
+                <div className="lb">{x.sub && <small>{x.sub}</small>}<b>{x.name}</b></div>
+                <div className="fr"><img src={art(String(x.img))} alt={x.name} onError={ev => { (ev.target as HTMLImageElement).style.visibility = 'hidden'; }} /></div>
+              </motion.div>
+            ))}
+          </div>
+        </motion.div>}
+        {cur && !(Array.isArray(cur.seasons) && cur.seasons.length > 0) && <motion.div key={sl.length} className="z-center z-slide" initial={{ opacity: 0, filter: 'blur(14px)' }} animate={{ opacity: 1, filter: 'blur(0px)' }} exit={{ opacity: 0, filter: 'blur(12px)', transition: { duration: 0.45 } }} transition={{ duration: 0.9 }}>
           {cur.kicker && <div className="kick"><KT text={cur.kicker} d={0.2} /></div>}
           {cur.num != null && <div className="num"><Odometer n={Number(cur.num)} /></div>}
           <div className={`ttl ${cur.num != null ? 'sm' : ''}`}><KT text={cur.title} d={cur.num != null ? 1.4 : 0.4} /></div>

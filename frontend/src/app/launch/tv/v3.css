@@ -86,6 +86,18 @@
 .t3 .z-slide .ttl{font:700 5.6vw/1.25 var(--amiri);color:var(--bone);text-shadow:0 0 1.2vw #000,0 0 3vw rgba(0,0,0,.85);margin-top:1vh}
 .t3 .z-slide .ttl.sm{font-size:3.6vw;color:var(--gold)}
 .t3 .z-slide .txt{font:700 2.2vw/1.6 var(--amiri);color:var(--cream);max-width:64vw;margin-top:2.6vh;text-shadow:0 0 1vw #000}
+/* شريحة المواسم: الرقم والعنوان يميناً، وجوّالان بلقطة صفحة الرانك لكلّ موسم سابق يساراً */
+.t3 .z-seasons{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:5vw;padding:9vh 6vw 7vh}
+.t3 .z-seasons .sx{flex:0 0 32vw;display:flex;flex-direction:column;align-items:center;text-align:center}
+.t3 .z-seasons .sx .num{font-size:11vw}
+.t3 .z-seasons .sx .txt{max-width:32vw;font-size:2vw}
+.t3 .z-seasons .phones{display:flex;gap:3.2vw;align-items:flex-end}
+.t3 .z-seasons .ph{display:flex;flex-direction:column;align-items:center;gap:1.8vh}
+.t3 .z-seasons .ph .lb{display:flex;flex-direction:column;align-items:center;gap:.5vh}
+.t3 .z-seasons .ph .lb small{font:600 1.15vw/1 var(--sans);color:var(--mute);text-shadow:0 0 .8vw #000}
+.t3 .z-seasons .ph .lb b{font:700 3.1vw/1.15 var(--amiri);color:var(--gold3);text-shadow:0 0 1vw #000,0 0 2.4vw rgba(0,0,0,.8)}
+.t3 .z-seasons .ph .fr{height:62vh;aspect-ratio:1170/2532;border-radius:2.1vw;padding:.5vw;background:linear-gradient(160deg,#2d2720,#0c0a08);box-shadow:0 2vw 4vw rgba(0,0,0,.8),0 0 0 .14vw rgba(201,164,82,.6)}
+.t3 .z-seasons .ph .fr img{width:100%;height:100%;object-fit:cover;object-position:top;border-radius:1.6vw;display:block}
 .t3 .z-dots{position:absolute;bottom:6vh;left:0;right:0;display:flex;justify-content:center;gap:1vw;z-index:4}
 .t3 .z-dots i{width:.65vw;height:.65vw;transform:rotate(45deg);border:1px solid rgba(201,164,82,.8)}
 .t3 .z-dots i.on{background:var(--gold2)}
