@@ -68,7 +68,8 @@ class Destination {
     final owned = _ownedPrefixes.any(path.startsWith) ||
         path == '/player' ||
         path == '/join' ||
-        path == '/launch';
+        path == '/launch' ||
+        path == '/bingo';
     if (owned) return Destination(DestinationKind.internal, s);
 
     // `/venue/orders`، `/leader`، `/display` … واجهاتنا لكن ليست التطبيق

@@ -117,12 +117,17 @@ class UpcomingActivity {
     this.maxPlayers = 20,          // احتياطيّ مذكور صراحةً
     this.cityId,
     this.cityName,
+    this.gameKind = 'mafia',
   });
 
   final int id;
   final String name;
   final DateTime date;
   final String difficulty;
+
+  /// 🎱 `bingo` لليلة بنجو — تُعرض بوسمها بدل الصعوبة.
+  final String gameKind;
+  bool get isBingo => gameKind == 'bingo';
   final String? locationName;
   final int bookedCount;
   final int maxPlayers;
@@ -146,6 +151,7 @@ class UpcomingActivity {
         cityName: (j['cityName'] is String && (j['cityName'] as String).trim().isNotEmpty)
             ? (j['cityName'] as String).trim()
             : null,
+        gameKind: j['gameKind'] == 'bingo' ? 'bingo' : 'mafia',
       );
 }
 

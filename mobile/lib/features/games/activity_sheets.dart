@@ -98,7 +98,7 @@ class _DetailsSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final a = activity;
     final d = Difficulty.of(a.difficulty);
-    final away = isAwayCity(a.cityId, homeCityId) && a.cityName != null;
+    final away = !a.isBingo && isAwayCity(a.cityId, homeCityId) && a.cityName != null;
 
     return DecoratedBox(
       decoration: _sheetSkin(),
@@ -123,7 +123,10 @@ class _DetailsSheet extends StatelessWidget {
             if (a.locationLine != null) _row('📍', a.locationLine!),
             if (a.cityName != null) _row('🏙️', a.cityName!),
             _row('👥', '${a.bookedCount}/${a.maxPlayers} لاعب'),
-            _row(d.icon, 'مستوى ${d.label}', color: d.color),
+            if (a.isBingo)
+              _row('🎱', 'ليلة بنجو: حجزك يُدخلك اللعبة مباشرةً من الرئيسيّة', color: const Color(0xFFE7CD86))
+            else
+              _row(d.icon, 'مستوى ${d.label}', color: d.color),
             if (!a.isFree) _row('💰', '${a.basePrice} د.أ'),
             if (away) ...[
               const SizedBox(height: 4),

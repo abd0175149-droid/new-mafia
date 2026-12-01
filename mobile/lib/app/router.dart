@@ -52,6 +52,9 @@ abstract final class Routes {
   /// 🎬 ليلة الإطلاق — مسار الويب نفسه، فإشعارٌ أو رمزٌ بـ`/launch` يفتحها داخل التطبيق
   static const launch = '/launch';
 
+  /// 🎱 البنجو — صفحة الويب بجلسة اللاعب (`/bingo?game=ID`)
+  static const bingo = '/bingo';
+
   /// عامّة دائماً — لا حارس ولا بوّابة ولا انتظار جلسة.
   static const publicPaths = <String>[login, debugPush];
 }
@@ -177,6 +180,15 @@ GoRouter buildRouter(AppConfig config) {
       GoRoute(
         path: Routes.launch,
         builder: (_, __) => const LaunchScreen(),
+      ),
+
+      // 🎱 البنجو — الشاشة نفسها على `/bingo` (الاستعلام يمرّ كما هو: `?game=ID`)
+      GoRoute(
+        path: Routes.bingo,
+        builder: (_, st) {
+          final g = int.tryParse(st.uri.queryParameters['game'] ?? '');
+          return LaunchScreen(path: g == null ? '/bingo?from=app' : '/bingo?game=$g&from=app', what: 'البنجو');
+        },
       ),
 
       // 🔴 سجلّ المباريات **مسارٌ** لا شاشةً تُدفع من الملفّ الشخصيّ وحده:

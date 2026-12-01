@@ -234,6 +234,23 @@ class CalendarStrip extends StatelessWidget {
 }
 
 /// رقاقة الصعوبة — نصّها `{icon} {label}` بلون الصعوبة.
+/// 🎱 وسم ليلة البنجو بدل مستوى الصعوبة (نظير الويب «🎱 ليلة بنجو»)
+class BingoPill extends StatelessWidget {
+  const BingoPill({super.key, this.size = 9});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: const Color(0x26C5A059),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: const Color(0x66C5A059)),
+        ),
+        child: Text('🎱 ليلة بنجو', style: ar(size, color: const Color(0xFFE7CD86), weight: FontWeight.w700)),
+      );
+}
+
 class DifficultyPill extends StatelessWidget {
   const DifficultyPill({super.key, required this.difficulty, this.size = 8});
   final String difficulty;
@@ -289,7 +306,7 @@ class ActivityCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = activity;
-    final away = isAwayCity(a.cityId, homeCityId) && a.cityName != null;
+    final away = !a.isBingo && isAwayCity(a.cityId, homeCityId) && a.cityName != null;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -318,7 +335,7 @@ class ActivityCard extends StatelessWidget {
                             style: ar(14, weight: FontWeight.w500)),
                       ),
                       const SizedBox(width: 6),
-                      DifficultyPill(difficulty: a.difficulty),
+                      a.isBingo ? const BingoPill() : DifficultyPill(difficulty: a.difficulty),
                     ]),
                     const SizedBox(height: 4),
                     Text(_dateLine(a.date), style: ar(10, color: Tw.gray500)),

@@ -83,7 +83,13 @@ class Activity {
     this.loyaltyCutoffAt,
     this.loyaltyMinLeadHours,
     this.groupOffer,
+    this.gameKind = 'mafia',
   });
+
+  /// 🎱 نوع اللعبة: `mafia` أو `bingo`. ليلة البنجو تُحجز مثل المافيا، والحاجز يدخلها
+  ///    مباشرةً من الرئيسيّة بلا رمز. خادمٌ قديم لا يرسله فهي مافيا.
+  final String gameKind;
+  bool get isBingo => gameKind == 'bingo';
 
   /// 🎁 عرض مجموعةٍ فعّال على هذه الفعاليّة (اللمة احلا: ٢ بسعر ١) — `null` بلا عرض.
   final GroupOfferBadge? groupOffer;
@@ -159,6 +165,7 @@ class Activity {
         groupOffer: j['groupOffer'] is Map
             ? GroupOfferBadge.fromJson(Map<String, dynamic>.from(j['groupOffer'] as Map))
             : null,
+        gameKind: j['gameKind'] == 'bingo' ? 'bingo' : 'mafia',
       );
 }
 

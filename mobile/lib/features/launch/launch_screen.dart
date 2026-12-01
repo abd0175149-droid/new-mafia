@@ -23,8 +23,17 @@ import '../profile/profile_palette.dart';
 //    مفاتيح الموظّف: جهازٌ تبدّل صاحبه لا يحمل رمز أدمن قديماً.
 //
 // 🔴 الإغلاق من الصفحة: زرّ الرجوع فيها يرسل `close` على قناة `MafiaApp`.
+//
+// 🎱 الشاشة نفسها تعرض البنجو (`/bingo`): صفحة الويب بجلسة اللاعب، فالحاجز يدخل
+//    لعبته مباشرةً بلا رمز، وأيّ تغييرٍ في البنجو يصل التطبيق بلا نسخة جديدة.
 class LaunchScreen extends StatefulWidget {
-  const LaunchScreen({super.key});
+  const LaunchScreen({super.key, this.path = '/launch?from=app', this.what = 'ليلة الإطلاق'});
+
+  /// المسار على موقعنا (مع الاستعلام)
+  final String path;
+
+  /// اسم الصفحة في رسالة الخطأ
+  final String what;
 
   @override
   State<LaunchScreen> createState() => _LaunchScreenState();
@@ -74,12 +83,12 @@ class _LaunchScreenState extends State<LaunchScreen> {
           if (mounted) {
             setState(() {
               _loading = false;
-              _error = 'تعذّر فتح ليلة الإطلاق — تحقّق من اتّصالك';
+              _error = 'تعذّر فتح ${widget.what} — تحقّق من اتّصالك';
             });
           }
         },
       ))
-      ..loadRequest(Uri.parse('$_base/launch?from=app'));
+      ..loadRequest(Uri.parse('$_base${widget.path}'));
   }
 
   Future<void> _seed() async {

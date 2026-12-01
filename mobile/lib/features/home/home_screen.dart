@@ -20,6 +20,8 @@ import '../../core/notifications/inbox_service.dart';
 import '../../core/storage/session_store.dart';
 import '../staff/admin_webview_screen.dart';
 import '../launch/launch_entry_card.dart';
+import '../bingo/bingo_entry_card.dart';
+import '../games/games_widgets.dart' show BingoPill;
 import '../../models/fnb.dart';
 import '../../models/home.dart';
 import '../../models/player.dart';
@@ -205,6 +207,8 @@ class _HomeScreenState extends State<HomeScreen> {
               const GuideHomeBanner(),
               // 🎬 باب ليلة الإطلاق — يوم الإطلاق وحده (والأدمن دائماً للتجربة)
               const LaunchEntryCard(),
+              // 🎱 باب البنجو — حين تُفتح أبواب ليلة بنجو حجزها اللاعب (يدخل بلا رمز)
+              const BingoEntryCard(),
               GuideTarget(id: 'home-card', child: _ProfileCard(profile: _profile!)),
               const SizedBox(height: 16),
               _StatsGrid(stats: _profile!.stats),
@@ -692,7 +696,7 @@ class _UpcomingSection extends StatelessWidget {
                                 color: Colors.white, letterSpacing: 0)),
                       ),
                       const SizedBox(width: 8),
-                      _difficultyPill(a.difficulty),
+                      a.isBingo ? const BingoPill(size: 8) : _difficultyPill(a.difficulty),
                       // 🏙️ وسم المدينة — يفسّر أيَّ رتبةٍ تتحرّك بهذه الليلة
                       if (a.cityName != null) ...[
                         const SizedBox(width: 6),
