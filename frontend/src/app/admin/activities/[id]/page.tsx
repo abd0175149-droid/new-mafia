@@ -26,7 +26,7 @@ import { isWaitlist } from '@/lib/reservation-status';
 import { swalToast } from '@/lib/swal';
 import { Badge, Banner, Card, Empty, HBar, Meter, Pop, Skel, Tile } from '../../whatsapp/wa-ui';
 import { Acc, Show, STATUS_META, CURRENCY, ammanMinutes, apiFetch, fmtDay, fmtDayShort, fmtTime, getUser, num } from '../components/acts-shared';
-import RoomsSection from './RoomsSection';
+import NightRoomSection from './NightRoomSection';
 import SeatAssignmentSection from './SeatAssignmentSection';
 import BookingsPanel from './BookingsPanel';
 import { SeatingConstraintsPanel, TicketsSection } from './SeatingAndTickets';
@@ -387,6 +387,7 @@ export default function ActivityDetailPage() {
         <div className="stack">
           {/* ── قبل ── */}
           <Show when={phase === 'before'}>
+            <div id="sec-night-room" className="acts-sec"><NightRoomSection activityId={activity.id} showMafiaRooms={false} /></div>
             {activity.status === 'cancelled' && (
               <div id="sec-cancel" className="acts-sec acts-legacy"><CancelNoticeSection key={cancelTick} activityId={activity.id} /></div>
             )}
@@ -409,7 +410,7 @@ export default function ActivityDetailPage() {
 
           {/* ── الليلة ── */}
           <Show when={phase === 'tonight'}>
-            <div id="sec-rooms" className="acts-sec"><RoomsSection activityId={activity.id} /></div>
+            <div id="sec-rooms" className="acts-sec"><NightRoomSection activityId={activity.id} /></div>
 
             <section id="sec-attendance" className="wa-card acts-sec">
               <h3><Users />الحضور

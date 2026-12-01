@@ -153,6 +153,20 @@ router.put('/host/stages', authenticate, leaderOrAbove, async (req: Request, res
 });
 
 // ── الإدارة ────────────────────────────────────────────
+// غرفة الليلة في صفحة تفاصيل الفعاليّة: نوعها (مافيا/بنجو) ولعبة البنجو المربوطة بها إن وُجدت
+router.get('/admin/activity/:id', authenticate, leaderOrAbove, async (req: Request, res: Response) => {
+  noStore(res);
+  const aid = gid(req.params.id); if (!aid) return res.status(400).json({ error: 'فعاليّة غير معروفة' });
+  const db = getDB(); if (!db) return res.status(503).json({ error: 'قاعدة البيانات غير متاحة' });
+  try {
+    const rs = (r: any): any[] => r?.rows ?? (Array.isArray(r) ? r : []);
+    const [a] = rs(await db.execute(sql`SELECT COALESCE(game_kind, 'mafia') AS kind FROM activities WHERE id = ${aid}`));
+    if (!a) return res.status(404).json({ error: 'الفعاليّة غير موجودة' });
+    const [g] = rs(await db.execute(sql`SELECT id, status FROM bingo_games WHERE activity_id = ${aid} ORDER BY (status <> 'ended') DESC, id DESC LIMIT 1`));
+    res.json({ success: true, kind: a.kind, gameId: g ? Number(g.id) : null, gameStatus: g?.status || null });
+  } catch (e) { fail(res, e); }
+});
+
 router.get('/admin/meta', authenticate, (_req: Request, res: Response) => {
   res.json({ success: true, patterns: PATTERNS.map(p => ({ id: p, label: PATTERN_LABEL[p] })), defaults: DEFAULT_SETTINGS });
 });
