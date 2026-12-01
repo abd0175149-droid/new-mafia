@@ -563,18 +563,25 @@ function GamesContent() {
                             )}
                           </p>
                         )}
-                        {isOtherCity(act) && (
+                        {isOtherCity(act) && act.gameKind !== 'bingo' && (
                           <p className="text-[10px] mt-1 leading-snug" style={{ color: cityTone(act.cityId).text }}>
                             🏆 مبارياتها تُحتسب لرتبتك في {act.cityName} — رتبتك في {homeCityName} لا تتأثّر
                           </p>
                         )}
                         <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                          {/* 🎱 ليلة بنجو: تُحجز مثل المافيا، والحاجز يدخل اللعبة مباشرةً */}
+                          {act.gameKind === 'bingo' ? (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full shrink-0 font-bold" style={{ background: 'rgba(197,160,89,0.16)', color: '#e7cf8d', border: '1px solid rgba(197,160,89,0.45)' }}>
+                              🎱 ليلة بنجو
+                            </span>
+                          ) : (
                           <span
                             className="text-[8px] px-1.5 py-0.5 rounded-full shrink-0"
                             style={{ background: diff.color + '18', color: diff.color }}
                           >
                             {diff.icon} {diff.label}
                           </span>
+                          )}
                           {act.basePrice && act.basePrice !== '0' && (
                             <span className="text-[9px] text-gray-500">{act.basePrice} د.أ</span>
                           )}
@@ -905,7 +912,12 @@ function GamesContent() {
                   <span>👥</span>
                   <span>{selectedActivity.bookedCount}/{selectedActivity.maxPlayers || 20} لاعب</span>
                 </div>
-                {(() => {
+                {selectedActivity.gameKind === 'bingo' ? (
+                  <div className="flex items-center gap-2 text-sm">
+                    <span>🎱</span>
+                    <span style={{ color: '#e7cf8d' }}>ليلة بنجو: حجزك يُدخلك اللعبة مباشرةً من الرئيسيّة</span>
+                  </div>
+                ) : (() => {
                   const d = DIFFICULTY_LABELS[selectedActivity.difficulty] || DIFFICULTY_LABELS.medium;
                   return (
                     <div className="flex items-center gap-2 text-sm">

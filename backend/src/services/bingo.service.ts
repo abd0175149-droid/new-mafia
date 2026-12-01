@@ -31,6 +31,8 @@ const err = (m: string, status = 400, code = '') => new BingoError(m, status, co
 
 // ── الجداول ─────────────────────────────────────────────
 export async function ensureBingoTables(db: any) {
+  // نوع الفعاليّة (قرار المالك 2026-12-01): البنجو فعاليّةٌ تُحجز مثل المافيا، والنوع يحدّد ما يُلعب فيها
+  await db.execute(sql`ALTER TABLE activities ADD COLUMN IF NOT EXISTS game_kind VARCHAR(16) NOT NULL DEFAULT 'mafia'`);
   await db.execute(sql`CREATE TABLE IF NOT EXISTS bingo_prizes (
     id SERIAL PRIMARY KEY, kind VARCHAR(16) NOT NULL DEFAULT 'gift', title VARCHAR(120) NOT NULL, detail TEXT NOT NULL DEFAULT '',
     value NUMERIC(10,2), valid_days INTEGER NOT NULL DEFAULT 60, sponsor VARCHAR(120) NOT NULL DEFAULT '',
@@ -117,11 +119,108 @@ export async function isAdminLinked(playerId: number): Promise<boolean> {
   adminLinkCache.set(playerId, { v, at: Date.now() });
   return v;
 }
-export async function bingoAccess(playerId: number | null | undefined): Promise<{ enabled: boolean; preview: boolean }> {
+export async function bingoAccess(playerId: number | null | undefined): Promise<{ enabled: boolean; preview: boolean; night?: boolean }> {
   const on = await flagOn(BINGO_FLAG);
   if (on) return { enabled: true, preview: false };
+  // ليلة بنجو حقيقيّة مفتوحة الأبواب = البنجو مفتوح للجميع تلك الليلة، مثل غرفة المافيا
+  // night: فُتح لأنّ الليلة مفتوحة فقط — بطاقة الرئيسيّة تظهر للحاجزين وحدهم، وغيرهم يدخل من رابط القاعة برمزها
+  if (await realNightOpen()) return { enabled: true, preview: false, night: true };
   const pv = playerId ? await isAdminLinked(Number(playerId)) : false;
   return { enabled: pv, preview: pv };
+}
+let nightOpenCache: { at: number; v: boolean } | null = null;
+async function realNightOpen(): Promise<boolean> {
+  if (nightOpenCache && Date.now() - nightOpenCache.at < 5000) return nightOpenCache.v;
+  const db = getDB(); if (!db) return false;
+  let v = false;
+  try {
+    const [r] = rows(await db.execute(sql`SELECT 1 AS ok FROM bingo_games WHERE status IN ('doors','live') AND NOT is_test AND activity_id IS NOT NULL LIMIT 1`));
+    v = !!r;
+  } catch { v = false; }
+  nightOpenCache = { at: Date.now(), v };
+  return v;
+}
+
+// ── البنجو فعاليّةٌ مثل المافيا (قرار المالك 2026-12-01) ──
+// تُحجز من صفحة الألعاب بمنطق المافيا نفسه، والحاجز يدخل مباشرةً بلا رمز القاعة (حجزه هو تذكرته)،
+// ومن لم يحجز يدخل برمز القاعة الظاهر على الشاشة.
+/** حجزٌ قائم لهذا اللاعب على الفعاليّة: حجز التطبيق أو حجز الموظّفين، بحسابه أو برقمه (رقمٌ بلا حسابٍ آخر) */
+export async function hasBookingOn(activityId: number | null | undefined, playerId: number): Promise<boolean> {
+  const aid = Number(activityId), pid = Number(playerId);
+  if (!Number.isInteger(aid) || aid <= 0 || !Number.isInteger(pid) || pid <= 0) return false;
+  const db = getDB(); if (!db) return false;
+  const tail = (c: any) => sql`right(regexp_replace(COALESCE(${c}, ''), '[^0-9]', '', 'g'), 9)`;
+  const [r] = rows(await db.execute(sql`
+    WITH me AS (SELECT ${tail(sql`phone`)} AS t FROM players WHERE id = ${pid})
+    SELECT 1 AS ok FROM bookings b, me
+     WHERE b.activity_id = ${aid} AND b.deleted_at IS NULL
+       AND (b.player_id = ${pid} OR (b.player_id IS NULL AND length(me.t) = 9 AND ${tail(sql`b.phone`)} = me.t))
+    UNION ALL
+    SELECT 1 FROM reservations r, me
+     WHERE r.activity_id = ${aid} AND r.deleted_at IS NULL AND r.status NOT IN ('cancelled', 'waitlist')
+       AND (r.player_id = ${pid} OR (r.player_id IS NULL AND length(me.t) = 9 AND ${tail(sql`r.phone`)} = me.t))
+    LIMIT 1`));
+  return !!r;
+}
+/** لعبة البنجو المفتوحة التي حجز اللاعب ليلتها (إن وُجدت) */
+export async function gameForPlayer(playerId: number | null | undefined): Promise<number | null> {
+  const pid = Number(playerId); if (!Number.isInteger(pid) || pid <= 0) return null;
+  const db = getDB(); if (!db) return null;
+  const gs = rows(await db.execute(sql`SELECT id, activity_id FROM bingo_games
+    WHERE status IN ('doors','live') AND activity_id IS NOT NULL ORDER BY is_test ASC, opened_at DESC NULLS LAST, id DESC LIMIT 5`));
+  for (const g of gs) if (await hasBookingOn(g.activity_id, pid)) return Number(g.id);
+  return null;
+}
+/** ليالي الليدر: فعاليّات اليوم والأيّام القريبة، بنوعها وحجوزاتها ولعبة البنجو المربوطة بها */
+export async function hostNights() {
+  const db = getDB(); if (!db) return [];
+  return rows(await db.execute(sql`SELECT a.id, a.name, a.date, COALESCE(a.game_kind, 'mafia') AS kind, l.name AS location,
+      (SELECT COUNT(*)::int FROM reservations r WHERE r.activity_id = a.id AND r.deleted_at IS NULL AND r.status NOT IN ('cancelled','waitlist')) AS bookings,
+      (SELECT g.id FROM bingo_games g WHERE g.activity_id = a.id AND g.status <> 'ended' ORDER BY g.id DESC LIMIT 1) AS game_id,
+      (SELECT g.status FROM bingo_games g WHERE g.activity_id = a.id AND g.status <> 'ended' ORDER BY g.id DESC LIMIT 1) AS game_status
+    FROM activities a LEFT JOIN locations l ON l.id = a.location_id
+    WHERE a.deleted_at IS NULL AND a.status <> 'cancelled' AND a.date > now() - interval '14 hours' AND a.date < now() + interval '4 days'
+      AND NOT COALESCE(l.is_test_location, false)
+    ORDER BY a.date, a.id LIMIT 30`)).map(x => ({
+      id: x.id, name: x.name, date: ms(x.date), kind: x.kind, location: x.location || '', bookings: x.bookings || 0, gameId: x.game_id || null, gameStatus: x.game_status || null,
+    }));
+}
+const DEFAULT_NIGHT_STAGES = [
+  { pattern: 'line', newCard: true }, { pattern: 'two_lines', newCard: false }, { pattern: 'full', newCard: false },
+];
+/** الليدر يجعل الفعاليّة ليلة بنجو: النوع على الفعاليّة نفسها (الحجوزات كما هي)، ولعبةٌ مربوطة بها تُجهَّز مراحلها */
+export async function setupNight(activityId: number, staffId: number | null) {
+  return inTx(async t => {
+    const [a] = rows(await t.execute(sql`SELECT a.id, a.name, a.location_id, a.status, a.deleted_at FROM activities a WHERE a.id = ${activityId} FOR UPDATE`));
+    if (!a || a.deleted_at || a.status === 'cancelled') throw err('الفعاليّة غير موجودة', 404);
+    const [mafia] = rows(await t.execute(sql`SELECT 1 AS ok FROM sessions WHERE activity_id = ${activityId} AND deleted_at IS NULL LIMIT 1`));
+    if (mafia) throw err('فُتحت لهذه الفعاليّة غرفة مافيا. لا تُحوَّل إلى بنجو');
+    await t.execute(sql`UPDATE activities SET game_kind = 'bingo' WHERE id = ${activityId}`);
+    const [g] = rows(await t.execute(sql`SELECT id FROM bingo_games WHERE activity_id = ${activityId} AND status <> 'ended' ORDER BY id DESC LIMIT 1`));
+    if (g) return Number(g.id);
+    const [n] = rows(await t.execute(sql`INSERT INTO bingo_games (title, activity_id, location_id, settings, stages, theme, is_test, created_by)
+      VALUES ('ليلة بنجو', ${activityId}, ${a.location_id ?? null}, ${JSON.stringify(cleanSettings({}))}::jsonb, ${JSON.stringify(cleanStages(DEFAULT_NIGHT_STAGES))}::jsonb,
+        'club', false, ${staffId}) RETURNING id`));
+    return Number(n.id);
+  }).then(id => gameDetail(id));
+}
+/** يرجع الفعاليّة مافيا ما دامت لعبة البنجو لم تُفتح أبوابها (تُحذف اللعبة غير المبدوءة) */
+export async function unsetNight(activityId: number) {
+  return inTx(async t => {
+    const gs = rows(await t.execute(sql`SELECT id, status FROM bingo_games WHERE activity_id = ${activityId} AND status <> 'ended' FOR UPDATE`));
+    if (gs.some(g => g.status !== 'setup')) throw err('فُتحت أبواب البنجو لهذه الليلة. أنهِ اللعبة أوّلاً');
+    for (const g of gs) await t.execute(sql`DELETE FROM bingo_games WHERE id = ${g.id}`);
+    await t.execute(sql`UPDATE activities SET game_kind = 'mafia' WHERE id = ${activityId}`);
+    return { ok: true };
+  });
+}
+/** أنواع الفعاليّات دفعةً واحدة (لصفحة الألعاب) */
+export async function gameKinds(ids: number[]): Promise<Map<number, string>> {
+  const m = new Map<number, string>();
+  const db = getDB(); const u = [...new Set(ids.map(Number).filter(n => Number.isInteger(n) && n > 0))];
+  if (!db || !u.length) return m;
+  for (const r of rows(await db.execute(sql`SELECT id, COALESCE(game_kind, 'mafia') AS k FROM activities WHERE id IN ${sql.raw('(' + u.join(',') + ')')}`))) m.set(Number(r.id), String(r.k));
+  return m;
 }
 
 // ── أدوات ───────────────────────────────────────────────
@@ -346,8 +445,9 @@ export async function meState(gameId: number, playerId: number) {
   const offers = p ? await offersFor(db, g, playerId) : null;
   const awards = p ? rows(await db.execute(sql`SELECT stage_idx, kind, how, share_of, prize FROM bingo_winners WHERE game_id = ${gameId} AND player_id = ${playerId} ORDER BY id`))
     .map(a => ({ stage: a.stage_idx, kind: a.kind, how: a.how, shareOf: a.share_of, title: a.prize?.title || null })) : [];
+  const booked = !p && g.activity_id ? await hasBookingOn(g.activity_id, playerId) : false;
   return {
-    joined: !!p, name: p?.name || null, waitNext, nextFreshStage: nextFresh >= 0 ? nextFresh : null, strikes: p?.strikes ?? 0, lockedUntil: ms(p?.locked_until),
+    joined: !!p, booked, name: p?.name || null, waitNext, nextFreshStage: nextFresh >= 0 ? nextFresh : null, strikes: p?.strikes ?? 0, lockedUntil: ms(p?.locked_until),
     cards: cards.map(c => ({ id: c.id, no: c.no, grid: c.grid, slot: c.slot })), claims, vouchers, offers, awards, now: Date.now(),
   };
 }
@@ -412,7 +512,9 @@ export async function join(gameId: number, player: { playerId: number; name?: st
   if (!['doors', 'live'].includes(pre.status)) throw err(pre.status === 'setup' ? 'الأبواب لم تُفتح بعد' : 'انتهت اللعبة', 400, 'CLOSED');
   if (pre.settings.requireCode && !preview) {
     let ok = false;
-    if (input.fix && pre.activity_id) {
+    // الحاجز يدخل مباشرةً: حجزه على ليلة البنجو تذكرته، مثل دخول غرفة المافيا من الحجز
+    if (pre.activity_id && await hasBookingOn(pre.activity_id, pid)) { ok = true; via = 'booking'; }
+    if (!ok && input.fix && pre.activity_id) {
       try {
         const { verifyPresence } = await import('./geofence.service.js');
         const v = await verifyPresence({ activityId: pre.activity_id, fix: input.fix, playerId: pid });

@@ -14,7 +14,7 @@ import {
 import '@/components/bingo/bingo-player.css';
 
 interface Me {
-  gameId: number | null; joined?: boolean; name?: string; strikes?: number; lockedUntil?: number | null; waitNext?: boolean; nextFreshStage?: number | null;
+  gameId: number | null; joined?: boolean; booked?: boolean; name?: string; strikes?: number; lockedUntil?: number | null; waitNext?: boolean; nextFreshStage?: number | null;
   cards?: (CardView & { slot: number })[]; claims?: { id: number; stage: number; deal: number; outcome: string; reason: string; valid: boolean; pressAt: number; cardId: number }[];
   vouchers?: { code: string; kind: string; title: string; detail: string; sponsor: string; expiresAt: number | null; redeemedAt: number | null }[];
   offers?: Offers | null;
@@ -97,7 +97,8 @@ export default function BingoPlayerPage() {
     if (!g) return;
     setBusy(true); setJerr('');
     try {
-      const fix = await new Promise<any>(res => {
+      // الحاجز على ليلة البنجو يدخل بحجزه: لا رمز ولا موقع
+      const fix = me?.booked ? null : await new Promise<any>(res => {
         if (!navigator.geolocation) return res(null);
         const t = setTimeout(() => res(null), 4000);
         navigator.geolocation.getCurrentPosition(p => { clearTimeout(t); res({ lat: p.coords.latitude, lng: p.coords.longitude, accuracyM: p.coords.accuracy, capturedAt: p.timestamp, source: 'web' }); },
@@ -108,6 +109,15 @@ export default function BingoPlayerPage() {
     } catch (e: any) { setJerr(e?.message || 'تعذّر الدخول'); }
     setBusy(false);
   };
+
+  // الحاجز يدخل وحده حين تُفتح الأبواب (مرّة واحدة لكلّ لعبة على هذا الجهاز)، مثل دخول غرفة المافيا من الحجز
+  const autoTried = useRef<number | null>(null);
+  useEffect(() => {
+    if (!g || !me || me.joined || !me.booked || !['doors', 'live'].includes(g.status) || busy) return;
+    if (autoTried.current === g.id) return;
+    autoTried.current = g.id;
+    doJoin();
+  }, [g?.id, g?.status, me?.joined, me?.booked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── «بينجو!»: لحظة الضغط تُلتقط عند لمس الزرّ (أبكر من النقر)، وتُرسل بساعة الخادم
   const onPressStart = () => { pressRef.current = serverNow(); };
@@ -166,6 +176,12 @@ export default function BingoPlayerPage() {
   if (!me?.joined) {
     if (g.status === 'setup') return shell(<div className="bn-panel" style={{ marginTop: 30 }}><h2 className="bn-h">{g.title}</h2><p className="bn-note">الأبواب لم تُفتح بعد.</p></div>);
     if (g.status === 'ended') return shell(<Ended />);
+    if (me?.booked) return shell(<div className="bn-panel" style={{ marginTop: 18 }}>
+      <h2 className="bn-h">حجزك على هذه الليلة</h2>
+      <p className="bn-note">تدخل مباشرةً بحجزك، بلا رمز.</p>
+      <p className="bn-err" role="alert">{jerr}</p>
+      <button type="button" className="bn-abtn" style={{ width: '100%' }} disabled={busy} onClick={doJoin}>{busy ? 'لحظة…' : 'ادخل وخذ ورقتك'}</button>
+      <p className="bn-note">ورقة لكلّ حساب ولكلّ جوّال.</p></div>);
     return shell(<div className="bn-panel" style={{ marginTop: 18 }}>
       <h2 className="bn-h">ادخل وخذ ورقتك</h2>
       <p className="bn-note">اكتب الرمز الظاهر أسفل شاشة القاعة.</p>

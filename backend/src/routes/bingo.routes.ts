@@ -14,6 +14,7 @@ import { rateLimit } from '../middleware/rate-limit.js';
 import { getDB } from '../config/db.js';
 import {
   BINGO_FLAG, BingoError, bingoAccess, liveState, meState, join, claim, pickOffer, hostAction, hostState, currentGameId,
+  gameForPlayer, hostNights, setupNight, unsetNight,
   listGames, gameDetail, createGame, updateGame, deleteGame, listPrizes, savePrize, myVouchers, findVoucher, redeemVoucher,
   type HostAction,
 } from '../services/bingo.service.js';
@@ -47,7 +48,9 @@ router.get('/access', async (req: Request, res: Response) => {
   if (h?.startsWith('Bearer ')) pid = Number(verifyPlayerToken(h.slice(7))?.playerId) || null;
   try {
     const a = await bingoAccess(pid);
-    res.json({ success: true, ...a, gameId: a.enabled ? await currentGameId() : null });
+    // الحاجز يرى لعبة ليلته أوّلاً (ودخوله بلا رمز)
+    const mine = a.enabled && pid ? await gameForPlayer(pid) : null;
+    res.json({ success: true, ...a, gameId: a.enabled ? mine || await currentGameId() : null, booked: !!mine });
   } catch (e) { fail(res, e); }
 });
 
@@ -63,7 +66,7 @@ const pidOf = (req: Request) => Number(req.playerAccount?.playerId);
 
 router.get('/me', authenticatePlayer, gate, async (req: Request, res: Response) => {
   noStore(res);
-  const id = gid(req.query.game) || (await currentGameId());
+  const id = gid(req.query.game) || (await gameForPlayer(pidOf(req))) || (await currentGameId());
   if (!id) return res.json({ success: true, gameId: null });
   try { res.json({ success: true, gameId: id, ...(await meState(id, pidOf(req))) }); } catch (e) { fail(res, e); }
 });
@@ -71,7 +74,7 @@ router.get('/me', authenticatePlayer, gate, async (req: Request, res: Response) 
 const joinLimit = rateLimit({ windowMs: 60_000, max: 600, keyPrefix: 'bingo-join', identity: req => String(verifyPlayerToken(String(req.headers.authorization || '').slice(7))?.playerId || ''), identityMax: 12 });
 router.post('/join', joinLimit, authenticatePlayer, gate, async (req: Request, res: Response) => {
   noStore(res);
-  const id = gid(req.body?.gameId) || (await currentGameId());
+  const id = gid(req.body?.gameId) || (await gameForPlayer(pidOf(req))) || (await currentGameId());
   if (!id) return res.status(404).json({ error: 'لا لعبة بنجو الآن' });
   try {
     res.json({ success: true, gameId: id, ...(await join(id, req.playerAccount as any, {
@@ -124,6 +127,29 @@ router.post('/host/action', authenticate, leaderOrAbove, async (req: Request, re
   if (!ACTIONS.includes(action)) return res.status(400).json({ error: 'فعل غير معروف' });
   if (action === 'reset' && req.user?.role !== 'admin') return res.status(403).json({ error: 'إعادة اللعبة من الصفر للأدمن فقط' });
   try { res.json({ success: true, ...(await hostAction(id, action, req.body || {})) }); } catch (e) { fail(res, e); }
+});
+
+// ── ليالي البنجو من جوّال الليدر (قرار المالك 2026-12-01): النوع والمراحل والجوائز ──
+router.get('/host/nights', authenticate, leaderOrAbove, async (_req: Request, res: Response) => {
+  noStore(res);
+  try { res.json({ success: true, nights: await hostNights() }); } catch (e) { fail(res, e); }
+});
+router.post('/host/night', authenticate, leaderOrAbove, async (req: Request, res: Response) => {
+  noStore(res);
+  const aid = gid(req.body?.activityId);
+  if (!aid) return res.status(400).json({ error: 'الفعاليّة غير محدّدة' });
+  try {
+    if (req.body?.kind === 'mafia') return res.json({ success: true, ...(await unsetNight(aid)) });
+    res.json({ success: true, game: await setupNight(aid, req.user?.id ?? null) });
+  } catch (e) { fail(res, e); }
+});
+// المراحل والجوائز: ما بدأ منها يبقى كما هو (الخادم يحفظه)، ويُعدَّل ما بعده ويُضاف
+router.put('/host/stages', authenticate, leaderOrAbove, async (req: Request, res: Response) => {
+  noStore(res);
+  const id = gid(req.body?.gameId);
+  if (!id) return res.status(400).json({ error: 'اللعبة غير محدّدة' });
+  if (!Array.isArray(req.body?.stages) || !req.body.stages.length) return res.status(400).json({ error: 'مرحلة واحدة على الأقلّ' });
+  try { res.json({ success: true, game: await updateGame(id, { stages: req.body.stages }) }); } catch (e) { fail(res, e); }
 });
 
 // ── الإدارة ────────────────────────────────────────────

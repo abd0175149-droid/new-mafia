@@ -4,7 +4,7 @@
 // • يرى ما لا تعرضه الشاشة: الضغطات الخاطئة بأسمائها، ولحظات الضغط، وآخر أرقام الهاتف للفائز.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, AR, LET, PRIZE_ICON, serverNow, syncClock, roughClock, monoNow } from './bingo-client';
-import { NearList, TieDecision, Consolation, type NearRow } from './BingoHostExtras';
+import { NearList, TieDecision, Consolation, NightsPicker, StageEditor, type NearRow } from './BingoHostExtras';
 import './bingo-host.css';
 
 type HS = any;
@@ -44,7 +44,7 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
   const [gid, setGid] = useState<number | null>(gameId ?? null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [sheet, setSheet] = useState<'' | 'tools'>('');
+  const [sheet, setSheet] = useState<'' | 'tools' | 'stages' | 'nights'>('');
   const [gift, setGift] = useState<number | null>(null);
   const [, tick] = useState(0);
 
@@ -77,7 +77,8 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
   if (!st) {
     return <div className="bnhost"><div dir="rtl" className={`${embedded ? 'relative' : 'fixed inset-0'} z-[30] bg-[#050505] text-[#efe8da] p-4 flex flex-col gap-3`} style={{ fontFamily: 'Tajawal, system-ui, sans-serif' }}>
       <b className="text-[22px] text-[#C5A059]" style={{ fontFamily: 'Amiri, serif' }}>البنجو · الليدر</b>
-      {err ? <p className="lk-hint">{err}</p> : !games ? <p className="lk-hint">لحظة…</p> : !games.length ? <p className="lk-hint">لا ألعاب بعد. أنشئ لعبة من لوحة التحكّم ← البنجو.</p>
+      {!err && <NightsPicker onOpen={id => setGid(id)} />}
+      {err ? <p className="lk-hint">{err}</p> : !games ? <p className="lk-hint">لحظة…</p> : !games.length ? <p className="lk-hint">لا ألعاب أخرى.</p>
         : <>{sec('اختر اللعبة', games.filter(g => g.status !== 'ended').map(g => (
           <button key={g.id} type="button" className="lk-row" style={{ width: '100%' }} onClick={() => setGid(g.id)}>
             <span className="n">{g.id}</span><span className="t">{g.title}<small>{g.status === 'setup' ? 'لم تُفتح' : 'جارية'}{g.is_test ? ' · تجربة' : ''}</small></span></button>)))}</>}
@@ -97,7 +98,7 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
   // اختيار الورقة قبل التوزيع: ✓ اعتمد، … يتصفّح (تُعتمد الظاهرة أمامه)
   const pickedN = (h.players || []).filter((p: any) => p.picked === true).length;
   const playerChips = <div className="lk-chips">{h.players.length ? h.players.map((p: any) => <span key={p.playerId} className={`lk-chip ${p.picked === true ? 'ok' : ''}`}>
-    {h.choosing ? (p.picked === true ? '✓ ' : '… ') : ''}{p.name}{p.via === 'preview' ? ' · تجربة' : p.via === 'geo' ? ' 📍' : ''}</span>) : <span className="lk-hint">بانتظار أوّل الداخلين…</span>}</div>;
+    {h.choosing ? (p.picked === true ? '✓ ' : '… ') : ''}{p.name}{p.via === 'preview' ? ' · تجربة' : p.via === 'geo' ? ' 📍' : p.via === 'booking' ? ' 🎟️' : ''}</span>) : <span className="lk-hint">بانتظار أوّل الداخلين…</span>}</div>;
   const pickHint = <p className="lk-hint">كلّ لاعب يختار ورقته من {AR(h.settings.cardChoices || 4)}. ✓ اعتمد ورقته، و… ما زال يتصفّح: حين تضغط التوليد تُعتمد له الورقة الظاهرة أمامه.</p>;
 
   let title = g.title, meta = `المرحلة ${g.stageIdx + 1} من ${g.stages.length} · ${stage?.label || ''}`;
@@ -124,7 +125,9 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
           <div className="lk-kv"><span>الانضمام مفتوح حتّى الرقم</span><b>{h.settings.joinUntilDraw}</b></div>
           <div className="lk-kv"><span>التوهّج بعد</span><b>{h.settings.glowDelaySec} ث</b></div>
           <div className="lk-kv"><span>القفل</span><b>{h.settings.maxStrikes} ضغطات خاطئة ⇒ {h.settings.lockSec} ث</b></div>
-          <p className="lk-hint">تُعدَّل من لوحة التحكّم ← البنجو قبل فتح الأبواب.</p></>)}</>;
+          <p className="lk-hint">القواعد تُعدَّل من لوحة التحكّم قبل فتح الأبواب.</p></>)}
+        {h.activityId ? <p className="lk-hint">🎟️ مربوطة بفعاليّة رقم {AR(h.activityId)}: الحاجزون يدخلون مباشرةً بلا رمز، ومن لم يحجز يدخل برمز القاعة.</p> : null}
+        <button type="button" className="lk-btn line" onClick={() => setSheet('stages')}>عدّل المراحل والجوائز</button></>;
       pri = ['افتح الأبواب', 'الشاشة تعرض رمز الدخول', 'open'];
       break;
     case 'doors':
@@ -229,9 +232,16 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
             {pri[0]}{pri[1] && <small className="block text-[11.5px] font-medium">{pri[1]}</small>}</button>}
         </footer>
       </div>
+      {(sheet === 'stages' || sheet === 'nights') && <div className="lk-sheet"><div className="bk" onClick={() => setSheet('')} /><section role="dialog" aria-modal="true">
+        <div className="hd"><h4>{sheet === 'stages' ? 'المراحل والجوائز' : 'الليالي ونوعها'}</h4><button type="button" className="x" aria-label="إغلاق" onClick={() => setSheet('')}>✕</button></div>
+        <div className="bd">{sheet === 'stages'
+          ? <StageEditor key={`${g.id}-${g.stageIdx}`} gameId={g.id} status={g.status} stageIdx={g.stageIdx} prizes={h.prizes || []} onClose={() => { setSheet(''); pull(); }} />
+          : <NightsPicker onOpen={id => { setSheet(''); setSt(null); setGid(id); }} />}</div></section></div>}
       {sheet === 'tools' && <div className="lk-sheet"><div className="bk" onClick={() => setSheet('')} /><section role="dialog" aria-modal="true">
         <div className="hd"><h4>أدوات الليدر</h4><button type="button" className="x" aria-label="إغلاق" onClick={() => setSheet('')}>✕</button></div>
         <div className="bd">
+          {g.status !== 'ended' && <button type="button" className="lk-btn line" onClick={() => setSheet('stages')}>المراحل والجوائز<small style={{ display: 'block', fontSize: 11.5, fontWeight: 500 }}>عدّل ما لم يبدأ وأضف مراحل</small></button>}
+          <button type="button" className="lk-btn" onClick={() => setSheet('nights')}>الليالي ونوعها</button>
           <div className="lk-kv"><span>شاشة القاعة</span><b dir="ltr">/bingo/tv</b></div>
           <div className="lk-kv"><span>رابط اللاعبين</span><b dir="ltr">/bingo</b></div>
           {g.status !== 'ended' && <><p className="lk-hint" style={{ marginTop: 4 }}>الخطِر بضغطة مطوّلة:</p>

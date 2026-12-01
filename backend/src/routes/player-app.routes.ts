@@ -787,6 +787,9 @@ router.get('/activities/upcoming', async (req: Request, res: Response) => {
     // 🎁 م٧: عروض المجموعة الفعّالة على كلّ فعاليّة — يراها اللاعب قبل الحجز (اللمة احلا: ٢ بسعر ١)
     let groupBadges = new Map<number, any>();
     try { const { offerBadgesFor } = await import('../services/booking-offers.service.js'); groupBadges = await offerBadgesFor(filtered.map((a: any) => Number(a.id))); } catch { /* بلا عروض */ }
+    // 🎱 نوع الفعاليّة: مافيا أو بنجو (البنجو يُحجز بالمنطق نفسه)
+    let kinds = new Map<number, string>();
+    try { const { gameKinds } = await import('../services/bingo.service.js'); kinds = await gameKinds(filtered.map((a: any) => Number(a.id))); } catch { /* مافيا */ }
     const enriched = await Promise.all(filtered.map(async (act) => {
 
       // 🎯 توحيد 2026-08-06: العروض مسارٌ مهجور يخدم الفعاليّات القديمة فقط.
@@ -808,6 +811,7 @@ router.get('/activities/upcoming', async (req: Request, res: Response) => {
         loyaltyCutoffAt: loyaltyCfg && loyaltyLoc(loyaltyCfg, act.locationId) ? loyaltyCutoff(loyaltyCfg, act.date as any).toISOString() : null,
         loyaltyMinLeadHours: loyaltyCfg && loyaltyLoc(loyaltyCfg, act.locationId) ? loyaltyCfg.minLeadHours : null,
         groupOffer: groupBadges.get(Number(act.id)) || null,
+        gameKind: kinds.get(Number(act.id)) || 'mafia',
       };
     }));
 
