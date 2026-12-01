@@ -51,7 +51,7 @@ try {
   ok(pub && pub.stage === 'title' && !pub.item.answer && pub.item.options?.length === 4, 'الشاشة: الخيارات بلا الجواب قبل الكشف');
   const live = (await liveState(gid)) as any; ok(live.interlude?.id === runId, 'الفقرة تطلع مع حالة البنجو الحيّة');
   await throws(() => answer(A.playerId, { runId, choice: 0 }), 'لا جواب قبل البداية');
-  await hostAct(gid, null, { action: 'live' }); await wait(1700);
+  await hostAct(gid, null, { action: 'live' }); await wait(4500); // لحظات الضغط بالماضي (الخادم يقصّ أي لحظة بعد الوصول)
   const run = rows(await db.execute(sql`SELECT item, t0 FROM fq_runs WHERE id = ${runId}`))[0];
   const right = run.item.answerIdx, wrong = (right + 1) % 4, t0 = new Date(run.t0).getTime();
   await answer(A.playerId, { runId, choice: right, pressAt: t0 + 3000 });
