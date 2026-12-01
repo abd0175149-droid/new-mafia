@@ -99,6 +99,16 @@ export default function LaunchSound() {
     } catch { add('تعذّرت نغمة التجربة'); }
   };
 
+  // تسكير تصويت الجمهور على الكروت = إعلان الأعلى ⇒ صوت الفوز (التصويت لا يرفع seq، فله مراقبةٌ وحده)
+  const cvClosed = useRef<number | null | undefined>(undefined);
+  useEffect(() => {
+    const at = s?.cvote?.closedAt ?? null;
+    if (cvClosed.current === undefined || !armed) { cvClosed.current = at; return; }
+    if (at && at !== cvClosed.current && s?.stage === 'lineup' && Date.now() - at < 15_000 && c.sfx?.win) play(c.sfx.win, 'نتيجة التصويت');
+    cvClosed.current = at;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s?.cvote?.closedAt, armed]);
+
   // كلّ تغيير seq ⇒ جدولة مقاطع المرحلة (إلّا الرجوع)
   useEffect(() => {
     if (!s || !armed) return;

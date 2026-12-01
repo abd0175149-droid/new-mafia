@@ -11,7 +11,7 @@ import { authenticate, adminOnly, type JwtPayload } from '../middleware/auth.js'
 import { isStaffTokenRevoked } from '../middleware/token-revocation.js';
 import { authenticatePlayer } from '../middleware/player-auth.middleware.js';
 import { rateLimit } from '../middleware/rate-limit.js';
-import { publicState, staffState, control, vote, predict, predictAs, cardAsset, certBgAsset, artAsset, guess, sponsorLogo, audioFile, normPhone, touch, touchSound } from '../services/launch-show.service.js';
+import { publicState, staffState, control, vote, cardVote, predict, predictAs, cardAsset, certBgAsset, artAsset, guess, sponsorLogo, audioFile, normPhone, touch, touchSound } from '../services/launch-show.service.js';
 
 const router = Router();
 const noStore = (res: Response) => res.set('Cache-Control', 'no-store, max-age=0');
@@ -41,6 +41,15 @@ router.post('/poll', voteLimit, async (req: Request, res: Response) => {
   const deviceId = String(req.body?.deviceId || '');
   if (!DEVICE.test(deviceId)) return res.status(400).json({ error: 'جهاز غير معروف' });
   try { await vote(deviceId, String(req.body?.choice || '')); res.json({ success: true }); } catch (e) { fail(res, e); }
+});
+
+// تصويت الجمهور على الكروت الخمسة: صوتٌ لكلّ جهاز، يتغيّر ما دام مفتوحاً
+const cvoteLimit = rateLimit({ windowMs: 60_000, max: 900, keyPrefix: 'launch-cvote', identity: req => String(req.body?.deviceId || ''), identityMax: 20 });
+router.post('/cvote', cvoteLimit, async (req: Request, res: Response) => {
+  noStore(res);
+  const deviceId = String(req.body?.deviceId || '');
+  if (!DEVICE.test(deviceId)) return res.status(400).json({ error: 'جهاز غير معروف' });
+  try { res.json({ success: true, ...(await cardVote(deviceId, String(req.body?.key || ''))) }); } catch (e) { fail(res, e); }
 });
 
 const predictLimit = rateLimit({ windowMs: 60_000, max: 600, keyPrefix: 'launch-predict', identity: req => normPhone(req.body?.phone), identityMax: 8 });

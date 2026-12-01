@@ -88,6 +88,9 @@ export default function LaunchGuest() {
   const [gName, setGName] = useState('');
   const [gInput, setGInput] = useState('');
   useEffect(() => { setGuesses(load('launch_guesses', {})); try { setGName(localStorage.getItem('launch_name') || ''); } catch { /* */ } }, []);
+  // تصويت الكروت الخمسة: صوت هذا الجوّال (لهذه الجولة)
+  const [cv, setCv] = useState<{ run: string; key: string } | null>(null);
+  useEffect(() => { setCv(load('launch_cvote', null)); }, []);
   useEffect(() => {
     let q = new URLSearchParams(window.location.search).get('v');
     try { if (q) localStorage.setItem('launch_ph_v', q); else q = localStorage.getItem('launch_ph_v'); } catch { /* */ }
@@ -103,8 +106,8 @@ export default function LaunchGuest() {
     const run = s?.run; if (!run) return;
     let old: string | null = null; try { old = localStorage.getItem('launch_run'); } catch { /* */ }
     if (old === run) return;
-    try { localStorage.setItem('launch_run', run); localStorage.removeItem('launch_poll'); localStorage.removeItem('launch_predict'); } catch { /* */ }
-    setPoll(null); setPred(null); setDraft({}); setInput(''); setErr('');
+    try { localStorage.setItem('launch_run', run); localStorage.removeItem('launch_poll'); localStorage.removeItem('launch_predict'); localStorage.removeItem('launch_cvote'); } catch { /* */ }
+    setPoll(null); setPred(null); setDraft({}); setInput(''); setErr(''); setCv(null);
   }, [s?.run]);
   // الشاشة لا تنطفئ أثناء الليلة (حين يسمح المتصفّح)
   useEffect(() => {
@@ -150,6 +153,19 @@ export default function LaunchGuest() {
       if (!r.ok) throw new Error(b.error || 'ما وصل توقّعك، جرّب مرّة ثانية');
       const next = { ...guesses, [`${s.run}:${b.idx}`]: { id: b.id, value: b.value } }; setGuesses(next); save('launch_guesses', next); setGInput('');
     } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+  }
+
+  /** صوت على كرتٍ من الخمسة — يتغيّر بضغطة على غيره ما دام التصويت مفتوحاً */
+  async function castCard(key: string) {
+    if (!s?.cardVote?.open || busy) return;
+    const prev = cv; const next = { run: String(s.run || ''), key };
+    setCv(next); save('launch_cvote', next); setErr('');
+    try {
+      const r = await fetch(`${API}/api/launch-show/cvote`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceId: deviceId(), key }) });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(b.error || 'ما وصل صوتك، جرّب مرّة ثانية');
+      try { navigator.vibrate?.(30); } catch { /* */ }
+    } catch (x: any) { setCv(prev); save('launch_cvote', prev); setErr(x.message); }
   }
 
   async function vote(k: string) {
@@ -324,6 +340,31 @@ export default function LaunchGuest() {
       ), 'card');
     });
     if (s.stage === 'cards' && (s.cards || []).length < (s.cardsTotal || 5) && e > 0.5) typing = true;
+
+    // تصويت الجمهور على الكروت الخمسة: نجوى تسأل، والكروت أزرار. النسب تظهر بعد صوتك أو بعد التسكير
+    const v = s.cardVote;
+    if (st >= at('lineup') && v) {
+      const mine = cv && cv.run === s.run ? cv.key : null;
+      const showPct = !!mine || !v.open;
+      n('cvq', <>{v.question}<span className="sub">{v.open ? 'اختار شخصية وحدة. بتقدر تغيّر رأيك لحد ما يسكّر التصويت.' : 'انتهى التصويت. هاي النتيجة:'}</span></>);
+      n('cvl', (
+        <div className="cvl">
+          {(s.cards || []).map((c: Card) => {
+            const k = Number(v.counts?.[c.key] || 0); const pct = v.total ? Math.round((100 * k) / v.total) : 0;
+            const win = (v.top || []).includes(c.key);
+            return (
+              <button key={c.key} type="button" disabled={!v.open || busy} onClick={() => castCard(c.key)} className={`${mine === c.key ? 'mine' : ''}${win ? ' win' : ''}`} aria-pressed={mine === c.key}>
+                <img src={cardSrc(c.image)} alt="" />
+                <span className="nm"><b>{c.name}</b>{mine === c.key && <em>صوتك</em>}{win && <em className="w">الأعلى</em>}</span>
+                {showPct && <span className="bar"><i style={{ width: `${pct}%` }} /></span>}
+                {showPct && <span className="pc">{toAr(pct)}٪</span>}
+              </button>
+            );
+          })}
+          {showPct && <div className="tot">{toAr(v.total || 0)} {(v.total >= 3 && v.total <= 10) ? 'أصوات' : 'صوت'}</div>}
+        </div>
+      ), 'cv');
+    }
     if (st < at('draw')) return { m, typing };
 
     // سحب مسابقة إنستجرام (من خمّن اسم الموسم)
@@ -352,7 +393,7 @@ export default function LaunchGuest() {
     return { m, typing };
 
 
-  }, [s, now, e, st, poll, pred, draft, won, drawDone, storyOpen, guesses, g3]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [s, now, e, st, poll, pred, draft, won, drawDone, storyOpen, guesses, g3, cv, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const count = view.m.length + (view.typing ? 1 : 0);
   const toBottom = (smooth: boolean) => {
@@ -383,6 +424,7 @@ export default function LaunchGuest() {
 
   // ── أسفل الشاشة: أزرار ردّ جاهزة، أو خانة كتابة ──
   let composer: React.ReactNode = <div className="cmp-quiet">{s ? QUIET[s.stage] || 'تابع الشاشة' : ''}</div>;
+  if (s && s.stage === 'lineup' && s.cardVote?.open) composer = <div className="cmp-quiet">{cv && cv.run === s.run ? 'وصل صوتك ✓ — بتقدر تغيّره بضغطة على كرت ثاني' : 'صوّت: اضغط على الشخصية فوق'}</div>;
   if (s && st < at('break') && s.poll?.open && !poll) composer = <div className="qr-btns">{(s.poll.options || []).map((o: any) => <button key={o.key} type="button" onClick={() => vote(o.key)}>{o.label}</button>)}</div>;
   // توقّع الرقم: الاسم مرّة واحدة لمن ليس لاعباً مسجّلاً، ثمّ الرقم
   if (s && s.stage === 'stats' && s.guess?.open && !guesses[`${s.run}:${s.guess.idx}`]) {

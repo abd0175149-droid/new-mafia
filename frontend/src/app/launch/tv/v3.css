@@ -165,6 +165,27 @@
 .t3 .z-lineup .im{position:relative;aspect-ratio:848/1264;overflow:hidden;border-radius:.6vw;box-shadow:0 1.6vw 3.2vw rgba(0,0,0,.75),0 0 0 .14vw rgba(201,164,82,.6)}
 .t3 .z-lineup .im img{width:100%;height:100%;object-fit:cover;display:block}
 .t3 .z-lineup .nm{font:700 2vw/1.3 var(--amiri);color:var(--bone);margin-top:1.6vh;text-shadow:0 0 1vw #000}
+/* تصويت الجمهور على الكروت: السؤال مكان العنوان، الكروت أصغر قليلاً، وتحت كلّ كرت عمود الأصوات */
+.t3 .z-lineup.voting .ttl{font-size:3.5vw;max-width:86vw;text-align:center}
+.t3 .z-lineup.voting .cards5{margin-top:3.4vh}
+.t3 .z-lineup.voting .lc{width:13vw}
+.t3 .z-lineup .im{transition:transform .9s cubic-bezier(.23,1,.32,1),box-shadow .9s ease,opacity .9s ease,filter .9s ease}
+.t3 .z-lineup .nm{transition:opacity .9s ease,filter .9s ease}
+.t3 .z-lineup .vb{margin-top:1.1vh}
+.t3 .z-lineup .vb .tr{height:1.5vh;border-radius:1vh;background:rgba(12,10,9,.78);box-shadow:inset 0 0 0 .1vw rgba(201,164,82,.55);overflow:hidden}
+.t3 .z-lineup .vb .tr i{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(270deg,#7d5f24,var(--gold3));box-shadow:0 0 1vw rgba(233,200,115,.45);transition:width 1s cubic-bezier(.23,1,.32,1)}
+.t3 .z-lineup .vn{display:flex;align-items:baseline;justify-content:center;gap:.8vw;margin-top:.9vh}
+.t3 .z-lineup .vn b{font:700 2.5vw/1 var(--amiri);color:var(--gold3);text-shadow:0 0 1vw #000}
+.t3 .z-lineup .vn span{font:500 1.2vw/1 var(--sans);color:var(--cream);opacity:.8;text-shadow:0 0 .8vw #000}
+.t3 .z-lineup .vfoot{margin-top:3.4vh;font:500 1.7vw/1.3 var(--sans);color:var(--cream);text-shadow:0 0 1vw #000}
+.t3 .z-lineup .vfoot b{color:var(--gold3);font-weight:700}
+.t3 .z-lineup .lc.win .im{transform:translateY(-2.4vh) scale(1.07);box-shadow:0 2vw 4vw rgba(0,0,0,.8),0 0 0 .22vw var(--gold3),0 0 3.2vw rgba(233,200,115,.6)}
+.t3 .z-lineup .lc.win .nm{color:var(--gold3)}
+.t3 .z-lineup .lc.lose .im,.t3 .z-lineup .lc.lose .nm{opacity:.4;filter:grayscale(.75)}
+.t3 .z-lineup .vst{position:absolute;left:0;right:0;bottom:7%;display:flex;justify-content:center;pointer-events:none}
+.t3 .z-lineup .vstamp{display:flex;flex-direction:column;align-items:center;border:.22vw solid #D2AC55;outline:.1vw solid #D2AC55;outline-offset:.22vw;border-radius:.5vw;padding:.45vw 1.1vw;color:var(--gold3);background:rgba(16,13,10,.74);white-space:nowrap;animation:z-stamp .5s .6s cubic-bezier(.3,0,.2,1) both}
+.t3 .z-lineup .vstamp small{font:700 .7vw/1 var(--type);letter-spacing:.25vw}
+.t3 .z-lineup .vstamp b{font:700 1.9vw/1.15 var(--ruqaa)}
 
 /* السحب: ملفّ مكافأة */
 .t3 .z-reward{left:50%;top:15vh;width:46vw;margin-left:-23vw;padding:2.6vw 3vw 2.8vw}

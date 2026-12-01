@@ -35,8 +35,12 @@ interface Row {
   stage: Stage; seq: number; stage_at: string; card_index: number; poll_open: boolean;
   answer: string | null; winner: any; content: any; updated_at: string; last_action: string | null; run_id: string | null;
   extra: { certs?: Cert[]; pool?: string[]; guessOn?: number[]; revealed?: Record<string, number>; winners?: Record<string, GuessWinner>;
-    champSkip?: number[]; champNames?: Record<string, string>; pause?: Pause } | null;
+    champSkip?: number[]; champNames?: Record<string, string>; pause?: Pause; cvote?: CVote } | null;
 }
+/** تصويت الجمهور على الكروت الخمسة (طلب المالك 2026-12-01): السؤال، مفتوح أم لا، ومتى سُكّر (لحظة إعلان النتيجة).
+ *  يُكتب بلا رفع seq: الشاشة لا تعيد رسم الكروت، والأعمدة تتحرّك مع العدّ فقط */
+type CVote = { open: boolean; q: string; at: number | null; closedAt: number | null };
+const CVOTE_Q = 'مين أكثر شخصية حبّيتها؟';
 /** pos: مركز صاحب الشهادة في ترتيب الموسم (الشهادات مرتّبة به)؛ pids: حسابه (أو حساباهما لشهادةٍ مشتركة) */
 type Cert = { name: string; nick: string; proof: string; noLabel?: boolean; pos?: number | null; pids?: number[] };
 /** إيقافٌ مؤقّت لضغطةٍ واحدة (seq): at = متى أُوقف (بساعة السيرفر) أو null وهو يعمل، total = مجموع ما توقّف قبل ذلك.
@@ -77,6 +81,10 @@ export async function ensureLaunchTables(db: any) {
     value BIGINT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE (stat_idx, device_id)
   )`);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS launch_guesses_player ON launch_guesses (stat_idx, player_id) WHERE player_id IS NOT NULL`);
+  // صوتٌ واحد لكلّ جهاز على الكروت الخمسة (يتغيّر ما دام التصويت مفتوحاً)
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS launch_card_votes (
+    device_id VARCHAR(64) PRIMARY KEY, card_key VARCHAR(40) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`);
   await db.execute(sql`CREATE TABLE IF NOT EXISTS launch_predictions (
     id SERIAL PRIMARY KEY, phone VARCHAR(20) NOT NULL UNIQUE, name VARCHAR(80) NOT NULL, choice VARCHAR(24) NOT NULL,
     device_id VARCHAR(64), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -93,12 +101,13 @@ async function load(fresh = false): Promise<Row> {
 }
 
 async function counts() {
-  const db = getDB(); if (!db) return { poll: {}, predictions: 0, byChoice: {} as Record<string, number> };
+  const db = getDB(); if (!db) return { poll: {}, predictions: 0, byChoice: {} as Record<string, number>, cvote: {} as Record<string, number> };
   const poll = rows(await db.execute(sql`SELECT choice, count(*)::int n FROM launch_poll_votes GROUP BY choice`));
   const pred = rows(await db.execute(sql`SELECT choice, count(*)::int n FROM launch_predictions GROUP BY choice`));
+  const cv = rows(await db.execute(sql`SELECT card_key, count(*)::int n FROM launch_card_votes GROUP BY card_key`));
   const byChoice: Record<string, number> = {}; let total = 0;
   for (const p of pred) { byChoice[p.choice] = p.n; total += p.n; }
-  return { poll: Object.fromEntries(poll.map((p: any) => [p.choice, p.n])), predictions: total, byChoice };
+  return { poll: Object.fromEntries(poll.map((p: any) => [p.choice, p.n])), predictions: total, byChoice, cvote: Object.fromEntries(cv.map((p: any) => [p.card_key, p.n])) as Record<string, number> };
 }
 let countCache: { at: number; v: Awaited<ReturnType<typeof counts>> } | null = null;
 async function cachedCounts() {
@@ -108,6 +117,17 @@ async function cachedCounts() {
 }
 
 const cardsOf = (c: any): any[] => Array.isArray(c?.cards) ? c.cards : [];
+/** حالة تصويت الكروت كما تراها الشاشات والجوّالات: مفتوح فقط وقت «الكروت معاً»، والعدّ لكلّ كرت، والأعلى بعد التسكير */
+function cvoteView(r: Row, counts: Record<string, number>) {
+  const v = r.extra?.cvote; if (!v) return null;
+  const keys = cardsOf(r.content).map((x: any) => String(x.key));
+  const c: Record<string, number> = {}; let total = 0;
+  for (const k of keys) { c[k] = Number(counts[k] || 0); total += c[k]; }
+  const open = !!v.open && r.stage === 'lineup';
+  const closed = !open && (v.closedAt != null || v.at != null);
+  const max = Math.max(0, ...Object.values(c));
+  return { open, closed, question: v.q || CVOTE_Q, openedAt: v.at, closedAt: v.closedAt, counts: c, total, top: closed && max > 0 ? keys.filter(k => c[k] === max) : [] };
+}
 const certsOf = (r: Row): Cert[] => (Array.isArray(r.extra?.certs) ? r.extra!.certs! : []);
 const poolOf = (r: Row): string[] => (Array.isArray(r.extra?.pool) ? r.extra!.pool! : []);
 const guessOn = (r: Row): number[] => (Array.isArray(r.extra?.guessOn) ? r.extra!.guessOn! : []);
@@ -292,6 +312,8 @@ export async function publicState(previewKey?: string, opts: { admin?: boolean }
     out.cardsTotal = cardsOf(c).length;
     out.clipAt = r.stage === 'cards' ? clipAt(r, r.card_index === -1 ? c.cardsIntro?.audio : cardsOf(c)[r.card_index]?.audio) : null;
   }
+  // تصويت الجمهور على الكروت الخمسة: بعد كشفها كلّها
+  if (st >= rank('lineup')) { const cv = cvoteView(r, k.cvote || {}); if (cv) out.cardVote = cv; }
   if (st >= rank('draw')) {
     out.draw = { title: c.draw?.title || null, prize: c.draw?.prize || null, count: poolOf(r).length };
     if (r.winner) { out.winner = { name: r.winner.name, at: r.winner.at }; out.drawNames = r.winner.pool || []; }
@@ -317,6 +339,7 @@ export async function staffState() {
     certs: certsOf(r), pool: poolOf(r), certBg: !!certBgFile(),
     pause: pauseOf(r), champPool: await champPool(r), champs: (await champsOf(r)).map((x, i) => PUBLIC_CHAMP(x, i + 1)),
     guessOn: guessOn(r), revealed: r.extra?.revealed || {}, winners: r.extra?.winners || {},
+    cvote: cvoteView(r, k.cvote || {}),
     guess: r.stage === 'stats' && guessOn(r).includes(Math.max(0, r.card_index))
       ? { idx: Math.max(0, r.card_index), open: guessOpenNow(r), revealedAt: revealedAt(r, Math.max(0, r.card_index)), openedAt: new Date(r.stage_at).getTime(), ...(await guessBoard(r, Math.max(0, r.card_index))) }
       : null,
@@ -465,6 +488,25 @@ export async function control(action: string, body: any) {
       await write({ stage: prev, card_index: ci, winner: rank(prev) < rank('draw') ? null : r.winner }, true, 'back');
       break;
     }
+    case 'cvote': {   // افتح/سكّر تصويت الجمهور على الكروت (والسؤال معه). التسكير = لحظة إعلان الأعلى
+      const open = !!body?.open; const cur = r.extra?.cvote;
+      const q = String(body?.question ?? cur?.q ?? '').trim().replace(/\s+/g, ' ').slice(0, 90) || CVOTE_Q;
+      if (open && r.stage !== 'lineup') throw new Error('التصويت على الكروت وقت «الكروت معاً» بس');
+      const next: CVote = open
+        ? { open: true, q, at: cur?.open ? cur.at : Date.now(), closedAt: null }
+        : { open: false, q, at: cur?.at ?? null, closedAt: cur?.open ? Date.now() : (cur?.closedAt ?? null) };
+      await writeExtra({ ...(r.extra || {}), cvote: next });
+      countCache = null;
+      break;
+    }
+    case 'cvote_clear': {   // امسح أصوات الكروت (للتجربة) وارجع لما قبل التصويت
+      const db = getDB(); if (!db) throw new Error('قاعدة البيانات غير متّصلة');
+      await db.execute(sql`DELETE FROM launch_card_votes`);
+      const { cvote: _drop, ...rest } = r.extra || {};
+      await writeExtra(rest);
+      countCache = null;
+      break;
+    }
     case 'replay': await write({}, true, 'replay'); break;   // يعيد مقطع المرحلة الحاليّة وتوقيتها على كلّ الشاشات
     case 'poll': await write({ poll_open: !!body?.open }, false); break;
     case 'draw': {
@@ -483,7 +525,9 @@ export async function control(action: string, body: any) {
       const db = getDB(); if (!db) throw new Error('قاعدة البيانات غير متّصلة');
       if (body?.wipe) {
         await db.execute(sql`DELETE FROM launch_poll_votes`); await db.execute(sql`DELETE FROM launch_predictions`); await db.execute(sql`DELETE FROM launch_guesses`);
-        await writeExtra({ ...(r.extra || {}), revealed: {}, winners: {} });
+        await db.execute(sql`DELETE FROM launch_card_votes`);
+        const { cvote: _drop, ...rest } = r.extra || {};
+        await writeExtra({ ...rest, revealed: {}, winners: {} });
         await db.execute(sql`UPDATE launch_show SET run_id = substr(md5(random()::text), 1, 12) WHERE id = 1`);
       }
       await write({ stage: 'idle', card_index: -1, poll_open: false, answer: null, winner: null }, true, 'reset');
@@ -537,6 +581,18 @@ export async function vote(deviceId: string, choice: string) {
   await db.execute(sql`INSERT INTO launch_poll_votes (device_id, choice) VALUES (${deviceId}, ${choice})
     ON CONFLICT (device_id) DO UPDATE SET choice = EXCLUDED.choice, created_at = now()`);
   countCache = null;
+}
+
+/** صوت جهازٍ على كرتٍ من الخمسة — يتغيّر ما دام التصويت مفتوحاً */
+export async function cardVote(deviceId: string, key: string) {
+  const r = await load();
+  if (r.stage !== 'lineup' || !r.extra?.cvote?.open) throw Object.assign(new Error('التصويت مسكّر'), { status: 409 });
+  if (!cardsOf(r.content).some((x: any) => String(x.key) === key)) throw Object.assign(new Error('كرت غير معروف'), { status: 400 });
+  const db = getDB(); if (!db) throw new Error('قاعدة البيانات غير متّصلة');
+  await db.execute(sql`INSERT INTO launch_card_votes (device_id, card_key) VALUES (${deviceId}, ${key})
+    ON CONFLICT (device_id) DO UPDATE SET card_key = EXCLUDED.card_key, created_at = now()`);
+  countCache = null;
+  return { key };
 }
 
 export async function predict(input: { name: any; phone: any; choice: any; deviceId?: any }) {

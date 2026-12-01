@@ -498,22 +498,42 @@ function Cards({ s, e, now, serverNow }: { s: any; e: number; now: number; serve
   );
 }
 
-// ── الكروت الخمسة معاً ──
+// ── الكروت الخمسة معاً — ومعها تصويت الجمهور: السؤال مكان العنوان، وتحت كلّ كرت عمودٌ يتحرّك مع الأصوات،
+//    وعند التسكير يرتفع الأعلى بختمٍ ويخفت الباقي ──
+const votesAr = (n: number) => (n >= 3 && n <= 10 ? 'أصوات' : 'صوت');
 function Lineup({ s }: { s: any }) {
   const cards: Card[] = s.cards || [];
+  const v = s.cardVote || null;
+  const total = Number(v?.total || 0);
+  const top: string[] = v?.top || [];
+  const stamp = !v ? '' : /أقوى/.test(v.question) ? 'الأقوى' : /فايد|مفيد|أفيد/.test(v.question) ? 'الأفيد' : 'الأكثر حبّاً';
   return (
     <>
       <div className="z-top"><Club small /></div>
-      <div className="z-lineup">
-        <div className="ttl"><KT text="الكروت الخمسة" d={0.2} /></div>
+      <div className={`z-lineup${v ? ' voting' : ''}${v?.closed ? ' closed' : ''}`}>
+        <div className="ttl" key={v ? 'q:' + v.question : 'ttl'}><KT text={v ? v.question : 'الكروت الخمسة'} d={0.2} /></div>
         <div className="cards5">
-          {cards.map((c, i) => (
-            <div className="lc" key={c.key} style={{ animationDelay: `${0.4 + i * 0.15}s` }}>
-              <div className="im"><img src={cardSrc(c.image)} alt={c.name} /><i className="glint" style={{ animationDelay: `${1.8 + i * 0.2}s` }} /></div>
-              <div className="nm">{c.name}</div>
-            </div>
-          ))}
+          {cards.map((c, i) => {
+            const n = Number(v?.counts?.[c.key] || 0); const pct = total ? (100 * n) / total : 0;
+            const win = top.includes(c.key);
+            return (
+              <div className={`lc${win ? ' win' : ''}${v?.closed && !win ? ' lose' : ''}`} key={c.key} style={{ animationDelay: `${0.4 + i * 0.15}s` }}>
+                <div className="im">
+                  <img src={cardSrc(c.image)} alt={c.name} /><i className="glint" style={{ animationDelay: `${1.8 + i * 0.2}s` }} />
+                  {win && <div className="vst"><div className="vstamp"><small>VOTE</small><b>{stamp}</b></div></div>}
+                </div>
+                <div className="nm">{c.name}</div>
+                {v && <div className="vb">
+                  <div className="tr"><i style={{ width: `${pct}%` }} /></div>
+                  <div className="vn"><b>{toAr(Math.round(pct))}٪</b><span>{toAr(n)} {votesAr(n)}</span></div>
+                </div>}
+              </div>
+            );
+          })}
         </div>
+        {v && <div className="vfoot">{v.open
+          ? <>صوّت من جوّالك — <b>{toAr(total)}</b> {votesAr(total)} حتّى الآن</>
+          : <>انتهى التصويت — <b>{toAr(total)}</b> {votesAr(total)}</>}</div>}
       </div>
     </>
   );

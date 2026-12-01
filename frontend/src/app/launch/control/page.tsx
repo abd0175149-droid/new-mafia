@@ -63,6 +63,37 @@ function Preview({ s }: { s: any }) {
 }
 
 /** لعبة «توقّع الرقم»: أيّ الأرقام يتوقّعها الجمهور، ولوحة الأقرب والأسرع، واختيار الفائز */
+/** تصويت الجمهور على الكروت الخمسة: السؤال (جاهز أو مكتوب)، فتح وتسكير، والعدّ الحيّ */
+const CVOTE_QS = ['مين أكثر شخصية حبّيتها؟', 'مين أقوى كرت برأيك؟', 'مين الكرت الأكثر فايدة؟'];
+function CVotePanel({ s, busy, send, twice, armed, q, setQ }: { s: any; busy: boolean; send: (a: string, x?: any) => void; twice: (k: string, run: () => void) => void; armed: string | null; q: string; setQ: (x: string) => void }) {
+  const v = s.cvote; const cards: any[] = s.content?.cards || [];
+  useEffect(() => { if (v?.question) setQ(v.question); }, [v?.question]); // eslint-disable-line react-hooks/exhaustive-deps
+  const canOpen = s.stage === 'lineup';
+  const total = Number(v?.total || 0);
+  return (
+    <div className="panel">
+      <div className="pt">تصويت الجمهور على الكروت{v?.open ? ': مفتوح الآن' : v?.closed ? ': انتهى' : ''}</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {CVOTE_QS.map(x => <button key={x} type="button" className={`b ${q === x ? 'on' : ''}`} style={{ flex: '1 1 auto' }} disabled={busy}
+          onClick={() => { setQ(x); if (v?.open) send('cvote', { open: true, question: x }); }}>{x}</button>)}
+      </div>
+      <input className="ta" dir="auto" value={q} onChange={ev => setQ(ev.target.value)} maxLength={90} placeholder="أو اكتب سؤالك" style={{ marginTop: 8 }} />
+      {v?.open && q.trim() !== v.question && q.trim().length >= 3 && <button type="button" className="b" disabled={busy} onClick={() => send('cvote', { open: true, question: q })}>غيّر السؤال على الشاشة</button>}
+      {!canOpen && <div className="stat">بيفتح لما تكون الكروت الخمسة معاً على الشاشة.</div>}
+      {canOpen && (v?.open
+        ? <button type="button" className="b on" disabled={busy} onClick={() => twice('cv-close', () => send('cvote', { open: false }))}>{armed === 'cv-close' ? 'اضغط للتأكيد' : 'سكّر التصويت وأعلن النتيجة'}</button>
+        : <button type="button" className="b" disabled={busy || q.trim().length < 3} onClick={() => send('cvote', { open: true, question: q })}>{v?.closed ? 'افتح التصويت مرّة ثانية' : 'افتح التصويت (الشاشة والجوّالات)'}</button>)}
+      {v && (
+        <div className="stat">
+          {cards.map((c: any) => { const n = Number(v.counts?.[c.key] || 0); return <div key={c.key}>{c.name}: <b>{toAr(n)}</b>{total ? ` (${toAr(Math.round((100 * n) / total))}٪)` : ''}{(v.top || []).includes(c.key) ? ' ← الأعلى' : ''}</div>; })}
+          <div>المجموع: <b>{toAr(total)}</b></div>
+        </div>
+      )}
+      {v && !v.open && <button type="button" className="b" disabled={busy} onClick={() => twice('cv-clear', () => send('cvote_clear'))}>{armed === 'cv-clear' ? 'اضغط للتأكيد: بيمسح كل الأصوات' : 'امسح الأصوات (للتجربة)'}</button>}
+    </div>
+  );
+}
+
 function GuessPanel({ s, busy, send, twice, armed }: { s: any; busy: boolean; send: (a: string, x?: any) => void; twice: (k: string, run: () => void) => void; armed: string | null }) {
   const items: any[] = s.content?.stats?.items || [];
   const on: number[] = s.guessOn || []; const rev = s.revealed || {}; const g = s.guess;
@@ -206,6 +237,7 @@ export default function LaunchControl() {
   const holdT = useRef<any>(null);
   const [restart, setRestart] = useState(false);
   const [poolTxt, setPoolTxt] = useState<string | null>(null);
+  const [cvQ, setCvQ] = useState<string>(CVOTE_QS[0]);   // سؤال تصويت الكروت (اللوحة والزرّ الكبير)
   useEffect(() => () => { clearTimeout(armT.current); clearInterval(holdT.current); }, []);
 
   async function send(action: string, extra: any = {}) {
@@ -266,7 +298,16 @@ export default function LaunchControl() {
     case 'sponsors': next = { key: 'break', label: 'اكسر الختم', run: () => send('goto', { stage: 'break' }), confirm: true }; break;
     case 'break': next = { key: 'cards', label: 'ابدأ كشف الكروت', run: () => send('card_next') }; break;
     case 'cards': { const i = s.cardIndex + 1; next = i < cards.length ? { key: 'c' + i, label: `اكشف: ${cards[i]?.name || `الكرت ${toAr(i + 1)}`}`, run: () => send('card_next') } : { key: 'lu', label: 'اعرض الكروت معاً', run: () => send('card_next') }; break; }
-    case 'lineup': next = { key: 'dr', label: pool.length ? `اسحب فائز إنستجرام (بين ${toAr(pool.length)})` : 'الصق قائمة المشاركين أوّلاً (تحت)', run: () => send('draw'), confirm: true }; break;
+    case 'lineup': {
+      // الكروت معاً: تصويت الجمهور أوّلاً (افتح ⟵ سكّر وأعلن)، ثمّ سحب إنستجرام
+      const v = s.cvote;
+      next = !v
+        ? { key: 'cvo', label: `افتح تصويت الجمهور: «${cvQ.trim() || CVOTE_QS[0]}» (السؤال بتغيّره تحت)`, run: () => send('cvote', { open: true, question: cvQ.trim() || CVOTE_QS[0] }) }
+        : v.open
+          ? { key: 'cvc', label: `سكّر التصويت وأعلن النتيجة (${toAr(v.total || 0)} صوت)`, run: () => send('cvote', { open: false }), confirm: true }
+          : { key: 'dr', label: pool.length ? `اسحب فائز إنستجرام (بين ${toAr(pool.length)})` : 'الصق قائمة المشاركين أوّلاً (تحت)', run: () => send('draw'), confirm: true };
+      break;
+    }
     case 'draw': next = { key: 'bingo', label: 'انتقل للبنغو (الشاشات والجوّالات)', run: () => send('goto', { stage: 'bingo' }), confirm: true }; break;
     case 'bingo': next = { key: 'end', label: 'اختم الليلة', run: () => send('goto', { stage: 'end' }) }; break;
   }
@@ -344,6 +385,10 @@ export default function LaunchControl() {
           <button type="button" className={`b ${s.pollOpen ? 'on' : ''}`} disabled={busy} onClick={() => send('poll', { open: !s.pollOpen })}>{s.pollOpen ? 'أغلق التصويت' : 'افتح التصويت'}</button>
           <div className="stat">{(c.poll?.options || []).map((o: any) => `${o.label}: ${toAr(k.poll?.[o.key] || 0)}`).join('، ')}</div>
         </div>
+      )}
+      {['cards', 'lineup', 'draw'].includes(s.stage) && <CVotePanel s={s} busy={busy} send={send} twice={twice} armed={armed} q={cvQ} setQ={setCvQ} />}
+      {s.stage === 'lineup' && !s.cvote && (
+        <div className="panel"><button type="button" className="b" disabled={busy} onClick={() => twice('skip-cv', () => send('draw'))}>{armed === 'skip-cv' ? 'اضغط للتأكيد' : 'بدون تصويت: اسحب فائز إنستجرام مباشرة'}</button></div>
       )}
       {['idle', 'countdown', 'club', 'stats'].includes(s.stage) && <GuessPanel s={s} busy={busy} send={send} twice={twice} armed={armed} />}
       {['idle', 'countdown', 'club', 'stats', 'champs'].includes(s.stage) && <ChampSheet s={s} busy={busy} send={send} />}
