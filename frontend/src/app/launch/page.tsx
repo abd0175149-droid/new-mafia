@@ -346,7 +346,7 @@ export default function LaunchGuest() {
     } else n('dr', s.draw?.title || 'سحب مسابقة اسم الموسم… عينك على الشاشة.');
     if (!g3 && drawDone && s.winner?.name) {
       n('win', <>الفائز: <b>{s.winner.name}</b>{s.draw?.prize ? <span className="sub">{s.draw.prize}</span> : null}</>, 'gold');
-    } else if (s.stage === 'draw') typing = true;
+    } else if (!g3 && s.stage === 'draw') typing = true;
     if (st >= at('bingo') && s.bingo?.player) n('bingo', <>البنغو بدأ! <a className="ch-go" href={s.bingo.player}>افتح كرت البنغو</a></>, 'gold');
     if (st >= at('end') && s.end?.text) n('end', s.end.text);
     return { m, typing };
