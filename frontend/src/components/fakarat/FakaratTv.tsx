@@ -40,6 +40,10 @@ export default function FakaratTv({ iv, now, names }: { iv: Interlude; now: numb
       <div className="isub">{iv.type === 'karaoke' ? 'على المسرح 🎤' : 'المبارزة لـ٣ نقاط'}</div></div>;
   }
 
+  // الكاريوكي بعد ما يسكّر التقييم: نتيجة القاعة (مش الكلمات من جديد)
+  if (iv.type === 'karaoke' && iv.stage === 'reveal') return <div className="ilz"><div className="ik">نتيجة التقييم · {iv.item.title}</div><div className="who">{iv.people[0]}</div>
+    <div className="meter">★ {iv.ratings.avg.toFixed(1)}</div><div className="isub">{AR(iv.ratings.n)} تقييم من القاعة</div></div>;
+
   if (iv.stage === 'live' || iv.stage === 'reveal') {
     const showRing = iv.stage === 'live' && iv.mode === 'app' && !!iv.item.options && !waitStart;
     return <div className="ilz">

@@ -34,7 +34,7 @@ export default function BingoSoundPage() {
   useEffect(() => {
     if (!snd || !on) return;
     const p = prev.current;
-    if (!iv) { if (p.id) snd.stop(); prev.current = { id: null, stage: '', score: 0, tick: -1 }; return; }
+    if (!iv) { if (p.id) { snd.stop(); setSt({ t: 'ساكت — رجعنا لسحب الأرقام', k: '' }); } prev.current = { id: null, stage: '', score: 0, tick: -1 }; return; }
     const changed = iv.id !== p.id || iv.stage !== p.stage;
     const score = (iv.score?.[0] || 0) + (iv.score?.[1] || 0);
     if (changed && iv.preload) snd.prefetch(abs(iv.preload)); // جاهز قبل «ابدأ»
@@ -44,7 +44,7 @@ export default function BingoSoundPage() {
       if (iv.stage === 'title') { snd.stop(); snd.fx.sting(); }
       else if (iv.stage === 'spun') snd.fx.spin();
       else if (iv.stage === 'live') {
-        if (iv.audio) snd.clip(abs(iv.audio.url), iv.type === 'karaoke' ? `كاريوكي «${iv.item.title}»` : TYPE_LABEL[iv.type], iv.audio.at, iv.audio.offset, serverNow);
+        if (iv.audio) snd.clip(abs(iv.audio.url), iv.type === 'karaoke' ? `كاريوكي «${iv.item.title}»` : TYPE_LABEL[iv.type], iv.audio.at, iv.audio.offset, serverNow, iv.type === 'karaoke');
         else if (iv.type !== 'karaoke') snd.fx.think();
       } else if (iv.stage === 'rating') { snd.stop(); snd.fx.think(); }
       else if (iv.stage === 'reveal') { if (iv.audio) snd.clip(abs(iv.audio.url), `الجواب: «${name}»`, iv.audio.at, 0, serverNow); else { snd.stop(); snd.fx.chime(); } }

@@ -20,14 +20,16 @@ export function createSnd(status: SndStatus) {
     return cache[url];
   }
   function stop() { cur.forEach(n => { try { n.stop(); } catch { } }); cur = []; if (bed) { try { bed.disconnect(); } catch { } bed = null; } }
-  /** يشغّل ملفاً عند لحظة بساعة الخادم (atMs) من موضع offset، ولو تأخّرنا يدخل من مكانه الصحيح */
-  async function clip(url: string, label: string, atMs: number | null, offset: number, serverNow: () => number) {
+  /** يشغّل ملفاً عند لحظة بساعة الخادم (atMs) من موضع offset.
+   *  sync (الكاريوكي: الكلمات على الشاشة ماشية بالوقت): لو تأخّرنا يدخل من مكانه الصحيح.
+   *  بدونه (مقاطع التخمين والجواب، ثواني قليلة): لو تأخّر التحميل بينسمع كامل من أوّله بدل ما ينحذف. */
+  async function clip(url: string, label: string, atMs: number | null, offset: number, serverNow: () => number, sync = false) {
     if (!ensure()) return; stop(); status('بحمّل ' + label + '…');
     const my = {}; cur.push(my);
     try {
       const b = await buf(url); if (!cur.includes(my)) return;
       const wait = atMs ? atMs - serverNow() : 0;
-      const late = wait < 0 ? -wait / 1000 : 0;
+      const late = sync && wait < 0 ? -wait / 1000 : 0;
       const from = offset + late; if (from >= b.duration - 0.2) { status('خلص: ' + label); return; }
       const src = ctx!.createBufferSource(); src.buffer = b; src.connect(master!);
       src.start(ctx!.currentTime + Math.max(0, wait / 1000), from);
