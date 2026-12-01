@@ -421,3 +421,5 @@
 .cvl button.mine{border-color:var(--gold2);background:rgba(201,162,74,.17)}
 .cvl button.win{border-color:var(--gold2);box-shadow:0 0 14px rgba(231,205,134,.35)}
 .cvl .tot{font:500 12.5px/1 var(--text);color:var(--muted);text-align:center;margin-top:2px}
+.cvl button.np{grid-template-rows:auto}
+.cvl button.np img{grid-row:1}

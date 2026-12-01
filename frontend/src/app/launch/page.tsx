@@ -51,7 +51,7 @@ const first = (n: string) => String(n || '').trim().split(/\s+/)[0] || '';
 const QUIET: Record<string, string> = {
   idle: 'انتظر كسر الختم… عينك على الشاشة', countdown: 'انتظر كسر الختم… عينك على الشاشة',
   club: 'عينك على الشاشة', stats: 'أرقام موسم العنقاء… على الشاشة', champs: 'تتويج أبطال الموسم… على الشاشة', certs: 'الشهادات تُوزَّع… يمكن اسمك الجاي',
-  break: 'نجوى تحكي… تابع الشاشة', cards: 'الكروت تنكشف… تابع الشاشة', lineup: 'الكروت تنكشف… تابع الشاشة',
+  break: 'نجوى تحكي… تابع الشاشة', cards: 'الكروت تنكشف… تابع الشاشة', lineup: 'الكروت الخمسة على الشاشة… تابعها',
   draw: 'السحب الآن… عينك على الشاشة', bingo: 'البنغو بدأ', end: 'شكراً إنّك كنت معنا الليلة',
 };
 
@@ -353,7 +353,7 @@ export default function LaunchGuest() {
             const k = Number(v.counts?.[c.key] || 0); const pct = v.total ? Math.round((100 * k) / v.total) : 0;
             const win = (v.top || []).includes(c.key);
             return (
-              <button key={c.key} type="button" disabled={!v.open || busy} onClick={() => castCard(c.key)} className={`${mine === c.key ? 'mine' : ''}${win ? ' win' : ''}`} aria-pressed={mine === c.key}>
+              <button key={c.key} type="button" disabled={!v.open || busy} onClick={() => castCard(c.key)} className={`${mine === c.key ? 'mine' : ''}${win ? ' win' : ''}${showPct ? '' : ' np'}`} aria-pressed={mine === c.key}>
                 <img src={cardSrc(c.image)} alt="" />
                 <span className="nm"><b>{c.name}</b>{mine === c.key && <em>صوتك</em>}{win && <em className="w">الأعلى</em>}</span>
                 {showPct && <span className="bar"><i style={{ width: `${pct}%` }} /></span>}

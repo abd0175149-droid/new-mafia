@@ -182,7 +182,9 @@
 .t3 .z-lineup .lc.win .im{transform:translateY(-2.4vh) scale(1.07);box-shadow:0 2vw 4vw rgba(0,0,0,.8),0 0 0 .22vw var(--gold3),0 0 3.2vw rgba(233,200,115,.6)}
 .t3 .z-lineup .lc.win .nm{color:var(--gold3)}
 .t3 .z-lineup .lc.lose .im,.t3 .z-lineup .lc.lose .nm{opacity:.4;filter:grayscale(.75)}
-.t3 .z-lineup .vst{position:absolute;left:0;right:0;bottom:7%;display:flex;justify-content:center;pointer-events:none}
+.t3 .z-lineup .lc.win .im{overflow:visible}
+.t3 .z-lineup .lc.win .im img{border-radius:.6vw}
+.t3 .z-lineup .vst{position:absolute;left:-2vw;top:-2.6vh;pointer-events:none;z-index:2}
 .t3 .z-lineup .vstamp{display:flex;flex-direction:column;align-items:center;border:.22vw solid #D2AC55;outline:.1vw solid #D2AC55;outline-offset:.22vw;border-radius:.5vw;padding:.45vw 1.1vw;color:var(--gold3);background:rgba(16,13,10,.74);white-space:nowrap;animation:z-stamp .5s .6s cubic-bezier(.3,0,.2,1) both}
 .t3 .z-lineup .vstamp small{font:700 .7vw/1 var(--type);letter-spacing:.25vw}
 .t3 .z-lineup .vstamp b{font:700 1.9vw/1.15 var(--ruqaa)}
