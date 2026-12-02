@@ -38,6 +38,8 @@ export function useLaunch<T = any>(pollMs = 800, staff = false, role?: 'tv' | 'g
       });
       const t1 = Date.now();
       if (r.status === 401 || r.status === 403) { setError('auth'); return; }
+      // 🏁 انتهت ليلة الإطلاق: الضيف يعود لرئيسيّة التطبيق، والتلفاز للصفحة الأولى
+      if (r.status === 410 && !staff) { window.location.replace(role === 'guest' ? '/player/home' : '/'); return; }
       const b = await r.json();
       if (!r.ok) throw new Error(b?.error || 'تعذّر الاتّصال');
       const rtt = t1 - t0;

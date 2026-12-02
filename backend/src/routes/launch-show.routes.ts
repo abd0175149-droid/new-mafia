@@ -11,7 +11,7 @@ import { authenticate, adminOnly, type JwtPayload } from '../middleware/auth.js'
 import { isStaffTokenRevoked } from '../middleware/token-revocation.js';
 import { authenticatePlayer } from '../middleware/player-auth.middleware.js';
 import { rateLimit } from '../middleware/rate-limit.js';
-import { publicState, staffState, control, vote, cardVote, predict, predictAs, cardAsset, certBgAsset, artAsset, guess, sponsorLogo, audioFile, normPhone, touch, touchSound } from '../services/launch-show.service.js';
+import { publicState, launchRetired, staffState, control, vote, cardVote, predict, predictAs, cardAsset, certBgAsset, artAsset, guess, sponsorLogo, audioFile, normPhone, touch, touchSound } from '../services/launch-show.service.js';
 
 const router = Router();
 const noStore = (res: Response) => res.set('Cache-Control', 'no-store, max-age=0');
@@ -30,8 +30,12 @@ function isAdminReq(req: Request): boolean {
 
 router.get('/state', async (req: Request, res: Response) => {
   noStore(res);
-  touch(String(req.query.r || ''), String(req.query.c || ''));
-  try { res.json(await publicState(String(req.query.k || ''), { admin: isAdminReq(req) })); } catch (e) { fail(res, e); }
+  try {
+    // 🏁 بعد ليلة الإطلاق: لا عرض عامّ — الصفحات تحوّل زوّارها، وباب التطبيق (الويب وأندرويد) يختفي لأنّ الطلب لم ينجح
+    if (await launchRetired(String(req.query.k || ''))) return res.status(410).json({ retired: true, error: 'انتهت ليلة الإطلاق' });
+    touch(String(req.query.r || ''), String(req.query.c || ''));
+    res.json(await publicState(String(req.query.k || ''), { admin: isAdminReq(req) }));
+  } catch (e) { fail(res, e); }
 });
 
 // قاعةٌ كاملة على شبكة واحدة: حدّ العنوان واسع، والضيق على الجهاز أو الرقم

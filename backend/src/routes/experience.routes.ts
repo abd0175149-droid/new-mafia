@@ -120,6 +120,9 @@ router.post('/campaigns/:id/send', authenticate, adminOnly, async (req: Request,
     }
 
     if (req.body?.confirm !== true) return res.status(400).json({ error: 'يلزم التأكيد' });
+    // 🎯 الحملة الموجّهة (لها جمهور) لا تُرسَل لكلّ اللاعبين أبداً — إرسالها عبر /outreach لجمهورها وحده
+    const tg: any = await db.execute(sql`SELECT audience IS NOT NULL AS t FROM experience_campaigns WHERE id = ${id}`);
+    if ((tg?.rows ?? tg ?? [])[0]?.t) return res.status(400).json({ code: 'TARGETED', error: 'هذه حملةٌ موجّهة لجمهورٍ محدّد وأُرسلت له عبر واتساب — لا تُرسَل لكلّ اللاعبين' });
     if (c.sentAt && req.body?.force !== true) {
       return res.status(409).json({ code: 'ALREADY_SENT', error: 'أُرسل إشعار هذه الحملة من قبل', sentAt: c.sentAt, sentCount: c.sentCount });
     }

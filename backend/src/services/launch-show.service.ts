@@ -238,6 +238,16 @@ function revealedCards(r: Row): number {
 const ENTRY_BEFORE = 12 * 3600_000;
 const ENTRY_AFTER = 6 * 3600_000;
 
+/** 🏁 انتهت ليلة الإطلاق: مرّت نافذة الدخول (٦ ساعات بعد الكسر). الصفحات العامّة تتوقّف والتطبيق يخفي بابها.
+ *  إطلاقٌ قادم بموعد كسرٍ جديد يعيدها تلقائيّاً، ومفتاح المعاينة يبقى يفتحها للتجربة. */
+export async function launchRetired(previewKey = ''): Promise<boolean> {
+  const r = await load();
+  const c = r.content || {};
+  const breakAt = c.breakAt ? new Date(c.breakAt).getTime() : 0;
+  if (!breakAt || Date.now() <= breakAt + ENTRY_AFTER) return false;
+  return !(c.previewKey && previewKey === c.previewKey);
+}
+
 /** ما يراه العموم (التلفاز والهاتف): مقتطعٌ حسب المرحلة */
 export async function publicState(previewKey?: string, opts: { admin?: boolean } = {}) {
   const r = await load();
