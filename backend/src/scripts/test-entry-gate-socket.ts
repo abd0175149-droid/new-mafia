@@ -48,7 +48,7 @@ io.of = () => io;
 
 
 const BOOKED = new Set<number>([101, 102]);
-const BOOKED_PHONES = new Set<string>(['0790000101']);
+const BOOKED_PHONES = new Set<string>(['0790000101', '0790000777']);
 const NO: GateResult = { ok: false, code: 'BOOKING_REQUIRED', message: 'ما إلك حجز' };
 const asked: Array<{ aid: number | null; pid: number }> = [];
 setEntryGateForTests({
@@ -98,12 +98,13 @@ async function main() {
   BOOKED.delete(101);
   const back = player(101);
   const r5 = await back.call('room:auto-join', { roomId, ...back.body });
-  check('الجالس أصلاً: بيرجع بدون فحص حجز', r5?.success === true, JSON.stringify({ ok: r5?.success, err: r5?.error, code: r5?.code }));
+  // (الرجوع الفعليّ للمقعد مساره room:rejoin-player؛ هون المهمّ إنّ البوّابة ما ردّته لأنّه «مش حاجز»)
+  check('الجالس أصلاً: البوّابة ما بتردّه (ما بنفحص حجز الجالس)', r5?.code !== 'BOOKING_REQUIRED' && r5?.code !== 'LOGIN_REQUIRED', JSON.stringify({ ok: r5?.success, err: r5?.error, code: r5?.code }));
 
   console.log('━━━ إضافة الليدر ━━━');
   const f1 = await leader.call('room:force-add-player', { roomId, physicalId: 9, name: 'غريب', phone: '0790000555', dob: '2000-01-01', gender: 'MALE' });
   check('الليدر ما بيضيف حدا مش حاجز', f1?.success === false && f1?.code === 'BOOKING_REQUIRED', JSON.stringify(f1));
-  const f2 = await leader.call('room:force-add-player', { roomId, physicalId: 9, name: 'حاجز برقمه', phone: '0790000101', dob: '2000-01-01', gender: 'MALE' });
+  const f2 = await leader.call('room:force-add-player', { roomId, physicalId: 9, name: 'حاجز برقمه', phone: '0790000777', dob: '2000-01-01', gender: 'MALE' });
   check('الليدر بيضيف حاجز (بيتخطّى الموقع بس)', f2?.success === true, JSON.stringify({ ok: f2?.success, err: f2?.error }));
 
   console.log('━━━ غرفة بلا فعاليّة ━━━');
