@@ -42,19 +42,7 @@ router.post('/:id', authenticatePlayer, async (req: Request, res: Response) => {
     if (!v.ok) return res.status(400).json({ error: v.error });
     const { created } = await X.saveResponse(c, me, v.answers!, String(req.body?.source || 'link'));
     // ⚠️ رأيٌ منخفض أو «موقفٌ ضايقه» — يصل الأدمن فوراً (مرّةً عند أوّل إرسال، لا مع كلّ تعديل)
-    try {
-      const a = v.answers!;
-      const low = Number.isInteger(a.overall) && a.overall <= 2;
-      if (created && (low || a.concerns)) {
-        const { sendPushToAdmins } = await import('../services/fcm.service.js');
-        const who = String((req as any).playerAccount?.name || `#${me}`);
-        void sendPushToAdmins(
-          low ? `⚠️ تقييمٌ منخفض (${a.overall}/5) — ${who}` : `📝 ملاحظةٌ حسّاسة — ${who}`,
-          String(a.concerns || a.improve || '').slice(0, 160) || 'افتح النتائج',
-          'experience_alert', { url: `/admin/experience?c=${c.id}` },
-        );
-      }
-    } catch { /* غير حاجب */ }
+    await X.alertAdminsOnResponse(c, String((req as any).playerAccount?.name || `#${me}`), v.answers!, created);
     res.json({ success: true, created });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

@@ -138,4 +138,43 @@ router.post('/campaigns/:id/send', authenticate, adminOnly, async (req: Request,
   }
 });
 
+/**
+ * 🎯 الحملة الموجّهة عبر واتساب (audience + wa_body): POST /campaigns/:id/outreach
+ *   { test: { phone } } — النسختان (ميتا إن كانت نافذته مفتوحة، ورقم الأعمال) والتذكير إلى هاتفٍ واحد
+ *   { confirm: true }   — للجمهور كلّه (مرّةً واحدة)
+ * الطلب علمٌ يلتقطه مؤقّت الخادم خلال ٣٠ ثانية؛ GET /campaigns/:id/outreach حالته ونتائجه.
+ */
+router.post('/campaigns/:id/outreach', authenticate, adminOnly, async (req: Request, res: Response) => {
+  try {
+    const db = getDB(); if (!db) return res.status(503).json({ error: 'DB unavailable' });
+    const id = parseInt(req.params.id);
+    const [c] = ((await db.execute(sql`SELECT id, audience, wa_body, wa_sent_at FROM experience_campaigns WHERE id = ${id}`)) as any)?.rows ?? [];
+    if (!c) return res.status(404).json({ error: 'الحملة غير موجودة' });
+    if (!c.audience || !c.wa_body) return res.status(400).json({ error: 'الحملة بلا جمهور أو بلا نصّ واتساب' });
+    if (req.body?.test) {
+      const phone = String(req.body.test.phone || '').trim();
+      if (!phone) return res.status(400).json({ error: 'رقم التجربة مطلوب' });
+      await db.execute(sql`UPDATE experience_campaigns SET wa_test_phone = ${phone.slice(0, 20)}, wa_test_requested_at = NOW() WHERE id = ${id}`);
+      await logAction(req, 'rest:experience-outreach-test', `تجربة رسالة حملة #${id} إلى ${phone}`, { id });
+      return res.json({ success: true, test: true });
+    }
+    if (req.body?.confirm !== true) return res.status(400).json({ error: 'يلزم التأكيد' });
+    if (c.wa_sent_at) return res.status(409).json({ code: 'ALREADY_SENT', error: 'أُرسلت هذه الحملة من قبل' });
+    await db.execute(sql`UPDATE experience_campaigns SET wa_send_requested_at = NOW() WHERE id = ${id} AND wa_sent_at IS NULL`);
+    await logAction(req, 'rest:experience-outreach-send', `إرسال حملة #${id} لجمهورها عبر واتساب`, { id });
+    res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.get('/campaigns/:id/outreach', authenticate, managerOrAbove, async (req: Request, res: Response) => {
+  try {
+    const { outreachStatus } = await import('../services/experience-outreach.service.js');
+    res.json({ success: true, ...(await outreachStatus(parseInt(req.params.id))) });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 export default router;

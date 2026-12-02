@@ -112,6 +112,36 @@ export async function ensureExperienceTables(): Promise<void> {
     first_via VARCHAR(10),
     PRIMARY KEY (campaign_id, player_id)
   )`);
+  // 🎯 حملةٌ لجمهورٍ محدّد تصله برسالة واتساب برابطٍ شخصيّ (2026-12-02 — تقييم ليلة البنجو):
+  //    audience = {"bingoGameId": N} · wa_body/wa_reminder_body بـ{الاسم} · التذكير بعد remind_after_hours لمن لم يقيّم.
+  //    الطلبات (تجربة/إرسال) أعلامٌ هنا يلتقطها مؤقّت الخادم (experience-outreach.service) — مصدرٌ واحد للإرسال.
+  await db.execute(sql`ALTER TABLE experience_campaigns
+    ADD COLUMN IF NOT EXISTS audience JSONB,
+    ADD COLUMN IF NOT EXISTS wa_body TEXT,
+    ADD COLUMN IF NOT EXISTS wa_button VARCHAR(20),
+    ADD COLUMN IF NOT EXISTS wa_reminder_body TEXT,
+    ADD COLUMN IF NOT EXISTS remind_after_hours INTEGER,
+    ADD COLUMN IF NOT EXISTS wa_test_phone VARCHAR(20),
+    ADD COLUMN IF NOT EXISTS wa_test_requested_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS wa_send_requested_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS wa_sent_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS remind_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS reminded_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS outreach_log JSONB`);
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS experience_recipients (
+    campaign_id INTEGER NOT NULL REFERENCES experience_campaigns(id) ON DELETE CASCADE,
+    player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    phone VARCHAR(20),
+    channel VARCHAR(8),
+    message_id INTEGER,
+    sent_at TIMESTAMPTZ,
+    error TEXT,
+    reminder_channel VARCHAR(8),
+    reminder_message_id INTEGER,
+    reminded_at TIMESTAMPTZ,
+    reminder_error TEXT,
+    PRIMARY KEY (campaign_id, player_id)
+  )`);
   // الحملةُ الأولى برسالة المالك — مسوّدة: تُفتح عند إرسال إشعارها من اللوحة
   const any = rowsOf(await db.execute(sql`SELECT 1 FROM experience_campaigns LIMIT 1`));
   if (!any.length) {
@@ -161,7 +191,8 @@ export async function playerCampaign(id: number | null): Promise<ExpCampaign | n
     const c = await getCampaign(id);
     return c && c.status !== 'draft' ? c : null;
   }
-  const [r] = rowsOf(await db.execute(sql`SELECT * FROM experience_campaigns WHERE status = 'open' ORDER BY id DESC LIMIT 1`));
+  // 🎯 الحملة الموجّهة لجمهورٍ (audience) لا تظهر لغيره كـ«أحدث مفتوحة» — تصل أصحابها برابطها
+  const [r] = rowsOf(await db.execute(sql`SELECT * FROM experience_campaigns WHERE status = 'open' AND audience IS NULL ORDER BY id DESC LIMIT 1`));
   return r ? mapCampaign(r) : null;
 }
 
@@ -286,7 +317,7 @@ export async function saveResponse(c: ExpCampaign, playerId: number, answers: Re
   const overall = Number.isInteger(answers.overall) ? answers.overall : null;
   const nps = Number.isInteger(answers.nps) ? answers.nps : null;
   const allowContact = answers.contact === 'نعم' ? true : answers.contact === 'لا' ? false : null;
-  const src = ['push', 'inbox', 'home', 'link', 'app', 'web'].includes(source) ? source : 'link';
+  const src = ['push', 'inbox', 'home', 'link', 'app', 'web', 'wa'].includes(source) ? source : 'link';
   const [r] = rowsOf(await db.execute(sql`
     INSERT INTO experience_responses (campaign_id, player_id, answers, overall, nps, allow_contact, source)
     VALUES (${c.id}, ${playerId}, ${JSON.stringify(answers)}::jsonb, ${overall}, ${nps}, ${allowContact}, ${src})
@@ -294,6 +325,20 @@ export async function saveResponse(c: ExpCampaign, playerId: number, answers: Re
       allow_contact = EXCLUDED.allow_contact, updated_at = NOW()
     RETURNING (xmax = 0) AS created`));
   return { created: !!r?.created };
+}
+
+/** ⚠️ رأيٌ منخفض أو «موقفٌ ضايقه» — يصل الأدمن فوراً (مرّةً عند أوّل إرسال، لا مع كلّ تعديل). غير حاجب. */
+export async function alertAdminsOnResponse(c: ExpCampaign, who: string, answers: Record<string, any>, created: boolean): Promise<void> {
+  try {
+    const low = Number.isInteger(answers.overall) && answers.overall <= 2;
+    if (!created || !(low || answers.concerns)) return;
+    const { sendPushToAdmins } = await import('./fcm.service.js');
+    void sendPushToAdmins(
+      low ? `⚠️ تقييمٌ منخفض (${answers.overall}/5) — ${who}` : `📝 ملاحظةٌ حسّاسة — ${who}`,
+      String(answers.concerns || answers.improve || '').slice(0, 160) || 'افتح النتائج',
+      'experience_alert', { url: `/admin/experience?c=${c.id}` },
+    );
+  } catch { /* غير حاجب */ }
 }
 
 // ══════════════════════════════════════════════════════

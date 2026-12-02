@@ -43,6 +43,7 @@ import playerFeedbackRoutes from './routes/player-feedback.routes.js';
 import feedbackAnalyticsRoutes from './routes/feedback-analytics.routes.js';
 import experienceRoutes from './routes/experience.routes.js';
 import playerExperienceRoutes from './routes/player-experience.routes.js';
+import experienceLinkRoutes from './routes/experience-link.routes.js';
 import dashboardRoutes from './routes/dashboard.routes.js';
 import soundsRoutes from './routes/sounds.routes.js';
 import reportsRoutes from './routes/reports.routes.js';
@@ -227,6 +228,7 @@ app.use('/api/player-feedback', playerFeedbackRoutes);
 app.use('/api/feedback', feedbackAnalyticsRoutes);
 app.use('/api/experience', experienceRoutes);                 // 🌟 «رأيك بتجربتك» — إدارة الحملات والنتائج
 app.use('/api/player-experience', playerExperienceRoutes);    // 🌟 صفحة اللاعب
+app.use('/api/experience-link', experienceLinkRoutes);       // 🔗 التقييم برابطٍ شخصيّ بلا دخول (من واتساب)
 app.use('/api/sounds', soundsRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/print-layouts', printLayoutRoutes);
@@ -2812,6 +2814,9 @@ async function main() {
     startWebOutbox();
     const { startLineRosterSync } = await import('./services/wa-transport/line-roster.js');
     startLineRosterSync();
+    // 🎯 حملات «رأيك» الموجّهة عبر واتساب: التجربة والإرسال والتذكير (أعلامٌ في القاعدة)
+    const { startExperienceOutreach } = await import('./services/experience-outreach.service.js');
+    startExperienceOutreach();
     void startWebHealth().then(async () => {
       const { catchUpWeb } = await import('./services/wa-transport/web.history.js');
       await catchUpWeb().catch((e: any) => console.warn('⚠️ WA web catch-up:', e?.message));

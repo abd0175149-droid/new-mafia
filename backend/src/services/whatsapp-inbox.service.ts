@@ -846,8 +846,10 @@ export interface SendMessageInput {
   lane?: Lane;
   /** ترتيبٌ داخل المسار في طابور الجلسة (أصغر = أسبق). إشعار الإلغاء يسبق البثّ */
   priority?: number;
-  /** 🧪 يُجبر الخروج من رقم الأعمال (اختبار البثّ قبل اعتماده) — لا موجّه ولا بديل ميتا */
-  forceChannel?: 'web';
+  /** 🧪 'web' يُجبر الخروج من رقم الأعمال (اختبار البثّ قبل اعتماده) — لا موجّه ولا بديل ميتا.
+   *  'cloud' يُجبر رقم ميتا ما دامت نافذته مفتوحة (بهامش ١٠ دقائق) وإلّا يرمي WINDOW_EXPIRED — يتجاوز
+   *  منعَ الوضع لميتا في غير الردود (طلب المالك 2026-12-02: من نافذته مفتوحة على ميتا يصله منها). */
+  forceChannel?: 'web' | 'cloud';
   /** يُدمج في `payload` المحفوظ: اسم الموظّف ونصّه قبل الصياغة — كان الاسم
    *  يُمرَّر ولا يُخزَّن، فلا يُعرف لاحقاً مَن كتب الردّ إلّا برقمٍ في عمود. */
   meta?: Record<string, any>;
@@ -896,7 +898,9 @@ export async function sendMessage(input: SendMessageInput) {
   const lane = laneFor(input);
   const pick: ReturnType<typeof pickChannel> = input.forceChannel === 'web'
     ? (isWebReady() ? { channel: 'web' } : { channel: null, code: 'CHANNEL_UNAVAILABLE', reason: 'رقم الأعمال غير متّصل الآن' })
-    : pickChannel(conv, lane);
+    : input.forceChannel === 'cloud'
+      ? (cloudConfigured() && cloudWindowOpen(conv, 10 * 60e3) ? { channel: 'cloud' } : { channel: null, code: 'WINDOW_EXPIRED', reason: 'نافذة ميتا مغلقة مع هذا الرقم' })
+      : pickChannel(conv, lane);
   if (!pick.channel) throw codeErr(pick.code || 'WINDOW_EXPIRED', pick.reason || 'لا قناة متاحة');
   const channel: Channel = pick.channel;
 
