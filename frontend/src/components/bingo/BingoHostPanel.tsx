@@ -7,6 +7,7 @@ import { api, AR, LET, PRIZE_ICON, serverNow, syncClock, roughClock, monoNow } f
 import { NearList, TieDecision, Consolation, NightsPicker, StageEditor, type NearRow } from './BingoHostExtras';
 import './bingo-host.css';
 import FakaratHost from '../fakarat/FakaratHost';
+import { useInterludeSound } from '../fakarat/useInterludeSound';
 
 type HS = any;
 const sec = (title: string, body: React.ReactNode, tone = '', aside?: React.ReactNode) => (
@@ -45,7 +46,7 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
   const [gid, setGid] = useState<number | null>(gameId ?? null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [sheet, setSheet] = useState<'' | 'tools' | 'stages' | 'nights'>('');
+  const [sheet, setSheet] = useState<'' | 'tools' | 'stages' | 'nights' | 'sound'>('');
   const [gift, setGift] = useState<number | null>(null);
   const [fqOpen, setFqOpen] = useState(false);
   const [, tick] = useState(0);
@@ -65,6 +66,15 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
     pull(); const h = setInterval(pull, 800); const t = setInterval(() => tick(x => x + 1), 250);
     return () => { clearInterval(h); clearInterval(t); };
   }, [pull]);
+
+  // 🔊 صوت الفقرات من جوّال الليدر (إذا اختاره مصدراً). أوّل ضغطة على أيّ زرّ بتفتح الصوت.
+  const so = st?.game?.sound;
+  const leaderSnd = useInterludeSound(st?.interlude ?? null, so?.src === 'leader');
+  const soundAct = async (extra: any) => {
+    if (!st?.game) return;
+    try { const r: any = await api('/host/action', { as: 'staff', body: { gameId: st.game.id, action: 'sound', ...extra } }); setSt(r.state); }
+    catch (e: any) { setErr(e?.message || 'تعذّر'); }
+  };
 
   const act = async (action: string, extra: any = {}): Promise<boolean> => {
     if (!st?.game || busy) return false;
@@ -213,12 +223,24 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
         {(h.winners || []).some((w: any) => w.kind === 'win') && <Consolation players={h.players || []} near={[]} prizes={h.prizes || []} given={[]} preset={gift} busy={busy} act={act} winners={new Set()} />}</>;
   }
 
+  const sSrc = so?.src === 'leader' ? 'leader' : 'tv';
+  const sOk = sSrc === 'leader' ? leaderSnd.ready : !!so?.tvReady;
+  const sNote = sSrc === 'leader'
+    ? (leaderSnd.ready ? 'الصوت مفتوح على جوالك' : 'الصوت مقفول على جوالك: اضغط «افتح الصوت على جوالي»')
+    : so?.tvReady ? 'شاشة الصوت متّصلة وصوتها مفتوح'
+      : so?.tvSeen ? 'شاشة الصوت متّصلة بس صوتها مقفول: اضغط على الشاشة مرّة بالماوس'
+        : 'ما في شاشة صوت: افتح شاشة العرض على اللابتوب الموصول بالسمّاعات، واضغط فيها «🔊 الصوت من هاي الشاشة»';
+
   return <div className="bnhost">
-    <div dir="rtl" className={`${embedded ? 'relative h-full min-h-[600px]' : 'fixed inset-0'} z-[30] bg-[#050505] text-[#efe8da] flex ${g.theme === 'launch' ? 'lk-tue' : ''}`} style={{ fontFamily: 'Tajawal, system-ui, sans-serif' }}>
+    <div dir="rtl" className={`${embedded ? 'relative h-full min-h-[600px]' : 'fixed inset-0'} z-[30] bg-[#050505] text-[#efe8da] flex ${g.theme === 'launch' ? 'lk-tue' : ''}`} style={{ fontFamily: 'Tajawal, system-ui, sans-serif' }}
+      onClickCapture={() => { if (sSrc === 'leader' && !leaderSnd.ready) leaderSnd.unlock(); }}>
       <div className="relative flex-1 flex flex-col min-w-0">
         <header className="flex items-center gap-2 px-3 pb-2.5 bg-[#0b0a08] border-b border-[#2a241c]" style={{ paddingTop: 10 }}>
           <div className="flex-1 min-w-0"><b className="block truncate text-[20px] leading-tight text-[#C5A059]" style={{ fontFamily: 'Amiri, serif' }}>{title}</b><small className="block truncate text-[12.5px] text-[#9a8f7e]">{meta}</small></div>
           {g.isTest && <span className="rounded-xl border px-2 py-0.5 text-[12px] font-bold text-[#E39A5B] border-[#5a3a1c]">تجربة</span>}
+          {g.status !== 'ended' && <button type="button" aria-label="صوت الفقرات" onClick={() => setSheet('sound')}
+            className={`rounded-xl border px-2 py-0.5 text-[13px] font-bold ${sOk ? 'text-[#9fd39a] border-[#2c4a2a]' : 'text-[#E39A5B] border-[#5a3a1c]'}`}>
+            🔊 {sSrc === 'leader' ? 'جوالي' : 'الشاشة'}{sOk ? '' : ' ⚠️'}</button>}
           <span className="rounded-xl border px-2 py-0.5 text-[13px] font-bold tabular-nums text-[#9a8f7e] border-[#2a241c]">👥 {st.joined}</span>
         </header>
         <main className="cockpit-body flex-1 overflow-y-auto px-3 pt-2.5 pb-4 flex flex-col gap-2.5 w-full max-w-[720px] mx-auto">
@@ -241,13 +263,32 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
           ? <StageEditor key={`${g.id}-${g.stageIdx}`} gameId={g.id} status={g.status} stageIdx={g.stageIdx} prizes={h.prizes || []} onClose={() => { setSheet(''); pull(); }} />
           : <NightsPicker onOpen={id => { setSheet(''); setSt(null); setGid(id); }} />}</div></section></div>}
       {(fqOpen || st.interlude) && g.status !== 'ended' && <FakaratHost gameId={g.id} onClose={() => setFqOpen(false)} />}
+      {sheet === 'sound' && <div className="lk-sheet"><div className="bk" onClick={() => setSheet('')} /><section role="dialog" aria-modal="true">
+        <div className="hd"><h4>🔊 صوت الفقرات</h4><button type="button" className="x" aria-label="إغلاق" onClick={() => setSheet('')}>✕</button></div>
+        <div className="bd">
+          <p className="lk-hint">من وين يطلع صوت الفقرات (المقاطع والمؤثّرات)؟ بتقدر تغيّره بأيّ وقت.</p>
+          <div className="lk-seg" role="radiogroup" aria-label="مصدر الصوت">
+            <button type="button" className={sSrc === 'tv' ? 'on' : ''} aria-pressed={sSrc === 'tv'} onClick={() => sSrc !== 'tv' && soundAct({ src: 'tv' })}>شاشة العرض<small>اللابتوب الموصول بالسمّاعات</small></button>
+            <button type="button" className={sSrc === 'leader' ? 'on' : ''} aria-pressed={sSrc === 'leader'} onClick={() => { leaderSnd.unlock(); if (sSrc !== 'leader') soundAct({ src: 'leader' }); }}>جوالي<small>سمّاعته أو البلوتوث الموصول</small></button>
+          </div>
+          <p className="lk-hint" role="status" style={{ color: sOk ? '#9fd39a' : '#E39A5B' }}>{sOk ? '✓ ' : '⚠️ '}{sNote}</p>
+          {sSrc === 'leader' && <>
+            {!leaderSnd.ready && <button type="button" className="lk-btn" onClick={() => leaderSnd.unlock()}>افتح الصوت على جوالي</button>}
+            <p className="lk-hint">خلّي هالصفحة مفتوحة وقدّامك، والجوال مش مقفول الشاشة. على الآيفون الصوت بيطلع حتّى لو زرّ الصامت مفعّل. الآن: {leaderSnd.status.t}</p>
+          </>}
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className="lk-btn line" onClick={() => (sSrc === 'leader' ? leaderSnd.test() : soundAct({ cmd: 'test' }))}>جرّب الصوت</button>
+            <button type="button" className="lk-btn line" onClick={() => (sSrc === 'leader' ? leaderSnd.stop() : soundAct({ cmd: 'hush' }))}>أسكت الصوت الآن</button>
+          </div>
+          {sSrc === 'tv' && <p className="lk-hint">«جرّب الصوت» بيطلّع نغمة من شاشة الصوت نفسها، فبتعرف إنها شغّالة قبل الفقرة.</p>}
+        </div></section></div>}
       {sheet === 'tools' && <div className="lk-sheet"><div className="bk" onClick={() => setSheet('')} /><section role="dialog" aria-modal="true">
         <div className="hd"><h4>أدوات الليدر</h4><button type="button" className="x" aria-label="إغلاق" onClick={() => setSheet('')}>✕</button></div>
         <div className="bd">
           {g.status !== 'ended' && <button type="button" className="lk-btn line" onClick={() => setSheet('stages')}>المراحل والجوائز<small style={{ display: 'block', fontSize: 11.5, fontWeight: 500 }}>عدّل ما لم يبدأ وأضف مراحل</small></button>}
           <button type="button" className="lk-btn" onClick={() => setSheet('nights')}>الليالي ونوعها</button>
           <div className="lk-kv"><span>شاشة القاعة</span><b dir="ltr">/bingo/tv</b></div>
-          <div className="lk-kv"><span>لابتوب الصوت (الفقرات)</span><b dir="ltr">/bingo/sound</b></div>
+          {g.status !== 'ended' && <button type="button" className="lk-btn line" onClick={() => setSheet('sound')}>🔊 صوت الفقرات<small style={{ display: 'block', fontSize: 11.5, fontWeight: 500 }}>من شاشة العرض أو من جوالك</small></button>}
           <div className="lk-kv"><span>رابط اللاعبين</span><b dir="ltr">/bingo</b></div>
           {g.status !== 'ended' && <><p className="lk-hint" style={{ marginTop: 4 }}>الخطِر بضغطة مطوّلة:</p>
             <Hold label="اضغط مطوّلاً: أنهِ البنجو الآن" onDone={() => act('end')} />

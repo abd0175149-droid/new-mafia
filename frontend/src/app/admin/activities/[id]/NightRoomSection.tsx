@@ -67,7 +67,6 @@ export default function NightRoomSection({ activityId, showMafiaRooms = true }: 
           {gid ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <Link className="wa-btn primary" href={`/bingo/host?game=${gid}`} target="_blank">ادخل غرفة البنجو (جوّال الليدر)</Link>
             <Link className="wa-btn" href={`/bingo/tv?game=${gid}`} target="_blank">شاشة القاعة</Link>
-            <Link className="wa-btn" href="/launch/sound" target="_blank">لابتوب الصوت</Link>
             {st === 'setup' && <button type="button" className="wa-btn" disabled={busy} onClick={() => setKind('mafia')}>رجّعها مافيا</button>}
           </div> : <button type="button" className="wa-btn primary" disabled={busy} onClick={() => setKind('bingo')}>جهّز لعبة البنجو</button>}
           {gid && <div className="dash-sw-more" style={{ margin: 0 }}>لعبة <N>#{gid}</N>{game ? <> · <N>{game.stages?.length || 0}</N> مراحل</> : null}</div>}

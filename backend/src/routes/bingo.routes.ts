@@ -13,7 +13,7 @@ import { authenticatePlayer, verifyPlayerToken } from '../middleware/player-auth
 import { rateLimit } from '../middleware/rate-limit.js';
 import { getDB } from '../config/db.js';
 import {
-  BINGO_FLAG, BingoError, bingoAccess, liveState, meState, join, claim, pickOffer, hostAction, hostState, currentGameId,
+  BINGO_FLAG, BingoError, bingoAccess, liveState, soundBeat, claimTvSound, meState, join, claim, pickOffer, hostAction, hostState, currentGameId,
   gameForPlayer, hostNights, setupNight, unsetNight,
   listGames, gameDetail, createGame, updateGame, deleteGame, listPrizes, savePrize, myVouchers, findVoucher, redeemVoucher,
   type HostAction,
@@ -37,7 +37,22 @@ router.get('/time', (_req: Request, res: Response) => { noStore(res); res.json({
 const liveLimit = rateLimit({ windowMs: 60_000, max: 6000, keyPrefix: 'bingo-live' });
 router.get('/live', liveLimit, async (req: Request, res: Response) => {
   noStore(res);
-  try { res.json(await liveState(gid(req.query.game))); } catch (e) { fail(res, e); }
+  try {
+    const g = gid(req.query.game);
+    // 🔊 شاشة الصوت بتبلّغ مع سؤالها: لعبتها (sg — الشاشة ممكن تكون بلا ?game) وجهازها (sd) وهل صوتها مفعّل (sa=1)
+    const sg = gid(req.query.sg) || g;
+    if (sg && typeof req.query.sd === 'string') soundBeat(sg, req.query.sd, req.query.sa === '1');
+    res.json(await liveState(g));
+  } catch (e) { fail(res, e); }
+});
+
+// 🔊 شاشة عرض بتصير مصدر صوت الفقرات (ضغطة على زرّ الصوت فيها). الليدر بيشوف من واجهته أيّ شاشة جاهزة.
+const tvSoundLimit = rateLimit({ windowMs: 60_000, max: 30, keyPrefix: 'bingo-tv-sound' });
+router.post('/tv-sound', tvSoundLimit, async (req: Request, res: Response) => {
+  noStore(res);
+  const g = gid(req.body?.gameId);
+  if (!g) return res.status(400).json({ error: 'اللعبة غير محدّدة' });
+  try { res.json(await claimTvSound(g, String(req.body?.dev || ''))); } catch (e) { fail(res, e); }
 });
 
 /** هل يرى هذا اللاعب البنجو؟ (رمز اللاعب اختياريّ هنا) */
@@ -118,7 +133,7 @@ router.get('/host/state', authenticate, leaderOrAbove, async (req: Request, res:
   if (!id) return res.json({ success: true, game: null });
   try { res.json({ success: true, ...(await hostState(id)) }); } catch (e) { fail(res, e); }
 });
-const ACTIONS: HostAction[] = ['open', 'deal', 'start', 'draw', 'auto', 'next', 'end', 'reset', 'unlock', 'decide', 'console'];
+const ACTIONS: HostAction[] = ['open', 'deal', 'start', 'draw', 'auto', 'next', 'end', 'reset', 'unlock', 'decide', 'console', 'sound'];
 router.post('/host/action', authenticate, leaderOrAbove, async (req: Request, res: Response) => {
   noStore(res);
   const id = gid(req.body?.gameId);

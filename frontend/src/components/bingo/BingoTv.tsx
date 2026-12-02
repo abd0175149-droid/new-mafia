@@ -1,5 +1,7 @@
 'use client';
-// 📺 شاشة القاعة للبنجو — لوحة ١٩٢٠×١٠٨٠ تُصغَّر لتملأ مكانها. صامتة، بلا لمس، تُقرأ من آخر القاعة.
+// 📺 شاشة القاعة للبنجو — لوحة ١٩٢٠×١٠٨٠ تُصغَّر لتملأ مكانها. بلا لمس، تُقرأ من آخر القاعة.
+// • 🔊 صوت الفقرات (قرار المالك 2026-12-02): إذا الليدر اختار «شاشة العرض»، الشاشة اللي انضغط عليها زرّ الصوت هي مصدره
+//   (اللابتوب الموصول بالسمّاعات). باقي الشاشات صامتة. المتصفّح بيطلب ضغطة وحدة بالماوس لفتح الصوت.
 // • تصميمها المعتمد في المحاكاة: ألوان شاشة العرض الحاليّة (أسود، ذهبيّ، أقواس حمراء، شعار النادي)،
 //   ونسخة ليلة الإطلاق (theme=launch) على ألوان «المسرح الأسود».
 // • تُستعمل وحدها في /bingo/tv، أو تُركَّب داخل شاشات ليلة الإطلاق: <BingoTv fill="parent" />
@@ -7,10 +9,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useBingoLive } from './useBingoLive';
-import { LET, PATTERN_ICON, PATTERN_HINT, PRIZE_ICON, serverNow, type LiveState, type LiveStage, type LiveWinner } from './bingo-client';
+import { API, LET, PATTERN_ICON, PATTERN_HINT, PRIZE_ICON, serverNow, type LiveState, type LiveStage, type LiveWinner } from './bingo-client';
 import './bingo-tv.css';
 import FakaratTv from '../fakarat/FakaratTv';
 import { TYPE_LABEL } from '../fakarat/fakarat-client';
+import { useInterludeSound } from '../fakarat/useInterludeSound';
+
+/** رقم ثابت لهالشاشة (يميّزها لمّا تصير مصدر الصوت) */
+function tvDev() {
+  const gen = () => 'tv-' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+  try { let d = localStorage.getItem('bingo_tv_dev'); if (!d || !/^[\w-]{8,64}$/.test(d)) { d = gen(); localStorage.setItem('bingo_tv_dev', d); } return d; } catch { return gen(); }
+}
 
 const W = 1920, H = 1080;
 
@@ -182,13 +191,32 @@ function Won({ s, shown, live }: { s: LiveState; shown: number[]; live: (x?: Rea
 }
 
 export default function BingoTv({ gameId, fill = 'window', joinPath = '/bingo' }: { gameId?: number | null; fill?: 'window' | 'parent'; joinPath?: string }) {
-  const { s, now, shown } = useBingoLive(gameId);
+  const [dev] = useState(() => (typeof window === 'undefined' ? '' : tvDev()));
+  const soundRef = useRef<{ gid: number; mine: boolean; ready: boolean } | null>(null);
+  // شاشة الصوت بتبلّغ مع كلّ سؤال: لعبتها وجهازها وهل صوتها مفتوح (الليدر بيشوف الحالة)
+  const { s, now, shown } = useBingoLive(gameId, { interludeFast: true, query: () => { const x = soundRef.current; return x?.mine ? `sg=${x.gid}&sd=${dev}&sa=${x.ready ? 1 : 0}` : ''; } });
+  const so = s?.game?.sound;
+  const mine = !!s?.game && so?.src === 'tv' && so.dev === dev;
+  const snd = useInterludeSound(s?.interlude ?? null, mine, so?.cmd);
+  soundRef.current = s?.game ? { gid: s.game.id, mine, ready: snd.ready } : null;
+  const open = !!s?.game && s.game.status !== 'ended';
+  // زرّ الصوت: على شاشة الصوت لو صوتها مقفول، وعلى غيرها لو ما في شاشة صوت جاهزة
+  const pill = open && so?.src === 'tv' ? (mine ? (!snd.ready ? 'unlock' : '') : (!so?.tvReady ? 'claim' : '')) : '';
+  const [claiming, setClaiming] = useState(false);
+  const claimSound = async () => {
+    snd.unlock(); // من الضغطة نفسها
+    if (mine || !s?.game) return;
+    setClaiming(true);
+    try { await fetch(`${API}/api/bingo/tv-sound`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gameId: s.game.id, dev }) }); } catch { /* السؤال الجاي بيبيّن */ }
+    setClaiming(false);
+  };
   const wrap = useRef<HTMLDivElement>(null);
   const k = useFit(wrap);
   const joinUrl = useMemo(() => (typeof window !== 'undefined' ? window.location.origin : '') + joinPath, [joinPath]);
   const drawn = shown.map(d => d.n);
   const tue = s?.game?.theme === 'launch';
-  return <div ref={wrap} className="bntv" style={{ position: fill === 'window' ? 'fixed' : 'absolute', inset: 0, background: '#000', overflow: 'hidden' }}>
+  return <div ref={wrap} className="bntv" style={{ position: fill === 'window' ? 'fixed' : 'absolute', inset: 0, background: '#000', overflow: 'hidden' }}
+    onClick={() => { if (mine && !snd.ready) snd.unlock(); }}>
     <div style={{ position: 'absolute', left: 0, top: 0, width: W, height: H, transformOrigin: '0 0', transform: `translate(${k.x}px,${k.y}px) scale(${k.s})` }}>
       <div className={`tv ${tue ? 'tue' : ''}`}>
         {!s ? <><Bg tue={false} /><div className="mid"><Brand big /></div></>
@@ -196,5 +224,7 @@ export default function BingoTv({ gameId, fill = 'window', joinPath = '/bingo' }
             : <Scene s={s} now={now} shown={drawn} joinUrl={joinUrl} />}
       </div>
     </div>
+    {pill && <button type="button" className={`snd-pill ${pill}`} disabled={claiming} onClick={e => { e.stopPropagation(); claimSound(); }}>
+      {pill === 'unlock' ? '🔊 اضغط هون لتشغيل صوت الفقرات' : '🔊 الصوت من هاي الشاشة؟ اضغط هون'}</button>}
   </div>;
 }

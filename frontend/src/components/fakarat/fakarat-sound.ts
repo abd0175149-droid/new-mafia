@@ -1,4 +1,5 @@
-// 🔊 صوت الفقرات على لابتوب الصوت — Web Audio (الملف بـ fetch ثمّ فكّه وتشغيله) + مؤثّرات مولّدة بلا ملفات.
+// 🔊 صوت الفقرات — Web Audio (الملف بـ fetch ثمّ فكّه وتشغيله) + مؤثّرات مولّدة بلا ملفات.
+// بيشتغل على مصدر الصوت اللي اختاره الليدر: شاشة العرض أو جوّال الليدر (useInterludeSound).
 // نفس المحرّك المجرَّب في محاكاة «فقرات البنغو».
 export type SndStatus = (text: string, kind?: 'on' | 'bad' | '') => void;
 
@@ -39,6 +40,13 @@ export function createSnd(status: SndStatus) {
     } catch (e: any) { status('ما اشتغل ' + label + ': ' + (e?.message || e), 'bad'); }
   }
   function prefetch(url: string) { if (ctx) buf(url).catch(() => { }); }
+  /** يُستدعى من ضغطة (المتصفّح ما بيسمح بالصوت قبلها): يفتح الصوت، ويشغّل صمتاً قصيراً (آيفون القديم)،
+   *  وعلى آيفون يخلّي الصوت يطلع حتّى لو زرّ الصامت مفعّل (audioSession = playback). */
+  function unlock() {
+    try { const as = (navigator as any).audioSession; if (as && as.type !== 'playback') as.type = 'playback'; } catch { }
+    const c = ensure(); if (!c) return;
+    try { const b = c.createBuffer(1, 1, 22050); const s = c.createBufferSource(); s.buffer = b; s.connect(c.destination); s.start(0); } catch { }
+  }
   function tone(f: number, t0: number, dur: number, type: OscillatorType = 'sine', vol = 0.2, dest?: AudioNode) {
     const o = ctx!.createOscillator(), g = ctx!.createGain(); o.type = type; o.frequency.value = f;
     g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0 + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
@@ -60,5 +68,5 @@ export function createSnd(status: SndStatus) {
       status('♪ موسيقى التفكير', 'on');
     },
   };
-  return { ensure, stop, clip, prefetch, fx, unlocked: () => !!ctx && ctx.state === 'running' };
+  return { ensure, unlock, stop, clip, prefetch, fx, unlocked: () => !!ctx && ctx.state === 'running' };
 }

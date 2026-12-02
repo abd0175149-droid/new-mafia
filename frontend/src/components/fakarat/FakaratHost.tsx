@@ -102,7 +102,7 @@ export default function FakaratHost({ gameId, onClose }: { gameId: number; onClo
         {OPT_TYPES.includes(run.type) && <span className="lk-chip">{run.showOpts ? 'الخيارات ظاهرة' : 'بدون خيارات على الشاشة'}</span>}</div>
       {S('الجواب (إلك بس)', <><div className="lk-kv"><span>{run.type === 'quiz' ? String(it.text).slice(0, 80) : run.type === 'emoji' ? it.clue : run.type === 'duel' ? (run.dq?.[run.dqi]?.text || 'خلصت الأسئلة') : it.artist}</span><b>{answer}</b></div>
         {it.reveal && <p className="lk-hint">بعد الكشف: {it.reveal}</p>}
-        {run.type === 'karaoke' && <p className="lk-hint">الموسيقى والكلمات بيشتغلوا لحالهم من لابتوب الصوت والشاشة.</p>}
+        {run.type === 'karaoke' && <p className="lk-hint">الموسيقى والكلمات بيشتغلوا لحالهم: الكلمات على الشاشة، والموسيقى من مصدر الصوت اللي اخترته (🔊 فوق).</p>}
         {run.type === 'complete' && <p className="lk-hint">الأغنية بتوقف لحالها قبل اللازمة، وبعد الكشف بتكمّل.</p>}</>, 'gold')}
 
       {run.stage === 'title' && (run.type === 'karaoke' || run.type === 'duel'

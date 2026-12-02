@@ -96,6 +96,8 @@ export interface LiveGame {
   id: number; title: string; theme: 'club' | 'launch'; status: string; phase: string; phaseAt: number; seq: number; run: string;
   stageIdx: number; dealNo: number; stages: LiveStage[]; auto: boolean; windowClosesAt: number | null; isTest: boolean; hallCode: string | null;
   settings: { claimWindowSec: number; glowDelaySec: number; countdownSec: number; joinUntilDraw: number; revealDelayMs: number; drawMode: string; autoSeconds: number };
+  /** 🔊 مصدر صوت الفقرات: src = شاشة العرض أو جوّال الليدر · dev = الشاشة اللي عليها الصوت · tvReady = متّصلة وصوتها مفعّل */
+  sound?: { src: 'tv' | 'leader'; dev: string | null; tvReady: boolean; tvSeen: boolean; cmd: { k: 'test' | 'hush'; at: number } | null };
 }
 export interface LiveWinner {
   stage: number; name: string; cardNo: number; grid: number[] | null; cells: number[]; afterMs: number | null; prize: string | null;

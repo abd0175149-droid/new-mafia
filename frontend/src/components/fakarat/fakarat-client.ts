@@ -4,7 +4,7 @@ import { API, playerToken, staffToken, ApiError } from '../bingo/bingo-client';
 export type FqType = 'quiz' | 'rev' | 'intro' | 'karaoke' | 'complete' | 'duel' | 'emoji';
 export type FqStage = 'title' | 'spun' | 'live' | 'rating' | 'reveal' | 'winner' | 'prize';
 export interface LyricLine { s: number; e: number; t: string; c?: number }
-/** ما تراه الشاشة والجوّالات ولابتوب الصوت */
+/** ما تراه الشاشة والجوّالات ومصدر الصوت (شاشة العرض أو جوّال الليدر) */
 export interface Interlude {
   id: number; type: FqType; mode: 'app' | 'aloud'; showOpts: boolean; stage: FqStage; stageAt: number | null; t0: number | null; liveSec: number;
   item: { kind?: string | null; src?: string; text?: string; clue?: string; answer?: string; reveal?: string; artist?: string; title?: string;
@@ -12,7 +12,7 @@ export interface Interlude {
   dq: { text: string; options: string[] | null } | null;
   people: string[]; score: [number, number]; answers: number; ratings: { n: number; avg: number };
   winner: string | null; prize: string | null; audio: { url: string; at: number | null; offset: number } | null;
-  /** لابتوب الصوت بيحمّله قبل «ابدأ» (موسيقى الكاريوكي ومقاطع التخمين) */
+  /** مصدر الصوت بيحمّله قبل «ابدأ» (موسيقى الكاريوكي ومقاطع التخمين) */
   preload?: string | null;
 }
 

@@ -87,6 +87,10 @@ export async function ensureBingoTables(db: any) {
   await db.execute(sql`ALTER TABLE bingo_winners ADD COLUMN IF NOT EXISTS how VARCHAR(10) NOT NULL DEFAULT 'first'`);
   await db.execute(sql`ALTER TABLE bingo_winners ADD COLUMN IF NOT EXISTS share_of INTEGER NOT NULL DEFAULT 1`);
   await db.execute(sql`ALTER TABLE bingo_winners ADD COLUMN IF NOT EXISTS pool JSONB`);
+  // 🔊 مصدر صوت الفقرات (قرار المالك 2026-12-02): شاشة العرض أو جوّال الليدر — لا لابتوب صوت ولا رابط خاصّ.
+  //    عمودٌ وحده (لا settings): حفظ إعدادات اللعبة من لوحة التحكّم ينظّف settings فيمسحه.
+  //    {src:'tv'|'leader', dev: جهاز الشاشة اللي بيطلع منها الصوت, cmd:{k:'test'|'hush', at}}
+  await db.execute(sql`ALTER TABLE bingo_games ADD COLUMN IF NOT EXISTS sound JSONB NOT NULL DEFAULT '{}'::jsonb`);
   await db.execute(sql`ALTER TABLE bingo_winners DROP CONSTRAINT IF EXISTS bingo_winners_game_id_stage_idx_key`);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_bingo_winners_player ON bingo_winners (game_id, stage_idx, player_id, kind)`);
   // قسائم النادي (قرار المالك d3: نظامٌ عامّ للنادي، والبنجو أوّل مصدر). رقميّة فقط — لا ورق (r4).
@@ -380,7 +384,39 @@ async function publicGame(g: Game, full = false) {
       joinUntilDraw: g.settings.joinUntilDraw, revealDelayMs: g.settings.revealDelayMs, drawMode: g.settings.drawMode, autoSeconds: g.settings.autoSeconds,
     },
     ...(full ? { activityId: g.activity_id, locationId: g.location_id, createdAt: ms(g.created_at), openedAt: ms(g.opened_at), endedAt: ms(g.ended_at) } : {}),
+    sound: soundOf(g),
   };
+}
+
+// ── 🔊 مصدر صوت الفقرات ─────────────────────────────────
+// الشاشة اللي عليها الصوت بتبلّغ مع كلّ سؤال دوريّ: جهازها، وهل صوتها مفعّل (المتصفّح بيطلب ضغطة أوّل مرّة).
+const soundBeats = new Map<number, { dev: string; ready: boolean; at: number }>();
+export function soundBeat(gameId: number, dev: string, ready: boolean) {
+  if (!/^[\w-]{8,64}$/.test(dev)) return;
+  soundBeats.set(gameId, { dev, ready, at: Date.now() });
+}
+function soundOf(g: Game) {
+  const x: any = (g as any).sound || {};
+  const dev = typeof x.dev === 'string' ? x.dev : null;
+  const b = soundBeats.get(g.id);
+  const fresh = !!b && !!dev && b.dev === dev && Date.now() - b.at < 6000;
+  return {
+    src: x.src === 'leader' ? 'leader' : 'tv', dev,
+    // شاشة الصوت متّصلة وصوتها مفعّل (آخر إشارة خلال ٦ ثوانٍ)
+    tvReady: fresh && b!.ready, tvSeen: fresh,
+    cmd: x.cmd && typeof x.cmd === 'object' && ['test', 'hush'].includes(x.cmd.k) ? { k: x.cmd.k, at: Number(x.cmd.at) || 0 } : null,
+  };
+}
+/** شاشة عرض بتطلب تصير هي مصدر الصوت (ضغطة على زرّ الصوت فيها) */
+export async function claimTvSound(gameId: number, dev: string) {
+  if (!/^[\w-]{8,64}$/.test(dev)) throw err('جهاز غير معروف');
+  const db = getDB(); if (!db) throw err('قاعدة البيانات غير متاحة', 503);
+  const r = rows(await db.execute(sql`UPDATE bingo_games SET sound = COALESCE(sound, '{}'::jsonb) || jsonb_build_object('dev', ${dev}::text),
+    seq = seq + 1, updated_at = now() WHERE id = ${gameId} AND status IN ('setup', 'doors', 'live') RETURNING id`));
+  if (!r.length) throw err('اللعبة مش مفتوحة', 404);
+  soundBeats.set(gameId, { dev, ready: true, at: Date.now() });
+  dropCache(gameId);
+  return { ok: true };
 }
 
 /** اللعبة «الحاليّة» لشاشات القاعة: آخر لعبة فُتحت أبوابها ولم تنتهِ، والحقيقيّة قبل التجريبيّة */
@@ -696,7 +732,7 @@ async function award(t: any, g: Game, winners: any[], how: 'first' | 'shared' | 
 }
 
 // ── أفعال الليدر ────────────────────────────────────────
-export type HostAction = 'open' | 'deal' | 'start' | 'draw' | 'auto' | 'next' | 'end' | 'reset' | 'unlock' | 'decide' | 'console';
+export type HostAction = 'open' | 'deal' | 'start' | 'draw' | 'auto' | 'next' | 'end' | 'reset' | 'unlock' | 'decide' | 'console' | 'sound';
 export async function hostAction(gameId: number, action: HostAction, body: any = {}) {
   // وقت الفقرة السحب متوقّف: لا سحب ولا تلقائيّ ولا مرحلة جديدة حتّى يسكّرها الليدر
   if (['draw', 'auto', 'start', 'next', 'deal'].includes(action) && fqHooks.active && (await fqHooks.active(gameId).catch(() => false)))
@@ -813,6 +849,15 @@ export async function hostAction(gameId: number, action: HostAction, body: any =
           VALUES (${gameId}, ${stageIdx}, NULL, ${pid}, ${card?.id ?? null}, ${JSON.stringify(prize)}::jsonb, ${voucherId}, 'consolation', 'leader', 1)`);
         await bump(t, gameId);
         return 'consoled';
+      }
+      case 'sound': {
+        // 🔊 مصدر صوت الفقرات: src = 'tv' | 'leader'، و cmd = 'test' (نغمة تجربة على الشاشة) | 'hush' (أسكت الشاشة)
+        const patch: any = {};
+        if (body?.src === 'tv' || body?.src === 'leader') patch.src = body.src;
+        if (body?.cmd === 'test' || body?.cmd === 'hush') patch.cmd = { k: body.cmd, at: Date.now() };
+        if (!Object.keys(patch).length) throw err('شو بدّك تغيّر بالصوت؟');
+        await t.execute(sql`UPDATE bingo_games SET sound = COALESCE(sound, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb, seq = seq + 1, updated_at = now() WHERE id = ${gameId}`);
+        return 'sound';
       }
       case 'unlock': {
         const pid = Number(body?.playerId);

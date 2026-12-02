@@ -5,7 +5,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useLaunch, staffToken, API, CUE, toAr } from '../useLaunch';
-import BingoSound from '@/components/fakarat/BingoSound';
 
 type Cue = { key: string; at: number; label: string };
 
@@ -196,8 +195,6 @@ export default function LaunchSound() {
         ))}
       </div>
       <div className="log">{log.map((l, i) => <div key={i}>{l}</div>)}</div>
-      {/* رابطٌ واحد للصوت كلّه: فقرات البنغو من نفس الصفحة ونفس الضغطة */}
-      <BingoSound embedded />
     </div>
   );
 }

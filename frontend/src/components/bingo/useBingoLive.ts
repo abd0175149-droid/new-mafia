@@ -6,13 +6,15 @@ import { useEffect, useRef, useState } from 'react';
 import { API, roughClock, monoNow, serverNow, syncClock, type LiveState } from './bingo-client';
 import { workerTimers } from './worker-timers';
 
-export function useBingoLive(gameId?: number | null, opts: { fast?: number; slow?: number; background?: boolean } = {}) {
+/** query: معاملات تُضاف لكلّ سؤال (شاشة الصوت بتبلّغ جهازها وحالة صوتها) · interludeFast: أسرع وقت الفقرة (الشاشة) */
+export function useBingoLive(gameId?: number | null, opts: { fast?: number; slow?: number; background?: boolean; query?: () => string; interludeFast?: boolean } = {}) {
   const [s, setS] = useState<LiveState | null>(null);
   const [err, setErr] = useState('');
   const [, tick] = useState(0);
   const seqRef = useRef<string>('');
   const fast = opts.fast ?? 700, slow = opts.slow ?? 1600;
   const latest = useRef<LiveState | null>(null); latest.current = s;
+  const queryRef = useRef(opts.query); queryRef.current = opts.query;
 
   useEffect(() => {
     let alive = true, h: any, fails = 0;
@@ -28,18 +30,19 @@ export function useBingoLive(gameId?: number | null, opts: { fast?: number; slow
       cancel(h); h = null;
       const t0 = monoNow();
       try {
-        const q = gameId ? `?game=${gameId}` : '';
+        const parts = [gameId ? `game=${gameId}` : '', queryRef.current?.() || ''].filter(Boolean);
+        const q = parts.length ? `?${parts.join('&')}` : '';
         const r = await fetch(`${API}/api/bingo/live${q}`, { cache: 'no-store' });
         const t1 = monoNow();
         if (!r.ok) throw new Error(String(r.status));
         const b: LiveState = await r.json();
         if (typeof b.now === 'number') roughClock(b.now, t0, t1);
         fails = 0; setErr('');
-        const key = `${b.game?.id}:${b.game?.seq}:${b.draws.length}:${b.joined}:${b.cards}:${b.pending}:${b.interlude?.id ?? ''}:${b.interlude?.stage ?? ''}:${b.interlude?.answers ?? ''}:${b.interlude?.ratings?.n ?? ''}`;
+        const key = `${b.game?.id}:${b.game?.seq}:${b.draws.length}:${b.joined}:${b.cards}:${b.pending}:${b.interlude?.id ?? ''}:${b.interlude?.stage ?? ''}:${b.interlude?.answers ?? ''}:${b.interlude?.ratings?.n ?? ''}:${b.game?.sound?.tvReady ? 1 : 0}`;
         if (alive && key !== seqRef.current) { seqRef.current = key; setS(b); }
       } catch { fails++; if (fails > 2) setErr('الشبكة متقطّعة… نحاول'); }
       if (!alive) return;
-      h = later(pull, fails ? Math.min(5000, 800 * fails) : busy() || (opts.background && latest.current?.interlude) ? fast : slow);
+      h = later(pull, fails ? Math.min(5000, 800 * fails) : busy() || ((opts.background || opts.interludeFast) && latest.current?.interlude) ? fast : slow);
     }
     const busy = () => { const g = latest.current?.game; return !!g && ['drawing', 'checking', 'ready', 'doors'].includes(g.phase); };
     pull();
