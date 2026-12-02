@@ -69,7 +69,7 @@ function useSpin(pool: string[] | null | undefined, from: number) {
 function Top({ s, sub }: { s: LiveState; sub?: string }) {
   const g = s.game!, tue = g.theme === 'launch';
   return <header className="top"><div className="ttl"><b className={tue ? 'gold' : ''}>{g.title}</b><small>{sub ?? `المرحلة ${g.stageIdx + 1} من ${g.stages.length}`}</small></div>
-    <Ladder s={s} />{tue ? <div className="club">نادي المافيا</div> : <Brand />}</header>;
+    <Ladder s={s} />{tue ? <div className="club">Mafia Club</div> : <Brand />}</header>;
 }
 function Board({ drawn }: { drawn: number[] }) {
   const set = new Set(drawn), last = drawn[drawn.length - 1];
@@ -117,8 +117,8 @@ function Scene({ s, now, shown, joinUrl }: { s: LiveState; now: number; shown: n
 
   if (g.phase === 'doors') {
     const J = s.names, prev = prevNames.current; prevNames.current = new Set(J);
-    if (tue) return <><Bg tue /><div style={{ position: 'absolute', top: 70, left: 0, right: 0, textAlign: 'center', zIndex: 2 }} className="club">نادي المافيا</div>
-      <div className="cdqr"><div className="q"><QRCodeSVG value={joinUrl} bgColor="#ffffff" fgColor="#111111" /></div><div className="t1">امسح… وخذ ورقتك</div><div className="t2">ادخل بحسابك في النادي، والجائزة تُسجَّل باسمك</div>{g.hallCode && <div className="t3">أو اكتب الرمز <b className="lat">{g.hallCode}</b></div>}</div>
+    if (tue) return <><Bg tue /><div style={{ position: 'absolute', top: 70, left: 0, right: 0, textAlign: 'center', zIndex: 2 }} className="club">Mafia Club</div>
+      <div className="cdqr"><div className="q"><QRCodeSVG value={joinUrl} bgColor="#ffffff" fgColor="#111111" /></div><div className="t1">امسح… وخذ ورقتك</div><div className="t2">ادخل بحسابك، والدخول للحاجزين على الليلة</div></div>
       <div className="tue-main"><div className="tonight">الليلة</div><div className="big gold">{g.title}</div>
         <div className="sub">{g.stages.map(x => x.label).join('، ثمّ ')} · الجائزة في حساب الفائز فوراً</div>
         <div className="joined"><b>{s.joined}</b><span>دخلوا</span></div><div className="tick">{J.slice(-6).map(n => <span key={n}>{n}</span>)}</div></div></>;
@@ -128,7 +128,7 @@ function Scene({ s, now, shown, joinUrl }: { s: LiveState; now: number; shown: n
       <div className="names">{!J.length && <span className="more">بانتظار أوّل الداخلين…</span>}{more > 0 && <span className="more">و{more} قبلهم</span>}
         {shownN.map(n => <div key={n} className={`nm ${prev && !prev.has(n) ? 'new' : ''}`}><span className="av">{n[0]}</span>{n}</div>)}</div>
       <div className="prz">{g.stages.slice(0, 3).map((x, i) => <span key={i}><PatIcon p={x.pattern} sm />{i + 1} · {x.label}{x.prize ? <> ← <b>{prizeTxt(x)}</b></> : null}</span>)}</div>
-      <div className="lbar noir"><Brk /><Brand /><div className="qm"><div className="qrbox"><QRCodeSVG value={joinUrl} bgColor="#ffffff" fgColor="#111111" /></div><div><p>امسح وادخل بحسابك · أو اكتب الرمز</p><div className="code">{g.hallCode || '—'}</div></div></div>
+      <div className="lbar noir"><Brk /><Brand /><div className="qm"><div className="qrbox"><QRCodeSVG value={joinUrl} bgColor="#ffffff" fgColor="#111111" /></div><div><p>امسح وادخل بحسابك</p><div className="code" style={{ fontSize: '0.6em' }}>للحاجزين</div></div></div>
         <div className="cnt"><p>دخلوا</p><div><b>{s.joined}</b></div></div></div></>;
   }
 

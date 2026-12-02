@@ -11,6 +11,9 @@
 import { registerLobbyEvents } from '../sockets/lobby.socket.js';
 import { createRoom, getRoom } from '../game/state.js';
 import { deleteGameState } from '../config/redis.js';
+import { setEntryGateForTests, GATE_PASS } from '../services/entry-gate.service.js';
+// 🎟️ بوّابة الحجز (2026-12-02) قرارها من القاعدة — هون كلّ اللاعبين حاجزين (فحصها بـ test-entry-gate-socket.ts)
+setEntryGateForTests({ activity: async () => GATE_PASS, phone: async () => GATE_PASS });
 
 let pass = 0, fail = 0; const failures: string[] = [];
 function check(name: string, cond: boolean, detail = '') {
@@ -53,7 +56,7 @@ io.of = () => io;
 
 const leader = mkSocket('leader');
 registerLobbyEvents(io, leader.s);
-const player = (n: number) => { const p = mkSocket(); registerLobbyEvents(io, p.s); return { ...p, body: { name: `لاعب ${n}`, phone: `07911000${String(n).padStart(2, '0')}`, gender: 'MALE' } }; };
+const player = (n: number) => { const p = mkSocket(); p.s.data.authPlayer = { playerId: 900000 + n, phone: `07911000${String(n).padStart(2, '0')}` }; registerLobbyEvents(io, p.s); return { ...p, body: { name: `لاعب ${n}`, phone: `07911000${String(n).padStart(2, '0')}`, gender: 'MALE' } }; };
 const join = (p: ReturnType<typeof player>, roomId: string, extra: any = {}) => p.call('room:auto-join', { roomId, ...p.body, ...extra });
 const lastTo = (to: string, ev: string) => [...emitted].reverse().find((e) => e.to === to && e.ev === ev);
 const rooms: string[] = [];

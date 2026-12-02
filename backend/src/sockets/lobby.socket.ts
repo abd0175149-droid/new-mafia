@@ -909,6 +909,14 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
   }, callback) => {
     try {
       const gameName = data.gameName || 'لعبة مافيا';
+      // 🎱 ليلة بنجو ما بتنفتح فيها غرفة مافيا (قرار المالك 2026-12-02) — كانت الواجهة بس بتقول هيك
+      if (data.activityId) {
+        const { activityKind } = await import('../services/entry-gate.service.js');
+        if ((await activityKind(Number(data.activityId))) === 'bingo') {
+          if (typeof callback === 'function') callback({ success: false, code: 'BINGO_NIGHT', error: 'هاي الليلة بنجو: ما بتنفتح فيها غرفة مافيا' });
+          return;
+        }
+      }
       // 🏙️ نطاق الاحتساب — يُجمَّد على الحالة عند الإنشاء ليعرضه الليدر ويستعمله الاحتساب
       const explicitLocationId = Number.isFinite(Number(data.locationId)) && Number(data.locationId) > 0 ? Number(data.locationId) : null;
       const roomScope = await (async () => {
@@ -1310,6 +1318,27 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
     try {
       const state = await getRoom(data.roomId);
       if (!state) return callback({ success: false, error: 'الغرفة غير موجودة' });
+
+      // ── 🎟️ الحجز شرط الدخول (قرار المالك 2026-12-02): غرف القاعة لحاجزي فعاليّتها وحدهم ──
+      // • الهويّة من حساب اللاعب (توكن المصافحة، وإلّا التوكن المرفق بالحدث) — لا من رقمٍ يرسله الجهاز.
+      // • الحجز ممكن بأيّ وقت حتّى بعد بدء اللعبة، ولا استثناء: لا دخول بالرمز وحده، ولا من الليدر بلا حجز.
+      // • غرفة بلا فعاليّة = غرفة تجربة لحسابات الاختبار وحدها. والجالس أصلاً (عودة بعد انقطاع) يمرّ.
+      if (!(state.config as any)?.isRemote) {
+        let authId: number | undefined = socket.data.authPlayer?.playerId;
+        if (!authId && (data as any).playerToken) {
+          const { verifyPlayerToken } = await import('../middleware/player-auth.middleware.js');
+          const t: any = verifyPlayerToken(String((data as any).playerToken));
+          if (t?.playerId) { authId = Number(t.playerId); (socket.data as any).authPlayer = { playerId: authId, phone: t.phone, name: t.name }; }
+        }
+        if (authId) data.playerId = authId;
+        const seated = !!authId && (state.players.some((p: any) => Number(p.playerId) === authId) || getSpectators(state).some((sp: any) => Number(sp.playerId) === authId));
+        if (!seated) {
+          if (!authId) return callback({ success: false, code: 'LOGIN_REQUIRED', error: 'سجّل دخولك بحسابك عشان تدخل الغرفة' });
+          const { canEnterActivity } = await import('../services/entry-gate.service.js');
+          const gate = await canEnterActivity(Number((state as any).activityId) || null, authId);
+          if (!gate.ok) return callback({ success: false, code: gate.code, activityId: (state as any).activityId ?? null, error: gate.message });
+        }
+      }
 
       // ── 🌐 بوّابة الانضمام للغرف البعيدة فقط (غرف القاعة لا تتأثّر إطلاقاً) ──
       // تُطبَّق على الوافدين الجدد فقط؛ العائد (موجودٌ في state.players) يمرّ. مجّانيّ أثناء الإطلاق.
@@ -4277,6 +4306,13 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
           success: false,
           error: `المقعد ${data.physicalId} محجوز للمتفرّج «${specHere.name}»`,
         });
+      }
+
+      // 🎟️ الليدر بيضيف لاعب حاجز بس (بيتخطّى الموقع، مش الحجز) — قرار المالك 2026-12-02
+      if (preState && !(preState.config as any)?.isRemote) {
+        const { canEnterByPhone } = await import('../services/entry-gate.service.js');
+        const gate = await canEnterByPhone(Number((preState as any).activityId) || null, data.phone);
+        if (!gate.ok) return callback({ success: false, code: gate.code, error: `«${data.name || 'اللاعب'}»: ${gate.message}` });
       }
 
       // 📸 جواب التصوير لمن يضيفه الليدر يدويّاً

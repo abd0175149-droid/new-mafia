@@ -33,7 +33,7 @@ function PatIcon({ p }: { p: string }) {
 
 export default function BingoPlayerPage() {
   const [token, setToken] = useState<string | null>(null);
-  const [access, setAccess] = useState<{ enabled: boolean; preview: boolean } | null>(null);
+  const [access, setAccess] = useState<{ enabled: boolean; preview: boolean; night?: boolean } | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -49,7 +49,7 @@ export default function BingoPlayerPage() {
   useEffect(() => { setToken(playerToken()); }, []);
   useEffect(() => {
     if (token === null) return;
-    api('/access', { as: token ? 'player' : 'none' }).then((a: any) => setAccess({ enabled: !!a.enabled, preview: !!a.preview })).catch(() => setAccess({ enabled: false, preview: false }));
+    api('/access', { as: token ? 'player' : 'none' }).then((a: any) => setAccess({ enabled: !!a.enabled, preview: !!a.preview, night: !!a.night })).catch(() => setAccess({ enabled: false, preview: false }));
   }, [token]);
 
   const loadMe = useCallback(async () => {
@@ -98,14 +98,14 @@ export default function BingoPlayerPage() {
     if (!g) return;
     setBusy(true); setJerr('');
     try {
-      // الحاجز على ليلة البنجو يدخل بحجزه: لا رمز ولا موقع
-      const fix = me?.booked ? null : await new Promise<any>(res => {
+      // الدخول بالحجز، والموقع بيتفحص مثل غرفة المافيا (إذا الفعاليّة عليها سياج) — فبنبعته دايماً لو متاح
+      const fix = access?.preview ? null : await new Promise<any>(res => {
         if (!navigator.geolocation) return res(null);
         const t = setTimeout(() => res(null), 4000);
         navigator.geolocation.getCurrentPosition(p => { clearTimeout(t); res({ lat: p.coords.latitude, lng: p.coords.longitude, accuracyM: p.coords.accuracy, capturedAt: p.timestamp, source: 'web' }); },
           () => { clearTimeout(t); res(null); }, { enableHighAccuracy: true, timeout: 3500, maximumAge: 60_000 });
       });
-      const m = await api<Me>('/join', { as: 'player', body: { gameId: g.id, code: code.trim(), deviceId: deviceId(), fix } });
+      const m = await api<Me>('/join', { as: 'player', body: { gameId: g.id, deviceId: deviceId(), fix } });
       setMe(m); setCode('');
     } catch (e: any) { setJerr(e?.message || 'تعذّر الدخول'); }
     setBusy(false);
@@ -169,6 +169,10 @@ export default function BingoPlayerPage() {
   if (!token) return shell(<div className="bn-panel" style={{ marginTop: 30 }}><h2 className="bn-h">ادخل بحسابك في النادي</h2>
     <p className="bn-note">الورقة والجائزة تُسجَّلان باسمك.</p>
     <Link href={`/player/login?next=${encodeURIComponent('/bingo' + (fromLaunch() ? '?from=launch' : ''))}`} className="bn-pbtn" style={{ width: '100%', display: 'grid', placeItems: 'center', textDecoration: 'none' }}>تسجيل الدخول</Link></div>, '');
+  // ليلة بنجو مفتوحة وهو مش حاجز: الدخول بالحجز وحده (قرار المالك 2026-12-02) — والحجز مفتوح بأيّ وقت
+  if (!access.enabled && access.night) return shell(<div className="bn-panel" style={{ marginTop: 30 }}><h2 className="bn-h">احجز وادخل</h2>
+    <p className="bn-note">الدخول على ليلة البنجو للحاجزين بس. احجز من صفحة الألعاب أو من بوت الواتساب، حتّى لو اللعبة بلّشت، وبعدها ارجع لهون.</p>
+    <Link href="/player/games" className="bn-abtn" style={{ width: '100%', display: 'grid', placeItems: 'center', textDecoration: 'none' }}>احجز الآن</Link></div>, '');
   if (!access.enabled) return shell(<div className="bn-panel" style={{ marginTop: 30 }}><h2 className="bn-h">البنجو قريباً</h2><p className="bn-note">لم يُفتح البنجو بعد. نخبرك حين يبدأ.</p></div>, '');
   if (!s) return shell(<div style={{ display: 'grid', placeItems: 'center', minHeight: 300 }}><div className="bn-spin" /></div>, '');
   if (!g) return shell(<div className="bn-panel" style={{ marginTop: 30 }}><h2 className="bn-h">لا لعبة بنجو الآن</h2><p className="bn-note">حين تُفتح الأبواب تظهر هنا.</p>{(me?.vouchers?.length || 0) > 0 && null}</div>, '');
@@ -183,13 +187,18 @@ export default function BingoPlayerPage() {
       <p className="bn-err" role="alert">{jerr}</p>
       <button type="button" className="bn-abtn" style={{ width: '100%' }} disabled={busy} onClick={doJoin}>{busy ? 'لحظة…' : 'ادخل وخذ ورقتك'}</button>
       <p className="bn-note">ورقة لكلّ حساب ولكلّ جوّال.</p></div>);
-    return shell(<div className="bn-panel" style={{ marginTop: 18 }}>
+    // حساب اختبار على لعبة اختبار: بيدخل بضغطة
+    if (access.preview) return shell(<div className="bn-panel" style={{ marginTop: 18 }}>
       <h2 className="bn-h">ادخل وخذ ورقتك</h2>
-      <p className="bn-note">اكتب الرمز الظاهر أسفل شاشة القاعة.</p>
-      <input className="bn-input" inputMode="numeric" autoComplete="one-time-code" maxLength={4} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 4))} aria-label="رمز القاعة" placeholder="••••" />
       <p className="bn-err" role="alert">{jerr}</p>
-      <button type="button" className="bn-abtn" style={{ width: '100%' }} disabled={busy || (code.length < 4 && !access.preview)} onClick={doJoin}>{busy ? 'لحظة…' : 'ادخل الغرفة'}</button>
+      <button type="button" className="bn-abtn" style={{ width: '100%' }} disabled={busy} onClick={doJoin}>{busy ? 'لحظة…' : 'ادخل الغرفة'}</button>
       <p className="bn-note">ورقة لكلّ حساب ولكلّ جوّال.</p></div>);
+    // غير حاجز: ما في رمز بعد اليوم — الحجز هو التذكرة
+    return shell(<div className="bn-panel" style={{ marginTop: 18 }}>
+      <h2 className="bn-h">احجز وادخل</h2>
+      <p className="bn-note">الدخول على ليلة البنجو للحاجزين بس. احجز من صفحة الألعاب أو من بوت الواتساب، حتّى لو اللعبة بلّشت.</p>
+      <p className="bn-err" role="alert">{jerr}</p>
+      <Link href="/player/games" className="bn-abtn" style={{ width: '100%', display: 'grid', placeItems: 'center', textDecoration: 'none' }}>احجز الآن</Link></div>);
   }
 
   function Ended() {

@@ -99,8 +99,7 @@ export default function GameEditor({ game, prizes, patterns, defaults, onSaved, 
           <Field label="العدّ قبل أوّل رقم (ث)" htmlFor="bs-countdownSec">{num('countdownSec', 0, 10)}</Field>
           <Field label="ظهور الرقم بعد السحب (مللي ث)" htmlFor="bs-revealDelayMs" hint="ليصل كلّ الأجهزة قبل لحظة ظهوره">{num('revealDelayMs', 500, 4000)}</Field>
         </div>
-        <Setting title="رمز القاعة للدخول" hint="يظهر أسفل الشاشة ويثبت أنّ اللاعب في المكان. حسابات الأدمن تدخل بلا رمز للتجربة">
-          <Toggle on={set.requireCode !== false} onChange={v => setSet((x: any) => ({ ...x, requireCode: v }))} label="رمز القاعة" disabled={locked} /></Setting>
+        {/* رمز القاعة انلغى (2026-12-02): الدخول بالحجز على الفعاليّة وبسياج موقعها، مثل غرفة المافيا */}
         {err && <Banner tone="danger">{err}</Banner>}
         <div style={{ display: 'flex', gap: 8 }}>
           <button type="button" className="wa-btn primary" disabled={busy} onClick={save}>{busy ? 'يحفظ…' : game ? 'احفظ التعديل' : 'أنشئ اللعبة'}</button>

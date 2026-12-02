@@ -150,9 +150,9 @@ export async function bingoAccess(playerId: number | null | undefined): Promise<
   if (playerId && (await testGameFor(playerId))) return { enabled: true, preview: true };
   const on = await flagOn(BINGO_FLAG);
   if (on) return { enabled: true, preview: false };
-  // ليلة بنجو حقيقيّة مفتوحة الأبواب = البنجو مفتوح للجميع تلك الليلة، مثل غرفة المافيا
-  // night: فُتح لأنّ الليلة مفتوحة فقط — بطاقة الرئيسيّة تظهر للحاجزين وحدهم، وغيرهم يدخل من رابط القاعة برمزها
-  if (await realNightOpen()) return { enabled: true, preview: false, night: true };
+  // ليلة بنجو حقيقيّة مفتوحة: الصفحة للحاجزين على ليلتها (الدخول بالحجز وحده — قرار المالك 2026-12-02)؛
+  // وغير الحاجز بيشوف «احجز أوّل» بدل الصفحة
+  if (await realNightOpen()) return { enabled: !!(playerId && (await gameForPlayer(playerId))), preview: false, night: true };
   const pv = playerId ? await isAdminLinked(Number(playerId)) : false;
   return { enabled: pv, preview: pv };
 }
@@ -195,7 +195,7 @@ export async function gameForPlayer(playerId: number | null | undefined): Promis
   const pid = Number(playerId); if (!Number.isInteger(pid) || pid <= 0) return null;
   const db = getDB(); if (!db) return null;
   const gs = rows(await db.execute(sql`SELECT id, activity_id FROM bingo_games
-    WHERE status IN ('doors','live') AND activity_id IS NOT NULL ORDER BY is_test ASC, opened_at DESC NULLS LAST, id DESC LIMIT 5`));
+    WHERE status IN ('doors','live') AND activity_id IS NOT NULL AND NOT is_test ORDER BY opened_at DESC NULLS LAST, id DESC LIMIT 5`));
   for (const g of gs) if (await hasBookingOn(g.activity_id, pid)) return Number(g.id);
   return null;
 }
@@ -402,7 +402,8 @@ async function publicGame(g: Game, full = false) {
   return {
     id: g.id, title: g.title, theme: g.theme, status: g.status, phase: g.phase, phaseAt: ms(g.phase_at), seq: g.seq, run: g.run_id,
     stageIdx: g.stage_idx, dealNo: g.deal_no, stages, auto: g.auto, windowClosesAt: ms(g.window_closes_at), isTest: g.is_test,
-    hallCode: g.settings.requireCode && ['doors', 'live'].includes(g.status) ? g.hall_code : null,
+    // لا رمز قاعة بعد اليوم: الدخول بالحجز (والرمز كان منشوراً بهالحالة العامّة لأيّ حدا)
+    hallCode: null,
     settings: full ? g.settings : {
       claimWindowSec: g.settings.claimWindowSec, glowDelaySec: g.settings.glowDelaySec, countdownSec: g.settings.countdownSec,
       joinUntilDraw: g.settings.joinUntilDraw, revealDelayMs: g.settings.revealDelayMs, drawMode: g.settings.drawMode, autoSeconds: g.settings.autoSeconds,
@@ -572,32 +573,23 @@ export async function join(gameId: number, player: { playerId: number; name?: st
   const db = getDB(); if (!db) throw err('قاعدة البيانات غير متاحة', 503);
   const [acc] = rows(await db.execute(sql`SELECT name, phone FROM players WHERE id = ${pid} AND deleted_at IS NULL`));
   if (!acc) throw err('الحساب غير موجود', 404);
-  // الوجود في المكان: الموقع إن كانت اللعبة مربوطة بفعاليّة، وإلّا رمز القاعة الظاهر على الشاشة
-  let via = 'code';
+  // 🎟️ الدخول (قرار المالك 2026-12-02، مثل غرفة المافيا): الحجز على فعاليّة اللعبة هو التذكرة، وبعده الموقع.
+  //    لا رمز قاعة، ولا موقع بدل الحجز، ولا تجاوز لحساب الأدمن. لعبة الاختبار لحسابات الاختبار وحدها وبلا فحوص.
   const pre = await getGame(gameId); if (!pre) throw err('اللعبة غير موجودة', 404);
-  // 🧪 لعبة الاختبار لحسابات الاختبار وحدها — وهم بيدخلوها بلا رمز
   const tester = pre.is_test ? await isTestAccount(pid) : false;
   if (pre.is_test && !tester) throw err('اللعبة غير موجودة', 404);
-  const preview = tester || await isAdminLinked(pid);
-  // الأبواب أوّلاً: قبل فتحها لا رمز على الشاشة، فلا معنى لطلبه
+  const preview = tester;
+  let via = preview ? 'preview' : 'booking';
   if (!['doors', 'live'].includes(pre.status)) throw err(pre.status === 'setup' ? 'الأبواب لم تُفتح بعد' : 'انتهت اللعبة', 400, 'CLOSED');
-  if (pre.settings.requireCode && !preview) {
-    let ok = false;
-    // الحاجز يدخل مباشرةً: حجزه على ليلة البنجو تذكرته، مثل دخول غرفة المافيا من الحجز
-    if (pre.activity_id && await hasBookingOn(pre.activity_id, pid)) { ok = true; via = 'booking'; }
-    if (!ok && input.fix && pre.activity_id) {
-      try {
-        const { verifyPresence } = await import('./geofence.service.js');
-        const v = await verifyPresence({ activityId: pre.activity_id, fix: input.fix, playerId: pid });
-        if (v.ok) { ok = true; via = 'geo'; }
-      } catch { /* نكمل إلى الرمز */ }
-    }
-    if (!ok) {
-      const code = String(input.code || '').replace(/\D/g, '');
-      if (!code) throw err('اكتب الرمز الظاهر أسفل شاشة القاعة', 400, 'CODE_REQUIRED');
-      if (code !== pre.hall_code) throw err('الرمز غير صحيح. انظر أسفل شاشة القاعة', 400, 'CODE_WRONG');
-    }
-  } else if (preview) via = 'preview';
+  if (!preview) {
+    const { canEnterActivity } = await import('./entry-gate.service.js');
+    const gate = await canEnterActivity(pre.activity_id, pid);
+    if (!gate.ok) throw err(gate.message, 403, gate.code);
+    // 📍 الموقع: نفس بوّابة المافيا (سياج الفعاليّة إن كان مشغّلاً، والإعفاء الشخصيّ، وآخر موقع خلال ١٠ دقائق)
+    const { gateCheck } = await import('./geofence.service.js');
+    const g = await gateCheck({ playerId: pid, activityId: pre.activity_id, fix: input.fix, gate: 'join', isRemote: false });
+    if (!g.ok) throw err(g.message, 403, g.reason);
+  }
   const deviceId = /^[\w-]{8,64}$/.test(String(input.deviceId || '')) ? String(input.deviceId) : null;
   return inTx(async t => {
     const g = await lockGame(t, gameId);
@@ -990,8 +982,16 @@ async function tick() {
         dropCache(g.id);
       } catch (e: any) { console.warn('⚠️ bingo auto', g.id, e?.message); }
     }
+    // 🧹 لعبة منسيّة مفتوحة (ما تحرّكت ١٢ ساعة) بتتسكّر لحالها: غيرها بتضلّ الليلة «مفتوحة» والكروت ظاهرة للحاجزين
+    if (Date.now() - lastSweep > 10 * 60_000) {
+      lastSweep = Date.now();
+      for (const g of rows(await db.execute(sql`SELECT id FROM bingo_games WHERE status IN ('doors','live') AND updated_at < now() - interval '12 hours'`))) {
+        try { await hostAction(g.id, 'end'); console.log(`🧹 bingo: لعبة #${g.id} منسيّة مفتوحة — تسكّرت`); } catch (e: any) { console.warn('⚠️ bingo sweep', g.id, e?.message); }
+      }
+    }
   } catch { /* القاعدة مشغولة: نعيد بعد نصف ثانية */ } finally { ticking = false; }
 }
+let lastSweep = 0;
 export function startBingoTicker() { if (!timer) timer = setInterval(tick, 500); }
 
 // ── القسائم ────────────────────────────────────────────

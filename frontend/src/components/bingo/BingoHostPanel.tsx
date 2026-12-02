@@ -138,15 +138,15 @@ export default function BingoHostPanel({ gameId, embedded = false }: { gameId?: 
           <div className="lk-kv"><span>التوهّج بعد</span><b>{h.settings.glowDelaySec} ث</b></div>
           <div className="lk-kv"><span>القفل</span><b>{h.settings.maxStrikes} ضغطات خاطئة ⇒ {h.settings.lockSec} ث</b></div>
           <p className="lk-hint">القواعد تُعدَّل من لوحة التحكّم قبل فتح الأبواب.</p></>)}
-        {h.activityId ? <p className="lk-hint">🎟️ مربوطة بفعاليّة رقم {AR(h.activityId)}: الحاجزون يدخلون مباشرةً بلا رمز، ومن لم يحجز يدخل برمز القاعة.</p> : null}
+        {h.activityId ? <p className="lk-hint">🎟️ مربوطة بفعاليّة رقم {AR(h.activityId)}: الدخول للحاجزين عليها بس (والحجز مفتوح بأيّ وقت). ما في رمز قاعة.</p> : null}
         <button type="button" className="lk-btn line" onClick={() => setSheet('stages')}>عدّل المراحل والجوائز</button></>;
       pri = ['افتح الأبواب', 'الشاشة تعرض رمز الدخول', 'open'];
       break;
     case 'doors':
-      title = `${g.title} · الدخول مفتوح`; meta = `رمز القاعة ${h.hallCode || '—'}`;
+      title = `${g.title} · الدخول مفتوح`; meta = 'الدخول للحاجزين على الليلة';
       body = <><div className="lk-stats"><div className="lk-stat on"><b>{st.joined}</b><small>دخلوا</small></div>
         {h.choosing && <div className="lk-stat"><b>{pickedN}</b><small>اعتمدوا ورقة</small></div>}
-        <div className="lk-stat"><b dir="ltr">{h.hallCode || '—'}</b><small>رمز القاعة</small></div></div>
+        <div className="lk-stat"><b>🎟️</b><small>الدخول بالحجز</small></div></div>
         {sec('من دخل', <>{playerChips}{h.choosing && pickHint}</>)}{ladder}</>;
       pri = [`ولّد أوراق المرحلة ${AR(1)}`, `${AR(st.joined)} داخلاً`, 'deal', st.joined === 0];
       break;
