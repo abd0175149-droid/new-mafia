@@ -13,7 +13,7 @@ import { authenticatePlayer, verifyPlayerToken } from '../middleware/player-auth
 import { rateLimit } from '../middleware/rate-limit.js';
 import { getDB } from '../config/db.js';
 import {
-  BINGO_FLAG, BingoError, bingoAccess, liveState, soundBeat, claimTvSound, meState, join, claim, pickOffer, hostAction, hostState, currentGameId,
+  BINGO_FLAG, BingoError, bingoAccess, testGameFor, liveState, soundBeat, claimTvSound, meState, join, claim, pickOffer, hostAction, hostState, currentGameId,
   gameForPlayer, hostNights, setupNight, unsetNight,
   listGames, gameDetail, createGame, updateGame, deleteGame, listPrizes, savePrize, myVouchers, findVoucher, redeemVoucher,
   type HostAction,
@@ -64,8 +64,9 @@ router.get('/access', async (req: Request, res: Response) => {
   try {
     const a = await bingoAccess(pid);
     // الحاجز يرى لعبة ليلته أوّلاً (ودخوله بلا رمز)
-    const mine = a.enabled && pid ? await gameForPlayer(pid) : null;
-    res.json({ success: true, ...a, gameId: a.enabled ? mine || await currentGameId() : null, booked: !!mine });
+    const test = a.enabled && pid ? await testGameFor(pid) : null; // 🧪 حساب اختبار: لعبة الاختبار أوّلاً
+    const mine = a.enabled && pid && !test ? await gameForPlayer(pid) : null;
+    res.json({ success: true, ...a, gameId: a.enabled ? test || mine || await currentGameId() : null, booked: !!mine });
   } catch (e) { fail(res, e); }
 });
 
@@ -81,7 +82,7 @@ const pidOf = (req: Request) => Number(req.playerAccount?.playerId);
 
 router.get('/me', authenticatePlayer, gate, async (req: Request, res: Response) => {
   noStore(res);
-  const id = gid(req.query.game) || (await gameForPlayer(pidOf(req))) || (await currentGameId());
+  const id = gid(req.query.game) || (await testGameFor(pidOf(req))) || (await gameForPlayer(pidOf(req))) || (await currentGameId());
   if (!id) return res.json({ success: true, gameId: null });
   try { res.json({ success: true, gameId: id, ...(await meState(id, pidOf(req))) }); } catch (e) { fail(res, e); }
 });
@@ -89,7 +90,7 @@ router.get('/me', authenticatePlayer, gate, async (req: Request, res: Response) 
 const joinLimit = rateLimit({ windowMs: 60_000, max: 600, keyPrefix: 'bingo-join', identity: req => String(verifyPlayerToken(String(req.headers.authorization || '').slice(7))?.playerId || ''), identityMax: 12 });
 router.post('/join', joinLimit, authenticatePlayer, gate, async (req: Request, res: Response) => {
   noStore(res);
-  const id = gid(req.body?.gameId) || (await gameForPlayer(pidOf(req))) || (await currentGameId());
+  const id = gid(req.body?.gameId) || (await testGameFor(pidOf(req))) || (await gameForPlayer(pidOf(req))) || (await currentGameId());
   if (!id) return res.status(404).json({ error: 'لا لعبة بنجو الآن' });
   try {
     res.json({ success: true, gameId: id, ...(await join(id, req.playerAccount as any, {

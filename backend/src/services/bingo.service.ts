@@ -123,7 +123,29 @@ export async function isAdminLinked(playerId: number): Promise<boolean> {
   adminLinkCache.set(playerId, { v, at: Date.now() });
   return v;
 }
+// ── 🧪 ألعاب الاختبار (قرار المالك 2026-12-02): لعبة is_test تظهر لحسابات الاختبار وحدها (players.is_test_account) ──
+// اللاعب العادي ما بتوصله: لا بطاقة بالرئيسيّة، ولا تُختار له لعبةً حاليّة، والدخول إليها مرفوض حتّى لو عرف رقمها ورمزها.
+const testerCache = new Map<number, { at: number; v: boolean }>();
+export async function isTestAccount(playerId: number | null | undefined): Promise<boolean> {
+  const pid = Number(playerId); if (!Number.isInteger(pid) || pid <= 0) return false;
+  const c = testerCache.get(pid); if (c && Date.now() - c.at < 60_000) return c.v;
+  let v = false;
+  const db = getDB();
+  if (db) { try { const [r] = rows(await db.execute(sql`SELECT is_test_account AS t FROM players WHERE id = ${pid} AND deleted_at IS NULL`)); v = r?.t === true; } catch { v = false; } }
+  testerCache.set(pid, { at: Date.now(), v });
+  return v;
+}
+/** لعبة اختبار مفتوحة لهذا الحساب (إن كان حساب اختبار) */
+export async function testGameFor(playerId: number | null | undefined): Promise<number | null> {
+  if (!(await isTestAccount(playerId))) return null;
+  const db = getDB(); if (!db) return null;
+  const [g] = rows(await db.execute(sql`SELECT id FROM bingo_games WHERE is_test AND status IN ('doors','live') ORDER BY opened_at DESC NULLS LAST, id DESC LIMIT 1`));
+  return g ? Number(g.id) : null;
+}
+
 export async function bingoAccess(playerId: number | null | undefined): Promise<{ enabled: boolean; preview: boolean; night?: boolean }> {
+  // حساب اختبار ولعبة اختبار مفتوحة: يدخلها بلا رمز (بوسم «تجربة»)
+  if (playerId && (await testGameFor(playerId))) return { enabled: true, preview: true };
   const on = await flagOn(BINGO_FLAG);
   if (on) return { enabled: true, preview: false };
   // ليلة بنجو حقيقيّة مفتوحة الأبواب = البنجو مفتوح للجميع تلك الليلة، مثل غرفة المافيا
@@ -422,11 +444,12 @@ export async function claimTvSound(gameId: number, dev: string) {
 /** اللعبة «الحاليّة» لشاشات القاعة: آخر لعبة فُتحت أبوابها ولم تنتهِ، والحقيقيّة قبل التجريبيّة */
 export async function currentGameId(): Promise<number | null> {
   const db = getDB(); if (!db) return null;
-  const [g] = rows(await db.execute(sql`SELECT id FROM bingo_games WHERE status IN ('doors','live')
-    ORDER BY is_test ASC, opened_at DESC NULLS LAST, id DESC LIMIT 1`));
+  // ألعاب الاختبار ما بتنختار لحالها أبداً (testGameFor لحسابات الاختبار، و?game=ID للشاشة والليدر)
+  const [g] = rows(await db.execute(sql`SELECT id FROM bingo_games WHERE status IN ('doors','live') AND NOT is_test
+    ORDER BY opened_at DESC NULLS LAST, id DESC LIMIT 1`));
   if (g) return g.id;
-  const [e] = rows(await db.execute(sql`SELECT id FROM bingo_games WHERE status = 'ended' AND ended_at > now() - interval '3 hours'
-    ORDER BY is_test ASC, ended_at DESC LIMIT 1`));
+  const [e] = rows(await db.execute(sql`SELECT id FROM bingo_games WHERE status = 'ended' AND NOT is_test AND ended_at > now() - interval '3 hours'
+    ORDER BY ended_at DESC LIMIT 1`));
   return e?.id ?? null;
 }
 
@@ -547,10 +570,13 @@ export async function join(gameId: number, player: { playerId: number; name?: st
   const db = getDB(); if (!db) throw err('قاعدة البيانات غير متاحة', 503);
   const [acc] = rows(await db.execute(sql`SELECT name, phone FROM players WHERE id = ${pid} AND deleted_at IS NULL`));
   if (!acc) throw err('الحساب غير موجود', 404);
-  const preview = await isAdminLinked(pid);
   // الوجود في المكان: الموقع إن كانت اللعبة مربوطة بفعاليّة، وإلّا رمز القاعة الظاهر على الشاشة
   let via = 'code';
   const pre = await getGame(gameId); if (!pre) throw err('اللعبة غير موجودة', 404);
+  // 🧪 لعبة الاختبار لحسابات الاختبار وحدها — وهم بيدخلوها بلا رمز
+  const tester = pre.is_test ? await isTestAccount(pid) : false;
+  if (pre.is_test && !tester) throw err('اللعبة غير موجودة', 404);
+  const preview = tester || await isAdminLinked(pid);
   // الأبواب أوّلاً: قبل فتحها لا رمز على الشاشة، فلا معنى لطلبه
   if (!['doors', 'live'].includes(pre.status)) throw err(pre.status === 'setup' ? 'الأبواب لم تُفتح بعد' : 'انتهت اللعبة', 400, 'CLOSED');
   if (pre.settings.requireCode && !preview) {
