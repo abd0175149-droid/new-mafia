@@ -37,7 +37,9 @@ export type FkFileKey = 'master' | 'rev' | 'ans' | 'intro' | 'lead' | 'inst';
 export interface FkBank { categories: FkCategory[]; questions: FkQuestion[]; emoji: FkEmoji[]; songs: FkSong[]; tags: string[] }
 
 export type FkType = 'quiz' | 'rev' | 'intro' | 'karaoke' | 'complete' | 'duel' | 'emoji';
-export interface FkGameConfig { types: FkType[]; categoryIds: number[]; difficulty: [number, number]; songTags: string[]; emojiCategoryIds: number[] }
+/** جائزة مقترحة لكلّ نوع فقرة (من الكتالوج أو نصّ حرّ) */
+export type FkPrize = { prizeId: number | null; prizeText: string };
+export interface FkGameConfig { types: FkType[]; categoryIds: number[]; difficulty: [number, number]; songTags: string[]; emojiCategoryIds: number[]; prizes: Partial<Record<FkType, FkPrize>> }
 
 export const TYPES: ReadonlyArray<readonly [FkType, string]> = [
   ['quiz', 'أسئلة'], ['rev', 'الأغنية بالعكس'], ['intro', 'خمّن من المقدّمة'], ['karaoke', 'كاريوكي'],

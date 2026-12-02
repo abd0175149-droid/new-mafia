@@ -70,8 +70,10 @@ export default function FakaratHost({ gameId, onClose }: { gameId: number; onClo
   let body: React.ReactNode;
   if (!v) body = <p className="lk-hint">{err || 'لحظة…'}</p>;
   else if (!run) {
-    const types: FqType[] = v.config?.types?.length ? v.config.types : ['quiz', 'rev', 'intro', 'karaoke', 'complete', 'duel', 'emoji'];
-    body = <>
+    // إعداد الليلة هو المرجع: قائمة فاضية = «بدون فقرات» (مش «الكلّ») — الإعداد غير المحفوظ بيرجع كلّ الأنواع من الخادم
+    const types: FqType[] = Array.isArray(v.config?.types) ? v.config.types : ['quiz', 'rev', 'intro', 'karaoke', 'complete', 'duel', 'emoji'];
+    if (!types.length) body = <p className="lk-hint">ما في فقرات مفعّلة لهالليلة (من إعداد اللعبة أو قالبها).</p>;
+    else body = <>
       {S('نوع الفقرة', <div className="lk-chips">{types.map(t => <button key={t} type="button" className={`lk-chip ${type === t ? 'on' : ''}`} onClick={() => { setType(t); setPick(null); setQ(''); }}>{label(t)} <small>({AR((v.items?.[t] || []).length)})</small></button>)}</div>)}
       {type !== 'complete' && type !== 'duel' && S(type === 'karaoke' ? 'التقييم' : 'طريقة الجواب', <>
         <div className="lk-seg" role="radiogroup">
@@ -139,6 +141,13 @@ export default function FakaratHost({ gameId, onClose }: { gameId: number; onClo
         {/* بعيد عن أسماء الحضور حتى ما ينضغط بالغلط بنصّ الليلة */}
         <button type="button" className="lk-btn line" style={{ marginTop: 22 }} disabled={busy} onClick={() => act('close')}>بدون فائز: رجوع للسحب</button></>}
 
+      {/* 🎁 الجائزة المقترحة لهالنوع من إعداد الليلة (القالب) — ضغطة وحدة، أو اختار غيرها تحت */}
+      {run.stage === 'winner' && (() => {
+        const sp = (v as any).config?.prizes?.[run.type]; if (!sp) return null;
+        const cat = sp.prizeId ? (v.prizes || []).find((p: any) => p.id === sp.prizeId) : null;
+        const title = cat?.title || sp.prizeText; if (!title) return null;
+        return <button type="button" className="lk-btn gold" disabled={busy} onClick={() => act('prize', cat ? { prizeId: cat.id } : { prizeText: sp.prizeText })}>🎁 أعطِ {run.winner}: {title}</button>;
+      })()}
       {run.stage === 'winner' && S(`الفائز: ${run.winner} · اختار الهدية من البار`, <>
         <div className="lk-chips">{(v.prizes || []).map((p: any) => <button key={p.id} type="button" className="lk-chip" disabled={busy} onClick={() => act('prize', { prizeId: p.id })}>{p.title}</button>)}</div>
         <div className="lk-row"><input className="lk-input" value={gift} onChange={e => setGift(e.target.value)} placeholder="أو اكتب الهدية (مثلاً: قهوة)" aria-label="هدية بنص حرّ" />

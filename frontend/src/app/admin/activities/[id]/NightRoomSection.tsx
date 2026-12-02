@@ -9,6 +9,7 @@ import { Badge, Banner, Card, Skel } from '../../whatsapp/wa-ui';
 import GameEditor, { call, STATUS, N } from '@/components/bingo/BingoGameEditor';
 import { swalConfirm } from '@/lib/swal';
 import RoomsSection from './RoomsSection';
+import { BingoNightPicker, nightPayload, type NightPick } from '@/components/bingo/BingoTemplates';
 
 export default function NightRoomSection({ activityId, showMafiaRooms = true }: { activityId: number; showMafiaRooms?: boolean }) {
   const [info, setInfo] = useState<{ kind: string; gameId: number | null; gameStatus: string | null } | null>(null);
@@ -18,6 +19,10 @@ export default function NightRoomSection({ activityId, showMafiaRooms = true }: 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [saved, setSaved] = useState(false);
+  // 📋 التحويل لبنجو من قالب (كما هو أو معدّل لهالليلة)، وسعر القالب على الفعاليّة إن بدّك
+  const [picking, setPicking] = useState(false);
+  const [pick, setPick] = useState<NightPick | null>(null);
+  const [applyPrice, setApplyPrice] = useState(true);
 
   const load = useCallback(async () => {
     try {
@@ -33,11 +38,14 @@ export default function NightRoomSection({ activityId, showMafiaRooms = true }: 
 
   const setKind = async (kind: 'bingo' | 'mafia') => {
     const ok = kind === 'bingo'
-      ? await swalConfirm('بتنعمل لعبة بنجو مربوطة بالفعاليّة بإعدادات أوّليّة، والحجوزات بتضلّ زي ما هي. ما بتنفتح غرف مافيا على هاي الليلة.', { title: 'نخلّيها ليلة بنجو؟', confirmText: 'اجعلها بنجو', icon: 'question' })
+      ? await swalConfirm('بتنفتح لعبة بنجو جوّا الفعاليّة من القالب المختار، والحجوزات بتضلّ زي ما هي. ما بتنفتح غرف مافيا على هاي الليلة.', { title: 'نخلّيها ليلة بنجو؟', confirmText: 'اجعلها بنجو', icon: 'question' })
       : await swalConfirm('لعبة البنجو (وهي لسّا بالتجهيز) بتنلغى، وبترجع غرف المافيا.', { title: 'نرجّعها ليلة مافيا؟', confirmText: 'رجّعها مافيا' });
     if (!ok) return;
     setBusy(true); setErr('');
-    try { await call('/host/night', 'POST', { activityId, kind }); await load(); } catch (e: any) { setErr(e.message); }
+    try {
+      await call('/host/night', 'POST', { activityId, kind, ...(kind === 'bingo' && pick ? { ...nightPayload(pick), applyPrice: applyPrice && pick.price != null } : {}) });
+      setPicking(false); await load();
+    } catch (e: any) { setErr(e.message); }
     setBusy(false);
   };
 
@@ -48,8 +56,19 @@ export default function NightRoomSection({ activityId, showMafiaRooms = true }: 
     <Card title="نوع الليلة">
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
         <span>هاي الليلة <b>مافيا</b>. إذا بدها تكون ليلة بنجو، حوّلها هون، وبتطلع غرفة البنجو مكان غرف المافيا.</span>
-        <button type="button" className="wa-btn" disabled={busy} onClick={() => setKind('bingo')}>🎱 اجعلها ليلة بنجو</button>
+        {!picking && <button type="button" className="wa-btn" disabled={busy} onClick={() => setPicking(true)}>🎱 اجعلها ليلة بنجو</button>}
       </div>
+      {picking && <div style={{ display: 'grid', gap: 12, marginTop: 12 }}>
+        <BingoNightPicker value={pick} onChange={setPick} idp={`nr-${activityId}`} />
+        {pick?.price != null && <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <input type="checkbox" checked={applyPrice} onChange={e => setApplyPrice(e.target.checked)} />
+          سعر الدخول من القالب (<span className="ltr">{pick.price}</span> د.أ) بدل سعر الفعاليّة الحاليّ. الحجوزات اللي سعرها مقفول بتضلّ زي ما هي.
+        </label>}
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button type="button" className="wa-btn primary" disabled={busy || !pick} onClick={() => setKind('bingo')}>🎱 افتح لعبة البنجو</button>
+          <button type="button" className="wa-btn" disabled={busy} onClick={() => setPicking(false)}>إلغاء</button>
+        </div>
+      </div>}
       {err && <Banner tone="danger">{err}</Banner>}
     </Card>
   </>;

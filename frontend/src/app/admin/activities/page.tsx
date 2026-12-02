@@ -226,7 +226,17 @@ export default function ActivitiesPage() {
 
   // ── Handlers ──
   async function handleCreateActivity(data: any) {
-    await apiFetch('/api/activities', { method: 'POST', body: JSON.stringify(data) });
+    const { gameKind, bingo, ...actData } = data || {};
+    const act: any = await apiFetch('/api/activities', { method: 'POST', body: JSON.stringify(actData) });
+    // 🎱 فعاليّة بنجو: لعبتها بتنفتح جوّاتها من القالب المختار (كما هو أو معدّل لهالليلة)
+    if (gameKind === 'bingo' && act?.id) {
+      try {
+        await apiFetch('/api/bingo/host/night', { method: 'POST', body: JSON.stringify({ activityId: act.id, kind: 'bingo', ...(bingo || {}) }) });
+      } catch (e: any) {
+        await fetchAll();
+        throw new Error(`انعملت الفعاليّة، بس لعبة البنجو ما انفتحت: ${e?.message || ''}. افتح الفعاليّة وجهّز البنجو من «نوع الليلة».`);
+      }
+    }
     setShowActivityForm(false);
     await fetchAll();
   }

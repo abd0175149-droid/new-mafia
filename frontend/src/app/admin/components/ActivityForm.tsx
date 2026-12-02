@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import CityBadge, { LocationOptgroups } from '@/components/admin/CityBadge';
 import { useActiveSeason } from '@/hooks/useActiveSeason';
 import { AR_MONTHS } from '@/lib/constants';
+import { BingoNightPicker, nightPayload, type NightPick } from '@/components/bingo/BingoTemplates';
 
 interface ActivityFormProps {
   locations: any[];
@@ -27,6 +28,15 @@ export default function ActivityForm({ locations, onSubmit, onCancel }: Activity
   const [maxCapacity, setMaxCapacity] = useState('20');
   const [difficulty, setDifficulty] = useState('medium');
   const [submitting, setSubmitting] = useState(false);
+  // 🎱 نوع الفعاليّة (قرار المالك 2026-12-02): مافيا ← غرفة مافيا عادي؛ بنجو ← لعبة بنجو من قالب (كما هو أو معدّل)
+  const [gameKind, setGameKind] = useState<'mafia' | 'bingo'>('mafia');
+  const [bingoPick, setBingoPick] = useState<NightPick | null>(null);
+  const [submitErr, setSubmitErr] = useState('');
+  const onPick = (p: NightPick) => {
+    // سعر البنجو منفصل: سعر القالب بيتعبّى بحقل السعر لمّا يتغيّر القالب
+    if (p.price != null && p.templateId !== bingoPick?.templateId) setBasePrice(String(p.price));
+    setBingoPick(p);
+  };
   const [sendNotification, setSendNotification] = useState(true);
   // 🏙️ هدفُ الإشعار: لاعبو مدينة المكان افتراضاً، و«الكلّ» استثناءً لهذه المرّة (مدينةٌ بلا لاعبين بعد)
   const [notifyScope, setNotifyScope] = useState<'city' | 'all'>('city');
@@ -96,7 +106,7 @@ export default function ActivityForm({ locations, onSubmit, onCancel }: Activity
     e.preventDefault();
     if (!date) return;
     if (!locationId) { setLocTouched(true); return; }
-    setSubmitting(true);
+    setSubmitting(true); setSubmitErr('');
     try {
       const d = new Date(date);
       const locName = selectedLocation?.name || 'Activity';
@@ -129,8 +139,10 @@ export default function ActivityForm({ locations, onSubmit, onCancel }: Activity
         addGameFeeToBill: menuOrderingEnabled && addGameFeeToBill,
         geofenceEnabled: geofenceEnabled && venueHasPoint,
         geofenceRadiusM: geofenceRadiusM === '' ? null : Number(geofenceRadiusM),
+        gameKind,
+        bingo: gameKind === 'bingo' && bingoPick ? nightPayload(bingoPick) : null,
       });
-    } finally { setSubmitting(false); }
+    } catch (e: any) { setSubmitErr(e?.message || 'تعذّر الحفظ'); } finally { setSubmitting(false); }
   }
 
 
@@ -155,6 +167,22 @@ export default function ActivityForm({ locations, onSubmit, onCancel }: Activity
             </select>
             {locTouched && !locationId && <p className="text-[11px] text-rose-400 mt-1">المكان مطلوب</p>}
           </div>
+        </div>
+
+        {/* 🎱 نوع الفعاليّة */}
+        <div>
+          <label className="block text-xs text-gray-400 mb-1.5">نوع الفعاليّة</label>
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="نوع الفعاليّة">
+            {([['mafia', '🎭 مافيا', 'غرفة مافيا بالوضع العادي'], ['bingo', '🎱 بنجو', 'لعبة بنجو من قالب']] as const).map(([k, l, h]) => (
+              <button key={k} type="button" role="radio" aria-checked={gameKind === k} onClick={() => setGameKind(k)}
+                className={`text-right px-4 py-2.5 rounded-xl border text-sm transition-all ${gameKind === k ? 'bg-amber-500/15 border-amber-500/50 text-amber-200' : 'bg-gray-900/40 border-gray-700/40 text-gray-300'}`}>
+                <b className="block">{l}</b><small className="text-[11px] text-gray-400">{h}</small>
+              </button>))}
+          </div>
+          {gameKind === 'bingo' && <div className="mt-3 p-3 rounded-xl border border-amber-500/20 bg-gray-900/40">
+            <BingoNightPicker value={bingoPick} onChange={onPick} idp="af-np" />
+            <p className="text-[11px] text-gray-500 mt-2">سعر البنجو منفصل عن المافيا: سعر القالب بيتعبّى تحت بحقل السعر، وبتقدر تغيّره. الدخول للحاجزين على الفعاليّة بس.</p>
+          </div>}
         </div>
 
         {/* 🏙️ سطرٌ مشتقّ: الاسمُ التلقائيّ والمدينةُ والتصنيفُ الذي ستُحتسب له المباريات — قبل الحفظ فلا مفاجأة */}
@@ -393,9 +421,10 @@ export default function ActivityForm({ locations, onSubmit, onCancel }: Activity
           </div>
         )}
 
+        {submitErr && <p role="alert" className="text-sm text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">{submitErr}</p>}
         {/* Buttons */}
         <div className="flex items-center gap-3 pt-2">
-          <button type="submit" disabled={submitting || !date || !locationId}
+          <button type="submit" disabled={submitting || !date || !locationId || (gameKind === 'bingo' && !bingoPick)}
             title={!locationId ? 'المكان مطلوب' : undefined}
             className="flex-1 py-3 bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold rounded-xl hover:opacity-90 transition disabled:opacity-50">
             {submitting ? 'جاري الإضافة...' : 'إضافة النشاط'}

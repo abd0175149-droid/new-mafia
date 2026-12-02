@@ -266,13 +266,27 @@ export function cleanLyricEcho(lines: any[], artist: string) {
 export const karaokeFrom = (lines: any[]) => { const ss = (lines || []).map((l: any) => l?.s).filter((n: any) => typeof n === 'number'); return ss.length ? Math.max(0, Math.round((Math.min(...ss) - 5) * 100) / 100) : null; };
 
 // ── إعداد الليلة ────────────────────────────────────────
-export interface FqConfig { types: FqType[]; categoryIds: number[]; difficulty: [number, number]; songTags: string[]; emojiCategoryIds: number[] }
+/** 🎁 جائزة كلّ نوع فقرة (من كتالوج الجوائز أو نصّ حرّ) — تطلع مقترحة لليدر عند إعلان الفائز (قرار المالك 2026-12-02) */
+export type FqPrize = { prizeId: number | null; prizeText: string };
+export interface FqConfig { types: FqType[]; categoryIds: number[]; difficulty: [number, number]; songTags: string[]; emojiCategoryIds: number[]; prizes: Partial<Record<FqType, FqPrize>> }
+const cleanPrizes = (p: any): Partial<Record<FqType, FqPrize>> => {
+  const out: Partial<Record<FqType, FqPrize>> = {};
+  for (const t of TYPES) {
+    const x = p?.[t]; if (!x || typeof x !== 'object') continue;
+    const id = Number(x.prizeId); const text = String(x.prizeText || '').trim().slice(0, 120);
+    if (Number.isInteger(id) && id > 0) out[t] = { prizeId: id, prizeText: '' };
+    else if (text) out[t] = { prizeId: null, prizeText: text };
+  }
+  return out;
+};
+export const cleanFqConfig = (c: any): FqConfig => cleanConfig(c);
 const cleanConfig = (c: any): FqConfig => ({
   types: (Array.isArray(c?.types) ? c.types : TYPES).filter((t: any) => (TYPES as readonly string[]).includes(t)) as FqType[],
   categoryIds: (Array.isArray(c?.categoryIds) ? c.categoryIds : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0),
   difficulty: [Math.min(3, Math.max(1, Number(c?.difficulty?.[0]) || 1)), Math.min(3, Math.max(1, Number(c?.difficulty?.[1]) || 3))] as [number, number],
   songTags: cleanTags(c?.songTags),
   emojiCategoryIds: (Array.isArray(c?.emojiCategoryIds) ? c.emojiCategoryIds : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0),
+  prizes: cleanPrizes(c?.prizes),
 });
 export async function gameConfig(gameId: number) {
   const [r] = rows(await db0().execute(sql`SELECT config FROM fq_game_config WHERE game_id = ${gameId}`));
@@ -416,6 +430,8 @@ export async function hostAct(gameId: number, staffId: number | null, body: any)
         if (['checking', 'tie'].includes(g.phase)) throw err('في ضغطة «بينجو» قيد التحقق. استنّى النتيجة أول');
         const type = String(body?.type || '') as FqType;
         if (!(TYPES as readonly string[]).includes(type)) throw err('نوع الفقرة مش معروف');
+        // إعداد الليلة (القالب) هو المرجع: نوع مش مفعّل ما بينفتح
+        { const { config } = await gameConfig(gameId); if (!config.types.includes(type)) throw err('هالنوع من الفقرات مش مفعّل لهالليلة'); }
         const itemId = Number(body?.itemId) || null;
         let mode: 'app' | 'aloud' = body?.mode === 'aloud' ? 'aloud' : 'app';
         let item: any = {}, dq: any[] = [];

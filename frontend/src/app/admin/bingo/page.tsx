@@ -10,6 +10,8 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Badge, Banner, Card, Empty, Field, Seg, Setting, Skel, Toggle } from '../whatsapp/wa-ui';
 import GameEditor, { call, KIND, STATUS, N } from '@/components/bingo/BingoGameEditor';
+import { TemplateEditor, type Tpl } from '@/components/bingo/BingoTemplates';
+import { cleanFk } from '@/components/fakarat/FakaratGameConfig';
 import '../whatsapp/wa.css';
 import '../dash.css';
 
@@ -62,14 +64,16 @@ export default function AdminBingoPage() {
   const [meta, setMeta] = useState<{ patterns: any[]; defaults: any } | null>(null);
   const [edit, setEdit] = useState<any | null | 'new'>(null);
   const [editPrize, setEditPrize] = useState<any | null>(null);
-  const [tab, setTab] = useState<'games' | 'prizes' | 'vouchers'>('games');
+  const [tab, setTab] = useState<'games' | 'templates' | 'prizes' | 'vouchers'>('templates');
+  const [templates, setTemplates] = useState<Tpl[] | null>(null);
+  const [editTpl, setEditTpl] = useState<Tpl | null | 'new'>(null);
   const [err, setErr] = useState('');
   const [role, setRole] = useState('');
 
   const load = useCallback(async () => {
     try {
-      const [g, p, m] = await Promise.all([call('/admin/games'), call('/admin/prizes'), call('/admin/meta')]);
-      setGames(g.games); setPrizes(p.prizes); setMeta(m); setErr('');
+      const [g, p, m, t] = await Promise.all([call('/admin/games'), call('/admin/prizes'), call('/admin/meta'), call('/admin/templates?all=1')]);
+      setGames(g.games); setPrizes(p.prizes); setMeta(m); setTemplates(t.templates || []); setErr('');
     } catch (e: any) { setErr(e.message); setGames([]); }
   }, []);
   useEffect(() => { load(); try { setRole(JSON.parse(localStorage.getItem('user') || '{}')?.role || ''); } catch { /* */ } }, [load]);
@@ -80,8 +84,8 @@ export default function AdminBingoPage() {
 
   return (
     <div className="wa dash dash-sw" dir="rtl" style={{ background: 'transparent' }}>
-      <header className="dash-h"><div><h1>البنجو</h1><p>الألعاب وإعداداتها قبل الفعاليّة، وكتالوج الجوائز، وصرف القسائم.</p></div></header>
-      <Seg value={tab} onChange={setTab} options={[['games', 'الألعاب'], ['prizes', 'الجوائز'], ['vouchers', 'صرف قسيمة']] as const} label="الأقسام" />
+      <header className="dash-h"><div><h1>البنجو</h1><p>قوالب الألعاب (بتختار منها لمّا تكون الفعاليّة بنجو)، والألعاب، وكتالوج الجوائز، وصرف القسائم.</p></div></header>
+      <Seg value={tab} onChange={setTab} options={[['templates', 'القوالب'], ['games', 'الألعاب'], ['prizes', 'الجوائز'], ['vouchers', 'صرف قسيمة']] as const} label="الأقسام" />
       {err && <Banner tone="danger">{err}</Banner>}
 
       {tab === 'games' && (edit ? (
@@ -102,6 +106,23 @@ export default function AdminBingoPage() {
                   {role === 'admin' && (g.status === 'setup' || g.is_test) && <button type="button" className="wa-btn" onClick={() => del(g.id)}>حذف</button>}
                 </div>))}</div>}
           <p className="dash-sw-more">شاشة القاعة بلا رقم لعبة (<N>/bingo/tv</N>) تعرض اللعبة المفتوحة الآن وحدها. واللاعبون يدخلون من <N>/bingo</N> أو من بطاقة البنجو في رئيسيّة التطبيق حين يُفعَّل المفتاح في «مفاتيح النظام».</p>
+        </Card>
+      ))}
+
+      {tab === 'templates' && (editTpl && meta ? (
+        <TemplateEditor key={editTpl === 'new' ? 'new' : editTpl.id} tpl={editTpl === 'new' ? null : editTpl} prizes={prizes} meta={meta}
+          onSaved={list => { setTemplates(list); setEditTpl(null); }} onClose={() => setEditTpl(null)} />
+      ) : (
+        <Card title="قوالب الألعاب" aside={canEdit && <button type="button" className="wa-btn primary" onClick={() => setEditTpl('new')}>+ قالب جديد</button>}>
+          <p className="dash-sw-more" style={{ marginTop: 0 }}>القالب فيه مراحل اللعبة وجوائزها، والقواعد، والفقرات المسموحة وجائزة كلّ فقرة، وسعر الدخول. لمّا تعمل فعاليّة بنجو بتختار القالب كما هو، أو بتعدّل عليه لهالليلة.</p>
+          {templates === null ? <div className="stack"><Skel h={44} /><Skel h={44} /></div>
+            : !templates.length ? <Empty icon="📋" title="ما في قوالب بعد">أنشئ قالب، أو افتح لعبة من «الألعاب» واضغط «احفظها قالباً».</Empty>
+              : <div style={{ display: 'grid', gap: 8 }}>{templates.map(t => (
+                <div key={t.id} className="wa-card" style={{ padding: 12, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, opacity: t.active ? 1 : .55 }}>
+                  <div style={{ flex: 1, minWidth: 180 }}><b>{t.name}</b> {t.isDefault && <Badge tone="ok">الافتراضيّ</Badge>} {!t.active && <Badge>مطفأ</Badge>}
+                    <div className="dash-sw-more" style={{ margin: 0 }}><N>{t.stages.length}</N> مراحل · الفقرات: {cleanFk(t.fqConfig).types.length ? <N>{cleanFk(t.fqConfig).types.length}</N> : 'بدون'}{t.price != null ? <> · الدخول <N>{t.price}</N> د.أ</> : null}</div></div>
+                  {canEdit && <button type="button" className="wa-btn" onClick={() => setEditTpl(t)}>تعديل</button>}
+                </div>))}</div>}
         </Card>
       ))}
 

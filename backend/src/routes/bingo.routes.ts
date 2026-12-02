@@ -14,7 +14,7 @@ import { rateLimit } from '../middleware/rate-limit.js';
 import { getDB } from '../config/db.js';
 import {
   BINGO_FLAG, BingoError, bingoAccess, testGameFor, liveState, soundBeat, claimTvSound, meState, join, claim, pickOffer, hostAction, hostState, currentGameId,
-  gameForPlayer, hostNights, setupNight, unsetNight,
+  gameForPlayer, hostNights, setupNight, unsetNight, listTemplates, saveTemplate, templateFromGame,
   listGames, gameDetail, createGame, updateGame, deleteGame, listPrizes, savePrize, myVouchers, findVoucher, redeemVoucher,
   type HostAction,
 } from '../services/bingo.service.js';
@@ -156,7 +156,11 @@ router.post('/host/night', authenticate, leaderOrAbove, async (req: Request, res
   if (!aid) return res.status(400).json({ error: 'الفعاليّة غير محدّدة' });
   try {
     if (req.body?.kind === 'mafia') return res.json({ success: true, ...(await unsetNight(aid)) });
-    res.json({ success: true, game: await setupNight(aid, req.user?.id ?? null) });
+    // 📋 من قالب (templateId) كما هو، أو مع تعديلات فوقه (stages/settings/fqConfig/title/theme)، وapplyPrice لسعره
+    const b = req.body || {};
+    res.json({ success: true, game: await setupNight(aid, req.user?.id ?? null, {
+      templateId: b.templateId, stages: b.stages, settings: b.settings, fqConfig: b.fqConfig, title: b.title, theme: b.theme, applyPrice: b.applyPrice === true,
+    }) });
   } catch (e) { fail(res, e); }
 });
 // المراحل والجوائز: ما بدأ منها يبقى كما هو (الخادم يحفظه)، ويُعدَّل ما بعده ويُضاف
@@ -186,6 +190,21 @@ router.get('/admin/activity/:id', authenticate, leaderOrAbove, async (req: Reque
 router.get('/admin/meta', authenticate, (_req: Request, res: Response) => {
   res.json({ success: true, patterns: PATTERNS.map(p => ({ id: p, label: PATTERN_LABEL[p] })), defaults: DEFAULT_SETTINGS });
 });
+// ── 📋 قوالب الألعاب: الليدر يقرأها (يختار منها من جوّاله)، والإدارة تكتبها ──
+router.get('/admin/templates', authenticate, leaderOrAbove, async (req: Request, res: Response) => {
+  noStore(res);
+  try { res.json({ success: true, templates: await listTemplates(req.query.all === '1') }); } catch (e) { fail(res, e); }
+});
+router.post('/admin/templates', authenticate, managerOrAbove, async (req: Request, res: Response) => {
+  noStore(res);
+  try { res.json({ success: true, template: await saveTemplate(req.body || {}, req.user?.id ?? null), templates: await listTemplates(true) }); } catch (e) { fail(res, e); }
+});
+router.post('/admin/templates/from-game/:id', authenticate, managerOrAbove, async (req: Request, res: Response) => {
+  noStore(res);
+  const id = gid(req.params.id); if (!id) return res.status(400).json({ error: 'اللعبة غير محدّدة' });
+  try { res.json({ success: true, template: await templateFromGame(id, String(req.body?.name || ''), req.user?.id ?? null) }); } catch (e) { fail(res, e); }
+});
+
 router.get('/admin/games', authenticate, leaderOrAbove, async (_req: Request, res: Response) => {
   noStore(res);
   try { res.json({ success: true, games: await listGames() }); } catch (e) { fail(res, e); }

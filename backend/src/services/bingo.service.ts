@@ -91,6 +91,13 @@ export async function ensureBingoTables(db: any) {
   //    عمودٌ وحده (لا settings): حفظ إعدادات اللعبة من لوحة التحكّم ينظّف settings فيمسحه.
   //    {src:'tv'|'leader', dev: جهاز الشاشة اللي بيطلع منها الصوت, cmd:{k:'test'|'hush', at}}
   await db.execute(sql`ALTER TABLE bingo_games ADD COLUMN IF NOT EXISTS sound JSONB NOT NULL DEFAULT '{}'::jsonb`);
+  // 📋 قوالب ألعاب البنجو (قرار المالك 2026-12-02): المراحل وجوائزها، القواعد، الفقرات وفلاترها وجائزة كلّ نوع، وسعر الدخول.
+  //    الفعاليّة البنجو بتنفتح لعبتها من قالب كما هو أو بعد التعديل. «الافتراضيّ» بيُستعمل لمّا ما يُختار قالب.
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS bingo_templates (
+    id SERIAL PRIMARY KEY, name VARCHAR(120) NOT NULL, stages JSONB NOT NULL DEFAULT '[]'::jsonb, settings JSONB NOT NULL DEFAULT '{}'::jsonb,
+    fq_config JSONB NOT NULL DEFAULT '{}'::jsonb, price NUMERIC(10,2), theme VARCHAR(12) NOT NULL DEFAULT 'club',
+    is_default BOOLEAN NOT NULL DEFAULT false, active BOOLEAN NOT NULL DEFAULT true, created_by INTEGER,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
   await db.execute(sql`ALTER TABLE bingo_winners DROP CONSTRAINT IF EXISTS bingo_winners_game_id_stage_idx_key`);
   await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_bingo_winners_player ON bingo_winners (game_id, stage_idx, player_id, kind)`);
   // قسائم النادي (قرار المالك d3: نظامٌ عامّ للنادي، والبنجو أوّل مصدر). رقميّة فقط — لا ورق (r4).
@@ -216,21 +223,96 @@ export async function hostNights() {
 const DEFAULT_NIGHT_STAGES = [
   { pattern: 'line', newCard: true }, { pattern: 'two_lines', newCard: false }, { pattern: 'full', newCard: false },
 ];
-/** الليدر يجعل الفعاليّة ليلة بنجو: النوع على الفعاليّة نفسها (الحجوزات كما هي)، ولعبةٌ مربوطة بها تُجهَّز مراحلها */
-export async function setupNight(activityId: number, staffId: number | null) {
+// ── 📋 القوالب ──────────────────────────────────────────
+const tplOut = (r: any) => ({
+  id: r.id, name: r.name, stages: cleanStages(r.stages), settings: cleanSettings(r.settings), fqConfig: r.fq_config || {},
+  price: r.price == null ? null : Number(r.price), theme: r.theme === 'launch' ? 'launch' : 'club', isDefault: !!r.is_default, active: !!r.active,
+  updatedAt: ms(r.updated_at),
+});
+export async function listTemplates(all = false) {
+  const db = getDB(); if (!db) return [];
+  return rows(await db.execute(all ? sql`SELECT * FROM bingo_templates ORDER BY active DESC, is_default DESC, name`
+    : sql`SELECT * FROM bingo_templates WHERE active ORDER BY is_default DESC, name`)).map(tplOut);
+}
+export async function getTemplate(id: number) {
+  const db = getDB(); if (!db) return null;
+  const [r] = rows(await db.execute(sql`SELECT * FROM bingo_templates WHERE id = ${id}`));
+  return r ? tplOut(r) : null;
+}
+export async function saveTemplate(input: any, staffId: number | null) {
+  const db = getDB(); if (!db) throw err('قاعدة البيانات غير متاحة', 503);
+  const name = String(input?.name || '').trim().slice(0, 120);
+  if (!name) throw err('اكتب اسم القالب');
+  const stages = cleanStages(input?.stages); if (!stages.length) throw err('القالب بدّه مرحلة وحدة على الأقلّ');
+  const settings = cleanSettings(input?.settings);
+  const { cleanFqConfig } = await import('./fakarat.service.js');
+  const fq = cleanFqConfig(input?.fqConfig || {});
+  const p = input?.price === '' || input?.price == null ? null : Number(input.price);
+  const price = p != null && Number.isFinite(p) && p >= 0 ? Math.round(p * 100) / 100 : null;
+  const theme = input?.theme === 'launch' ? 'launch' : 'club';
+  const isDefault = !!input?.isDefault, active = input?.active !== false;
+  const id = Number(input?.id) || null;
   return inTx(async t => {
+    if (isDefault) await t.execute(sql`UPDATE bingo_templates SET is_default = false WHERE is_default AND id <> ${id ?? 0}`);
+    if (id) {
+      const [r] = rows(await t.execute(sql`UPDATE bingo_templates SET name = ${name}, stages = ${JSON.stringify(stages)}::jsonb, settings = ${JSON.stringify(settings)}::jsonb,
+        fq_config = ${JSON.stringify(fq)}::jsonb, price = ${price}, theme = ${theme}, is_default = ${isDefault}, active = ${active}, updated_at = now()
+        WHERE id = ${id} RETURNING *`));
+      if (!r) throw err('القالب غير موجود', 404);
+      return tplOut(r);
+    }
+    const [r] = rows(await t.execute(sql`INSERT INTO bingo_templates (name, stages, settings, fq_config, price, theme, is_default, active, created_by)
+      VALUES (${name}, ${JSON.stringify(stages)}::jsonb, ${JSON.stringify(settings)}::jsonb, ${JSON.stringify(fq)}::jsonb, ${price}, ${theme}, ${isDefault}, ${active}, ${staffId}) RETURNING *`));
+    return tplOut(r);
+  });
+}
+/** قالب من لعبة موجودة (مراحلها وقواعدها وفقراتها) */
+export async function templateFromGame(gameId: number, name: string, staffId: number | null) {
+  const g = await getGame(gameId); if (!g) throw err('اللعبة غير موجودة', 404);
+  const { gameConfig } = await import('./fakarat.service.js');
+  const { config } = await gameConfig(gameId);
+  return saveTemplate({ name: name || g.title, stages: g.stages, settings: g.settings, fqConfig: config, theme: g.theme }, staffId);
+}
+
+/** الليدر/الإدارة يجعلون الفعاليّة ليلة بنجو: النوع على الفعاليّة نفسها (الحجوزات كما هي)، ولعبةٌ مربوطة بها تُجهَّز
+ *  من قالب (أو القالب الافتراضيّ، أو المراحل الافتراضيّة) — مع تعديلات اختياريّة فوقه: stages/settings/fqConfig/title/theme.
+ *  لعبة موجودة لسّا بالتجهيز بتتحدّث بالقالب الجديد؛ وبعد فتح الأبواب بترجع كما هي. applyPrice: سعر القالب يصير سعر الفعاليّة. */
+export async function setupNight(activityId: number, staffId: number | null, opts: any = {}) {
+  const tid = Number(opts?.templateId) || null;
+  const tpl = tid ? await getTemplate(tid) : (await listTemplates()).find(x => x.isDefault) || null;
+  if (tid && !tpl) throw err('القالب غير موجود', 404);
+  const hasOverride = !!(tpl || opts?.stages || opts?.settings || opts?.fqConfig);
+  const stages = cleanStages(opts?.stages ?? tpl?.stages ?? DEFAULT_NIGHT_STAGES);
+  const settings = cleanSettings(opts?.settings ?? tpl?.settings ?? {});
+  const fqConfig = opts?.fqConfig ?? tpl?.fqConfig ?? null;
+  const title = String(opts?.title || '').trim().slice(0, 160) || 'ليلة بنجو';
+  const theme = (opts?.theme ?? tpl?.theme) === 'launch' ? 'launch' : 'club';
+  const price = opts?.applyPrice && tpl?.price != null ? tpl.price : null;
+  const id = await inTx(async t => {
     const [a] = rows(await t.execute(sql`SELECT a.id, a.name, a.location_id, a.status, a.deleted_at FROM activities a WHERE a.id = ${activityId} FOR UPDATE`));
     if (!a || a.deleted_at || a.status === 'cancelled') throw err('الفعاليّة غير موجودة', 404);
     const [mafia] = rows(await t.execute(sql`SELECT 1 AS ok FROM sessions WHERE activity_id = ${activityId} AND deleted_at IS NULL LIMIT 1`));
     if (mafia) throw err('فُتحت لهذه الفعاليّة غرفة مافيا. لا تُحوَّل إلى بنجو');
     await t.execute(sql`UPDATE activities SET game_kind = 'bingo' WHERE id = ${activityId}`);
-    const [g] = rows(await t.execute(sql`SELECT id FROM bingo_games WHERE activity_id = ${activityId} AND status <> 'ended' ORDER BY id DESC LIMIT 1`));
-    if (g) return Number(g.id);
+    if (price != null) await t.execute(sql`UPDATE activities SET base_price = ${price} WHERE id = ${activityId}`);
+    const [g] = rows(await t.execute(sql`SELECT id, status FROM bingo_games WHERE activity_id = ${activityId} AND status <> 'ended' ORDER BY id DESC LIMIT 1`));
+    if (g) {
+      if (g.status === 'setup' && hasOverride) {
+        await t.execute(sql`UPDATE bingo_games SET title = ${title}, stages = ${JSON.stringify(stages)}::jsonb, settings = ${JSON.stringify(settings)}::jsonb,
+          theme = ${theme}, seq = seq + 1, updated_at = now() WHERE id = ${g.id}`);
+        return { id: Number(g.id), fresh: true };
+      }
+      return { id: Number(g.id), fresh: false };
+    }
     const [n] = rows(await t.execute(sql`INSERT INTO bingo_games (title, activity_id, location_id, settings, stages, theme, is_test, created_by)
-      VALUES ('ليلة بنجو', ${activityId}, ${a.location_id ?? null}, ${JSON.stringify(cleanSettings({}))}::jsonb, ${JSON.stringify(cleanStages(DEFAULT_NIGHT_STAGES))}::jsonb,
-        'club', false, ${staffId}) RETURNING id`));
-    return Number(n.id);
-  }).then(id => gameDetail(id));
+      VALUES (${title}, ${activityId}, ${a.location_id ?? null}, ${JSON.stringify(settings)}::jsonb, ${JSON.stringify(stages)}::jsonb,
+        ${theme}, false, ${staffId}) RETURNING id`));
+    return { id: Number(n.id), fresh: true };
+  });
+  // فقرات الليلة وجوائزها من القالب (أو التعديل)
+  if (id.fresh && fqConfig) { const { saveGameConfig } = await import('./fakarat.service.js'); await saveGameConfig(id.id, { config: fqConfig }); }
+  dropCache(id.id);
+  return gameDetail(id.id);
 }
 /** يرجع الفعاليّة مافيا ما دامت لعبة البنجو لم تُفتح أبوابها (تُحذف اللعبة غير المبدوءة) */
 export async function unsetNight(activityId: number) {
