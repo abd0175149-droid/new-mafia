@@ -29,6 +29,7 @@ export type FqType = typeof TYPES[number];
 const SONG_TYPES: Record<string, 'rev' | 'intro' | 'complete' | 'karaoke'> = { rev: 'rev', intro: 'intro', complete: 'complete', karaoke: 'karaoke' };
 export const LIVE_SEC = 15;          // مدّة الجواب من التطبيق
 const LEAD_MS = 1500;                // الشاشة والصوت يبدآن معاً بعد ثانية ونصف من ضغطة الليدر
+const WIN_SONG_MS = 1800;            // الأغنية الأصليّة بعد إعلان الفائز: بعد موسيقى الفوز
 export const SONGS_DIR = path.resolve('uploads/fakarat/songs');
 
 // ── الجداول ─────────────────────────────────────────────
@@ -320,13 +321,18 @@ export async function publicInterlude(gameId: number) {
   if (r.stage === 'live') {
     const key = r.type === 'rev' ? 'rev' : r.type === 'intro' ? 'intro' : r.type === 'complete' ? 'lead' : r.type === 'karaoke' ? 'inst' : null;
     if (key && f[key]) audio = { url: f[key], at: ms(r.t0), offset: r.type === 'karaoke' ? (it.karaokeStart || 0) : 0 };
-  } else if (r.stage === 'reveal' && ['rev', 'intro', 'complete'].includes(r.type) && f.ans) audio = { url: f.ans, at: ms(r.stage_at), offset: 0 };
+  } else if (r.stage === 'winner' && ['rev', 'intro', 'complete'].includes(r.type) && f.ans) {
+    // 🎵 الأغنية الأصليّة بتشتغل لمّا الليدر يعلن الفائز — بعد موسيقى الفوز (قرار المالك 2026-12-02)، مش لمّا يخلص الوقت
+    audio = { url: f.ans, at: (ms(r.stage_at) || Date.now()) + WIN_SONG_MS, offset: 0 };
+  }
   // تحميل مسبق للابتوب الصوت قبل «ابدأ» (موسيقى الكاريوكي أغنية كاملة ~٦ ميغا). مقطع الجواب لا يُسبق تحميله أبداً: بيكشف الجواب.
   let preload: string | null = null;
   if (r.stage === 'title' || r.stage === 'spun') {
     const key = r.type === 'rev' ? 'rev' : r.type === 'intro' ? 'intro' : r.type === 'complete' ? 'lead' : r.type === 'karaoke' ? 'inst' : null;
     if (key && f[key]) preload = f[key];
   }
+  // بعد الكشف الجواب صار معروف: الأغنية الأصليّة بتتحمّل من هلّق، فبتكون جاهزة لحظة إعلان الفائز
+  if (r.stage === 'reveal' && ['rev', 'intro', 'complete'].includes(r.type) && f.ans) preload = f.ans;
   return {
     id: r.id, type: r.type, mode: r.mode, showOpts, stage: r.stage, stageAt: ms(r.stage_at), t0: ms(r.t0), liveSec: LIVE_SEC,
     item, dq, people: (r.people || []).map((p: any) => p.name), score: r.score || [0, 0],

@@ -69,6 +69,13 @@ export default function FakaratTv({ iv, now, names }: { iv: Interlude; now: numb
   if (iv.stage === 'rating') return <div className="ilz"><div className="ik">قيّموا من جوالاتكم</div><div className="who">{iv.people[0]}</div>
     <div className="meter">★ {iv.ratings.avg.toFixed(1)}</div><div className="isub">{AR(iv.ratings.n)} تقييم</div></div>;
 
-  return <div className="ilz"><div className="ik">الفائز · {title}</div><div className="who">{iv.winner}</div>
+  // الفائز مع سؤاله: السؤال وجوابه، أو الأغنية (وهي بتشتغل هلّق)
+  const song = ['rev', 'intro', 'complete', 'karaoke'].includes(iv.type);
+  const ans = song ? `«${iv.item.answer || iv.item.title || ''}»${iv.item.artist ? ` · ${iv.item.artist}` : ''}`
+    : iv.type === 'emoji' ? `${iv.item.clue || ''} ${iv.item.answer || ''}` : iv.type === 'quiz' ? iv.item.answer || '' : '';
+  return <div className="ilz"><div className="ik">الفائز · {title}</div>
+    {iv.type === 'quiz' && iv.item.text && <div className="isub sm">{iv.item.text}</div>}
+    <div className="who">{iv.winner}</div>
+    {ans && <div className="isub">{song ? '🎵 ' : 'الجواب: '}{ans}</div>}
     <div className="pz">🥤 هدية من البار{iv.prize ? `: ${iv.prize}` : ''}</div></div>;
 }

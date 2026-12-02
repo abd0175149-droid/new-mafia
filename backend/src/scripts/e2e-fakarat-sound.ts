@@ -61,8 +61,9 @@ try {
     }
     await wait(type === 'rev' ? 10_500 : type === 'intro' ? 4500 : type === 'complete' ? 15_000 : type === 'karaoke' ? 12_000 : 6000);
     if (type === 'karaoke') { await act({ action: 'rateopen' }); await wait(4000); }
-    await act({ action: 'reveal' }); await wait(['rev', 'intro', 'complete'].includes(type) ? 10_000 : 3000);
-    await act({ action: 'winner', playerId: A.playerId }); await wait(4000);
+    await act({ action: 'reveal' }); await wait(3000);
+    // الأغنية الأصليّة بعد إعلان الفائز (مش بالكشف)
+    await act({ action: 'winner', playerId: A.playerId }); await wait(['rev', 'intro', 'complete'].includes(type) ? 12_000 : 4000);
     await act({ action: 'close' }); await wait(2500);
   }
 

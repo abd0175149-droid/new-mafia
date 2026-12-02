@@ -3,7 +3,7 @@
 // • active: هالجهاز هو مصدر الصوت الآن. غير هيك ساكت تماماً (وبيسكت فوراً لو الليدر غيّر المصدر).
 // • المتصفّح ما بيسمح بالصوت قبل ضغطة على الجهاز: unlock() من ضغطة. ready = الصوت مفتوح فعلاً.
 // • كلّ مرحلة بالفقرة إلها صوتها: المقطع (بالعكس، المقدّمة، كمّل الكلمة، موسيقى الكاريوكي) بلحظة مشتركة مع الشاشة،
-//   والجواب بعد الكشف، والمؤثّرات (بداية، قرعة، تفكير، تكتكة آخر ٥ ثواني، فائز).
+//   والمؤثّرات (بداية، قرعة، تفكير، تكتكة آخر ٥ ثواني، كشف، فائز). الأغنية الأصليّة بس لمّا الليدر يعلن الفائز.
 // • cmd: أمر من الليدر للشاشة (نغمة تجربة / أسكت) — بيتنفّذ إذا وصل خلال ١٥ ثانية من إرساله.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { serverNow } from '@/components/bingo/bingo-client';
@@ -45,8 +45,9 @@ export function useInterludeSound(iv: Interlude | null, active: boolean, cmd?: S
         if (iv.audio) snd.clip(iv.audio.url, iv.type === 'karaoke' ? `كاريوكي «${iv.item.title}»` : TYPE_LABEL[iv.type], iv.audio.at, iv.audio.offset, serverNow, iv.type === 'karaoke');
         else if (iv.type !== 'karaoke') snd.fx.think();
       } else if (iv.stage === 'rating') { snd.stop(); snd.fx.think(); }
-      else if (iv.stage === 'reveal') { if (iv.audio) snd.clip(iv.audio.url, `الجواب: «${name}»`, iv.audio.at, 0, serverNow); else { snd.stop(); snd.fx.chime(); } }
-      else if (iv.stage === 'winner') { snd.stop(); snd.fx.fanfare(); }
+      else if (iv.stage === 'reveal') { snd.stop(); snd.fx.chime(); }
+      // إعلان الفائز: موسيقى الفوز، وبعدها الأغنية الأصليّة (بالعكس، المقدّمة، كمّل الكلمة)
+      else if (iv.stage === 'winner') { snd.stop(); snd.fx.fanfare(); if (iv.audio) snd.clip(iv.audio.url, `الأغنية: «${name}»`, iv.audio.at, 0, serverNow); }
       else if (iv.stage === 'prize') snd.fx.chime();
     }
     prev.current = { id: iv.id, stage: iv.stage, score, tick: changed ? -1 : p.tick };

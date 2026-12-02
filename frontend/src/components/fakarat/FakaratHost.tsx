@@ -103,7 +103,8 @@ export default function FakaratHost({ gameId, onClose }: { gameId: number; onClo
       {S('الجواب (إلك بس)', <><div className="lk-kv"><span>{run.type === 'quiz' ? String(it.text).slice(0, 80) : run.type === 'emoji' ? it.clue : run.type === 'duel' ? (run.dq?.[run.dqi]?.text || 'خلصت الأسئلة') : it.artist}</span><b>{answer}</b></div>
         {it.reveal && <p className="lk-hint">بعد الكشف: {it.reveal}</p>}
         {run.type === 'karaoke' && <p className="lk-hint">الموسيقى والكلمات بيشتغلوا لحالهم: الكلمات على الشاشة، والموسيقى من مصدر الصوت اللي اخترته (🔊 فوق).</p>}
-        {run.type === 'complete' && <p className="lk-hint">الأغنية بتوقف لحالها قبل اللازمة، وبعد الكشف بتكمّل.</p>}</>, 'gold')}
+        {run.type === 'complete' && <p className="lk-hint">الأغنية بتوقف لحالها قبل اللازمة، وبتكمّل لمّا تعلن الفائز.</p>}
+        {['rev', 'intro'].includes(run.type) && <p className="lk-hint">الأغنية الأصليّة بتشتغل لمّا تعلن الفائز، مش لمّا يخلص الوقت.</p>}</>, 'gold')}
 
       {run.stage === 'title' && (run.type === 'karaoke' || run.type === 'duel'
         ? <button type="button" className="lk-btn gold" disabled={busy} onClick={() => act('spin')}>{run.type === 'karaoke' ? 'اختار متطوّع بالقرعة' : 'اختار اثنين بالقرعة'}</button>

@@ -139,7 +139,9 @@ export async function isTestAccount(playerId: number | null | undefined): Promis
 export async function testGameFor(playerId: number | null | undefined): Promise<number | null> {
   if (!(await isTestAccount(playerId))) return null;
   const db = getDB(); if (!db) return null;
-  const [g] = rows(await db.execute(sql`SELECT id FROM bingo_games WHERE is_test AND status IN ('doors','live') ORDER BY opened_at DESC NULLS LAST, id DESC LIMIT 1`));
+  // ألعاب الفحص الآلي («فحص — …» من سكربتات الخادم) ما بتطلع لحدا: لاعبوها حسابات وهميّة
+  const [g] = rows(await db.execute(sql`SELECT id FROM bingo_games WHERE is_test AND status IN ('doors','live') AND title NOT LIKE 'فحص%'
+    ORDER BY opened_at DESC NULLS LAST, id DESC LIMIT 1`));
   return g ? Number(g.id) : null;
 }
 
