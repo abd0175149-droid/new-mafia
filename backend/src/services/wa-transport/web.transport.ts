@@ -422,8 +422,10 @@ async function step(): Promise<void> {
       const r: any = await db.execute(jobSql);
       const job = (r?.rows ?? r ?? [])[0];
       if (!job) {
-        // لا دافئ متاحٌ والبارد ممتلئ ⟵ أخّر البارد المتبقّي لبداية نافذة الغد
-        if (lane === 'bulk') { const w = await db.execute(sql`SELECT 1 FROM wa_outbox WHERE lane='bulk' AND cold=true LIMIT 1`); if ((w as any)?.rows?.length ?? (w as any)?.length) nextAllowed.bulk = now + 30 * 60e3; }
+        // لا دافئ متاحٌ والبارد ممتلئ ⟵ البارد المتبقّي ينتظر سقف الغد (الاستعلام نفسه يستبعده ما دام ممتلئاً).
+        // 🔴 كانت ٣٠ دقيقة تحبس المسار كلّه: رسالةٌ دافئة تدخل بعدها تنتظر نصف ساعة خلف باردٍ لن يخرج اليوم
+        //    (2026-12-02: تجربة تقييم البنجو علقت ٣٠ دقيقة بعد إعادة التشغيل). إعادة فحصٍ كلّ دقيقة رخيصة.
+        if (lane === 'bulk') { const w = await db.execute(sql`SELECT 1 FROM wa_outbox WHERE lane='bulk' AND cold=true LIMIT 1`); if ((w as any)?.rows?.length ?? (w as any)?.length) nextAllowed.bulk = now + 60e3; }
         continue;
       }
       coldJob = !!job.cold;
