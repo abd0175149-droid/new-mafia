@@ -70,12 +70,19 @@ try {
   const opened = await hostAction(gameId, 'open');
   const code = opened.state.host.hallCode;
   ok(/^\d{4}$/.test(code), `رمز القاعة ${code}`);
-  await throws(() => join(gameId, A, { deviceId: 'e2e-dev-A-000000', code: '0000' === code ? '1111' : '0000' }), 'CODE_WRONG', 'رمز خاطئ مرفوض');
-  await throws(() => join(gameId, A, { deviceId: 'e2e-dev-A-000000' }), 'CODE_REQUIRED', 'بلا رمز مرفوض');
-  await join(gameId, A, { deviceId: 'e2e-dev-A-000000', code });
-  await join(gameId, B, { deviceId: 'e2e-dev-B-000000', code });
-  await throws(() => join(gameId, C, { deviceId: 'e2e-dev-A-000000', code }), 'DEVICE_USED', 'جوّال واحد لحسابين مرفوض');
-  await join(gameId, C, { deviceId: 'e2e-dev-C-000000', code });
+  // 🎟️ 2026-12-02: لا رمز قاعة بعد اليوم — لعبة الاختبار لحسابات الاختبار وحدها (بلا رمز)، واللاعب العادي ما بيدخلها حتّى برمزها.
+  //    (الدخول بالحجز للعبة الحقيقيّة مفحوص بـ test-entry-gate-socket.ts وبفحص البيانات الحقيقيّة.)
+  ok(!(await liveState(gameId) as any).game?.hallCode, 'رمز القاعة مش منشور بالحالة العامّة');
+  const outsider = rows(await db.execute(sql`SELECT id FROM players WHERE NOT is_test_account AND deleted_at IS NULL ORDER BY id DESC LIMIT 1`))[0];
+  if (outsider) {
+    try { await join(gameId, { playerId: outsider.id }, { deviceId: 'e2e-dev-X-000000', code } as any); ok(false, 'لاعب عادي ما بيدخل لعبة الاختبار (لم يُرفض)'); }
+    catch (e: any) { ok(e instanceof BingoError && e.status === 404, `لاعب عادي ما بيدخل لعبة الاختبار حتّى برمزها — ${e.message}`); }
+  }
+  await join(gameId, A, { deviceId: 'e2e-dev-A-000000' });
+  await join(gameId, B, { deviceId: 'e2e-dev-B-000000' });
+  // حسابات الاختبار بتتشارك جوّال واحد بالتجربة (المالك بيجرّب بأكثر من حساب) — القاعدة «جوّال لكلّ حساب» للعبة الحقيقيّة
+  await join(gameId, C, { deviceId: 'e2e-dev-A-000000' });
+  ok(true, 'حسابات الاختبار بتتشارك جوّال واحد بلعبة الاختبار');
   let live = await liveState(gameId);
   ok(live.joined === 3 && live.names.length === 3, 'ثلاثة دخلوا، والشاشة ترى أسماءهم الأولى');
   ok(!JSON.stringify(live).includes(String(A.phone)), 'لا أرقام هواتف في الحالة العامّة');
