@@ -76,7 +76,7 @@ export const WEEKDAY_AR = ['الأحد', 'الإثنين', 'الثلاثاء', '
 /** يوم الأسبوع بتوقيت عمّان (UTC+3 ثابت) */
 export const ammanWeekday = (t: number) => new Date(t + 3 * 3600e3).getUTCDay();
 export const channelsText = (cs: Channel[]) => cs.map(c => CHANNEL_AR[c] || c).join(' و');
-export interface ActLite { id: number; name: string; date: number; price: number; cityId: number | null; isTest: boolean; status: string; locationName: string }
+export interface ActLite { id: number; name: string; date: number; price: number; cityId: number | null; isTest: boolean; status: string; locationName: string; gameKind?: string }
 export interface EarlyCtx { now: number; bookedAt: number; channel: Channel; strikes: number; freeAccount?: boolean; retro?: boolean }
 export interface Reason { code: string; text: string }
 export interface EarlyVerdict {
@@ -98,6 +98,8 @@ export function promoPrice(p: Pick<PromoLike, 'mode' | 'value'>, base: number): 
 }
 export function deadlineOf(p: Pick<PromoLike, 'leadHours'>, a: Pick<ActLite, 'date'>): number { return a.date - p.leadHours * H; }
 export function inScope(p: PromoLike, a: ActLite): Reason | null {
+  // 🎱 سعر البنجو منفصل عن المافيا: العرض العامّ (الكلّ/المدن) ما بيشمل ليلة بنجو — إلا إذا انختارت بالاسم (2026-12-02)
+  if (a.gameKind === 'bingo' && p.scope !== 'acts') return { code: 'scope', text: 'عروض الحجز المبكر ما بتشمل ليالي البنجو إلا إذا انختارت بالاسم' };
   if (p.scope === 'cities' && !(a.cityId != null && p.cityIds.includes(Number(a.cityId)))) return { code: 'scope', text: 'مدينة الفعاليّة خارج العرض' };
   if (p.scope === 'acts' && !p.activityIds.includes(a.id)) return { code: 'scope', text: 'الفعاليّة ليست ضمن العرض' };
   if (p.scope !== 'acts' && p.excludeIds.includes(a.id)) return { code: 'excluded', text: 'الفعاليّة مستثناة من العرض' };
@@ -181,7 +183,9 @@ export async function actLite(activityId: number): Promise<ActLite | null> {
   }).from(activities).leftJoin(locations, eq(activities.locationId, locations.id)).where(eq(activities.id, activityId)).limit(1);
   if (!a || a.deletedAt) return null;
   const isTest = !!a.isTest && !(E2E_LOC && Number(a.locationId) === E2E_LOC);
-  return { id: a.id, name: a.name, date: new Date(a.date as any).getTime(), price: Number(a.price || 0), status: String(a.status || 'planned'), cityId: a.cityId ?? null, isTest, locationName: a.locationName || '' };
+  let gameKind = 'mafia';
+  try { const k: any = await db.execute(sql`SELECT COALESCE(game_kind, 'mafia') AS k FROM activities WHERE id = ${activityId}`); gameKind = String((k?.rows ?? k ?? [])[0]?.k || 'mafia'); } catch { /* العمود بيتضاف مع البنجو */ }
+  return { id: a.id, name: a.name, date: new Date(a.date as any).getTime(), price: Number(a.price || 0), status: String(a.status || 'planned'), cityId: a.cityId ?? null, isTest, locationName: a.locationName || '', gameKind };
 }
 
 /** الغيابات القائمة (غير المستهلكة وغير الملغاة) لشخص — بحسابه أو رقمه */

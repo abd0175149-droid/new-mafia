@@ -111,13 +111,17 @@ export function paymentInfoOf(loc: any): PaymentInfo {
 }
 
 /** «لعب» = جلس في لعبةٍ بدأت (match_participants عند البداية)، أو احتُسبت له مباراة (match_players —
- *  الأقدم من السجلّ الجديد). من بداية اللعبة لا نهايتها (طلب المالك 2026-10-30). */
+ *  الأقدم من السجلّ الجديد). من بداية اللعبة لا نهايتها (طلب المالك 2026-10-30).
+ *  🎱 وبليلة البنجو: أخذ ورقة بلعبة الفعاليّة (bingo_cards) — الحدّ الأدنى والمي بنفس قواعد المكان (قرار المالك 2026-12-02). */
 const PLAYED_ROWS = (activityId: number) => sql`
   SELECT mpt.player_id FROM match_participants mpt WHERE mpt.activity_id = ${activityId}
   UNION
   SELECT mp.player_id FROM match_players mp
     JOIN matches m ON m.id = mp.match_id JOIN sessions s ON s.id = m.session_id
-   WHERE s.activity_id = ${activityId} AND mp.player_id IS NOT NULL`;
+   WHERE s.activity_id = ${activityId} AND mp.player_id IS NOT NULL
+  UNION
+  SELECT bc.player_id FROM bingo_cards bc JOIN bingo_games bg ON bg.id = bc.game_id
+   WHERE bg.activity_id = ${activityId} AND NOT bg.is_test`;
 
 /** اسم من دفع الفاتورة — null إن دفعها صاحبها بنفسه */
 async function payerNameOf(db: Database, paymentId: number, playerId: number): Promise<string | null> {
@@ -147,6 +151,9 @@ export async function playedInActivity(db: Database, activityId: number, playerI
 const PRESENT_ROWS = (activityId: number) => sql`
   SELECT sp.player_id FROM session_players sp JOIN sessions s ON s.id = sp.session_id
    WHERE s.activity_id = ${activityId} AND sp.player_id IS NOT NULL
+  UNION
+  SELECT bp.player_id FROM bingo_players bp JOIN bingo_games bg ON bg.id = bp.game_id
+   WHERE bg.activity_id = ${activityId} AND NOT bg.is_test
   UNION ${PLAYED_ROWS(activityId)}`;
 
 export async function presentInActivity(db: Database, activityId: number, playerId: number): Promise<boolean> {

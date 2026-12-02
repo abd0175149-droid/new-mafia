@@ -47,6 +47,15 @@ export default function BingoPlayerPage() {
   const back = fromLaunch() ? '/launch' : '/player/home';
 
   useEffect(() => { setToken(playerToken()); }, []);
+  // 🍹 المنيو بليلة البنجو (قرار المالك 2026-12-02): للحاجز اللي دخل اللعبة، والطلب على حساب ليلة البنجو نفسها
+  const [fnbOk, setFnbOk] = useState(false);
+  useEffect(() => {
+    if (!token || !me?.joined) { setFnbOk(false); return; }
+    let alive = true;
+    fetch('/api/fnb/context', { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
+      .then(r => r.json()).then(d => { if (alive) setFnbOk(!!(d?.success && d?.context)); }).catch(() => { });
+    return () => { alive = false; };
+  }, [token, me?.joined]);
   useEffect(() => {
     if (token === null) return;
     api('/access', { as: token ? 'player' : 'none' }).then((a: any) => setAccess({ enabled: !!a.enabled, preview: !!a.preview, night: !!a.night })).catch(() => setAccess({ enabled: false, preview: false }));
@@ -162,6 +171,7 @@ export default function BingoPlayerPage() {
   );
   const shell = (body: React.ReactNode, sub?: string) => (
     <div className="bnpl"><div className="bn-room">{top(sub)}<div className="bn-flow">{body}</div>
+      {fnbOk && me?.joined && <Link href="/player/order?from=bingo" className="bn-pbtn" style={{ position: 'fixed', insetInlineStart: 14, bottom: 'max(14px, env(safe-area-inset-bottom))', zIndex: 40, padding: '10px 16px', borderRadius: 999, textDecoration: 'none', boxShadow: '0 8px 24px rgba(0,0,0,.5)' }}>🍹 اطلب من المنيو</Link>}
       {netErr && <div className="bn-netbar">{netErr}</div>}{toast && <div className="bn-toast" role="status">{toast}</div>}</div></div>
   );
 

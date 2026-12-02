@@ -406,25 +406,34 @@ export async function sweepAuto(delayMs = 0, onlyActivityId: number | null = nul
   const db = getDB(); if (!db) return 0;
   // المفتاح مطفأ ⟵ مواقع الاختبار وحدها (تعمل دائماً لحسابات الموظّفين)
   const on = await invoiceWaEnabled();
+  // الحضور: جلوس بغرفة مافيا، أو دخول لعبة بنجو الفعاليّة (2026-12-02). الوقت UTC بلا منطقة مثل session_players.
   const cands = rows(await db.execute(sql`
-    SELECT a.id AS activity_id, a.location_id, sp.player_id
-    FROM session_players sp
-    JOIN sessions s ON s.id = sp.session_id
-    JOIN activities a ON a.id = s.activity_id
+    WITH pres AS (
+      SELECT s.activity_id, sp.player_id, sp.joined_at FROM session_players sp JOIN sessions s ON s.id = sp.session_id
+       WHERE sp.player_id IS NOT NULL
+      UNION ALL
+      SELECT bg.activity_id, bp.player_id, (bp.joined_at AT TIME ZONE 'UTC') FROM bingo_players bp JOIN bingo_games bg ON bg.id = bp.game_id
+       WHERE bg.activity_id IS NOT NULL AND NOT bg.is_test
+    )
+    SELECT a.id AS activity_id, a.location_id, pr.player_id
+    FROM pres pr
+    JOIN activities a ON a.id = pr.activity_id
     JOIN locations l ON l.id = a.location_id
-    WHERE sp.player_id IS NOT NULL AND a.deleted_at IS NULL
+    WHERE a.deleted_at IS NULL
       AND (${testHooks.allowTestLocation} OR COALESCE(l.is_test_location, false) = true OR ${on})
       AND (${onlyActivityId}::int IS NULL OR a.id = ${onlyActivityId}::int)
-      AND sp.joined_at > NOW() - INTERVAL '12 hours'
-    GROUP BY a.id, a.location_id, sp.player_id
-    HAVING MIN(sp.joined_at) <= NOW() - (${AUTO_AFTER_MIN} * INTERVAL '1 minute')
-       AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.activity_id = a.id AND o.player_id = sp.player_id AND o.status <> 'cancelled')
-       AND NOT EXISTS (SELECT 1 FROM invoice_wa_jobs j WHERE j.activity_id = a.id AND j.player_id = sp.player_id
+      AND pr.joined_at > NOW() - INTERVAL '12 hours'
+    GROUP BY a.id, a.location_id, pr.player_id
+    HAVING MIN(pr.joined_at) <= NOW() - (${AUTO_AFTER_MIN} * INTERVAL '1 minute')
+       AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.activity_id = a.id AND o.player_id = pr.player_id AND o.status <> 'cancelled')
+       AND NOT EXISTS (SELECT 1 FROM invoice_wa_jobs j WHERE j.activity_id = a.id AND j.player_id = pr.player_id
                         AND j.kind IN ('open', 'auto', 'bot', 'manual') AND j.status <> 'cancelled')
-       -- لعب = جلس في لعبةٍ **بدأت** (match_participants) — لا ننتظر نهايتها (2026-10-30)
-       AND (EXISTS (SELECT 1 FROM match_participants mpt WHERE mpt.activity_id = a.id AND mpt.player_id = sp.player_id)
+       -- لعب = جلس في لعبةٍ **بدأت** (match_participants) — لا ننتظر نهايتها (2026-10-30) — أو أخذ ورقة بنجو
+       AND (EXISTS (SELECT 1 FROM match_participants mpt WHERE mpt.activity_id = a.id AND mpt.player_id = pr.player_id)
          OR EXISTS (SELECT 1 FROM match_players mp JOIN matches m ON m.id = mp.match_id JOIN sessions s2 ON s2.id = m.session_id
-                    WHERE s2.activity_id = a.id AND mp.player_id = sp.player_id))
+                    WHERE s2.activity_id = a.id AND mp.player_id = pr.player_id)
+         OR EXISTS (SELECT 1 FROM bingo_cards bc JOIN bingo_games bg2 ON bg2.id = bc.game_id
+                    WHERE bg2.activity_id = a.id AND NOT bg2.is_test AND bc.player_id = pr.player_id))
     LIMIT 50`));
   for (const c of cands) await scheduleOpen(Number(c.location_id), Number(c.activity_id), Number(c.player_id), { kind: 'auto', delayMs });
   return cands.length;

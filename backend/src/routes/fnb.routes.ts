@@ -1969,6 +1969,24 @@ interface FnbNext {
 async function resolveFnbContext(db: NonNullable<ReturnType<typeof getDB>>, playerId: number): Promise<FnbContext | { error: string; next?: FnbNext } | null> {
   const now = Date.now();
 
+  // ── (٠) لعبة بنجو جارية دخلها اللاعب (2026-12-02) ──
+  // حساب البنجو منفصل عن المافيا: الطلب وقت البنجو على فعاليّة البنجو — ولو في غرفة مافيا قديمة مفتوحة باسمه.
+  try {
+    const bq: any = await db.execute(sql`
+      SELECT a.id AS activity_id, a.name, a.date, a.location_id, b.id AS booking_id, l.name AS location_name
+        FROM bingo_players bp JOIN bingo_games bg ON bg.id = bp.game_id
+        JOIN activities a ON a.id = bg.activity_id JOIN locations l ON l.id = a.location_id
+        JOIN bookings b ON b.activity_id = a.id AND b.player_id = ${playerId} AND b.deleted_at IS NULL
+       WHERE bp.player_id = ${playerId} AND bg.status IN ('doors', 'live') AND NOT bg.is_test
+         AND a.deleted_at IS NULL AND a.menu_ordering_enabled = true AND a.status <> 'cancelled'
+       ORDER BY bp.joined_at DESC LIMIT 1`);
+    const b = (bq?.rows ?? bq ?? [])[0];
+    if (b) return {
+      activityId: Number(b.activity_id), activityName: b.name, activityDate: b.date, locationId: Number(b.location_id), locationName: b.location_name,
+      bookingId: Number(b.booking_id), sessionId: null, physicalId: null, source: 'live',
+    };
+  } catch { /* جداول البنجو مش جاهزة: نكمل كالعادة */ }
+
   // ── (أ) غرفةٌ حيّة أوّلاً — **بلا شرطٍ زمنيّ** ──────────────────
   // 🔴 القاعدة: الغرفة الحيّة هي الحدث. إن بدأ القائد اللعبة فاللاعبون
   //    جالسون في المكان الآن مهما قال الموعد المجدول. كان الشرط الزمنيّ
