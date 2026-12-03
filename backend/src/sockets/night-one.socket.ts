@@ -15,7 +15,7 @@
 
 import type { Server, Socket } from 'socket.io';
 import { getGameState, setGameState } from '../config/redis.js';
-import { Phase } from '../game/state.js';
+import { Phase, withRoomLock } from '../game/state.js';
 import type { GameState } from '../game/state.js';
 import { buildNightPlan, slotsOfSeat, idleSeats, slotKey, type NightSlot } from '../game/night-plan.js';
 import { getAvailableTargets, actionKey, type DynamicNightState } from '../game/dynamic-night-resolver.js';
@@ -60,6 +60,9 @@ const ASK: Record<string, string> = {
   PROTECT: 'مَن تحمي الليلة؟',
   SNIPE: 'اختر هدفَ القنص',
   ASSASSINATE: 'نفّذْ عقدك — اختر الهدف',
+  // 🔮 موسم النبوءة: كانا يأخذان السؤال المحايد فلا تعرف القارئة أنّ هذه قراءتها (فحص 2026-12-03)
+  MASK: 'على مَن تضع القناع؟ مرّةً في اللعبة — أو تخطَّ الليلة',
+  READ_CUP: 'مَن ستعدمه المدينة غداً؟ اقرئي فنجانه',
 };
 /** السؤالُ المحايد لمن لا فعلَ له. مطابقٌ شكلاً لغيره كي لا يُميَّز. */
 const ASK_IDLE = 'اختر لاعباً';
@@ -157,13 +160,20 @@ export async function oneNightResumeFor(
   return { ...p, submitted };
 }
 
+// 🔒 كلّ قراءة-تعديل-كتابة لحالة الليلة تحت قفل الغرفة (withRoomLock) — مثل أدوات الظرف (العرّاف والفنجان والمنقسم).
+//    كان إرسالُ ٤٠ لاعباً بنفس الثواني يقرأ ويكتب الحالة كاملةً بلا قفل، فقد يكتب أحدُهم فوق اختيار غيره
+//    (فيُملأ عشوائيّاً) أو فوق صندوق العرّاف وعبور المنقسم (فحص 2026-12-03). ممنوع استدعاء openReview من داخل القفل.
 async function openReview(io: Server, roomId: string) {
   clearOneNightTimer(roomId);
-  const state = await getGameState(roomId);
-  if (!state?.oneNight || state.oneNight.review) return;
-  state.oneNight.review = true;
-  state.oneNight.deadline = null;
-  await setGameState(roomId, state);
+  const state = await withRoomLock(roomId, async () => {
+    const st = await getGameState(roomId);
+    if (!st?.oneNight || st.oneNight.review) return null;
+    st.oneNight.review = true;
+    st.oneNight.deadline = null;
+    await setGameState(roomId, st);
+    return st;
+  });
+  if (!state) return;
   // 🔒 الاختياراتُ بمقاعدها وأهدافها للموجّه وحده — الشاشةُ لا تستعملها
   await emitLeaderAndDisplay(io, roomId, 'night:one-review', reviewRows(state), null);
   console.log(`🌙 [one-night] مراجعةُ الموجّه جاهزة — غرفة ${roomId}`);
@@ -199,24 +209,24 @@ export function registerOneNightEvents(io: Server, socket: Socket) {
   socket.on('night:one-start', async (data: { roomId: string; durationSeconds?: number }, cb) => {
     try {
       if (!isLeader()) return cb?.({ success: false, error: 'Only leader' });
-      const state = await getGameState(data.roomId);
-      if (!state) return cb?.({ success: false, error: 'Room not found' });
-      if (state.phase !== Phase.NIGHT) return cb?.({ success: false, error: 'Not night phase' });
-
-      // 🛡️ استئنافٌ لا تصفير: ليلةٌ جاريةٌ لا تُبنى من جديد بضغطةٍ ثانية.
-      if (state.oneNight?.dispatched && !state.oneNight.review) {
-        return cb?.({ success: true, resumed: true });
-      }
-
-      const plan = await buildNightPlan(state);
-      const secs = Math.max(10, Math.min(300, data.durationSeconds || state.config.autoNightTime || 60));
-      const startedAt = Date.now();
-      const deadline = startedAt + secs * 1000;
-
-      state.oneNight = { plan, choices: {}, idle: {}, submitted: {}, deadline, review: false, dispatched: true, startedAt, windowMs: secs * 1000 };
-      if (!state.dynamicNightState) state.dynamicNightState = { actions: {}, lastTargets: {} };
-      state.dynamicNightState.actions = {};
-      await setGameState(data.roomId, state);
+      const started: any = await withRoomLock(data.roomId, async () => {
+        const st = await getGameState(data.roomId);
+        if (!st) return { error: 'Room not found' };
+        if (st.phase !== Phase.NIGHT) return { error: 'Not night phase' };
+        // 🛡️ استئنافٌ لا تصفير: ليلةٌ جاريةٌ لا تُبنى من جديد بضغطةٍ ثانية.
+        if (st.oneNight?.dispatched && !st.oneNight.review) return { resumed: true };
+        const pl = await buildNightPlan(st);
+        const sc = Math.max(10, Math.min(300, data.durationSeconds || st.config.autoNightTime || 60));
+        const at = Date.now();
+        st.oneNight = { plan: pl, choices: {}, idle: {}, submitted: {}, deadline: at + sc * 1000, review: false, dispatched: true, startedAt: at, windowMs: sc * 1000 };
+        if (!st.dynamicNightState) st.dynamicNightState = { actions: {}, lastTargets: {} };
+        st.dynamicNightState.actions = {};
+        await setGameState(data.roomId, st);
+        return { state: st, plan: pl, secs: sc, startedAt: at, deadline: at + sc * 1000 };
+      });
+      if (started.error) return cb?.({ success: false, error: started.error });
+      if (started.resumed) return cb?.({ success: true, resumed: true });
+      const { state, plan, secs, startedAt, deadline } = started as { state: GameState; plan: NightSlot[]; secs: number; startedAt: number; deadline: number };
 
       const dyn = state.dynamicNightState;
       for (const p of state.players.filter(x => x.isAlive)) {
@@ -235,10 +245,14 @@ export function registerOneNightEvents(io: Server, socket: Socket) {
       clearOneNightTimer(data.roomId);
       timers.set(data.roomId, setTimeout(async () => {
         try {
-          const s2 = await getGameState(data.roomId);
-          if (!s2?.oneNight || s2.oneNight.review) return;
-          await fillMissing(s2);
-          await setGameState(data.roomId, s2);
+          const ready = await withRoomLock(data.roomId, async () => {
+            const s2 = await getGameState(data.roomId);
+            if (!s2?.oneNight || s2.oneNight.review) return false;
+            await fillMissing(s2);
+            await setGameState(data.roomId, s2);
+            return true;
+          });
+          if (!ready) return;
           await openReview(io, data.roomId);
         } catch (e: any) { console.error('❌ [one-night] مهلة:', e.message); }
       }, secs * 1000));
@@ -258,10 +272,11 @@ export function registerOneNightEvents(io: Server, socket: Socket) {
       const seat: number = (socket.data as any).physicalId;
       if (!roomId || !seat) return cb?.({ success: false, error: 'لست في غرفة' });
 
+      const res: any = await withRoomLock(roomId, async () => {
       const state = await getGameState(roomId);
-      if (!state?.oneNight || state.oneNight.review) return cb?.({ success: false, error: 'انتهى وقتُ الاختيار' });
+      if (!state?.oneNight || state.oneNight.review) return { error: 'انتهى وقتُ الاختيار' };
       const me = state.players.find(p => p.physicalId === seat);
-      if (!me?.isAlive) return cb?.({ success: false, error: 'المُقصى لا يختار' });
+      if (!me?.isAlive) return { error: 'المُقصى لا يختار' };
 
       const on = state.oneNight;
       const mine = slotsOfSeat(on.plan as NightSlot[], seat);
@@ -287,6 +302,11 @@ export function registerOneNightEvents(io: Server, socket: Socket) {
       }
       on.submitted[String(seat)] = true;
       await setGameState(roomId, state);
+      return { state };
+      });
+      if (res.error) return cb?.({ success: false, error: res.error });
+      const state: GameState = res.state;
+      const on = state.oneNight!;
 
       const aliveSeats = state.players.filter(p => p.isAlive).map(p => p.physicalId);
       const done = aliveSeats.filter(s => on.submitted[String(s)]).length;
@@ -297,8 +317,10 @@ export function registerOneNightEvents(io: Server, socket: Socket) {
       }, null);
 
       if (done >= aliveSeats.length) {
-        const s2 = await getGameState(roomId);
-        if (s2?.oneNight) { await fillMissing(s2); await setGameState(roomId, s2); }
+        await withRoomLock(roomId, async () => {
+          const s2 = await getGameState(roomId);
+          if (s2?.oneNight && !s2.oneNight.review) { await fillMissing(s2); await setGameState(roomId, s2); }
+        });
         await openReview(io, roomId);
       }
       cb?.({ success: true });
@@ -337,10 +359,14 @@ export function registerOneNightEvents(io: Server, socket: Socket) {
   socket.on('night:one-close', async (data: { roomId: string }, cb) => {
     try {
       if (!isLeader()) return cb?.({ success: false, error: 'Only leader' });
-      const state = await getGameState(data.roomId);
-      if (!state?.oneNight || state.oneNight.review) return cb?.({ success: false, error: 'لا ليلةَ مفتوحة' });
-      await fillMissing(state);
-      await setGameState(data.roomId, state);
+      const ok = await withRoomLock(data.roomId, async () => {
+        const state = await getGameState(data.roomId);
+        if (!state?.oneNight || state.oneNight.review) return false;
+        await fillMissing(state);
+        await setGameState(data.roomId, state);
+        return true;
+      });
+      if (!ok) return cb?.({ success: false, error: 'لا ليلةَ مفتوحة' });
       await openReview(io, data.roomId);
       cb?.({ success: true });
     } catch (err: any) { cb?.({ success: false, error: err.message }); }
@@ -352,8 +378,9 @@ export function registerOneNightEvents(io: Server, socket: Socket) {
   ) => {
     try {
       if (!isLeader()) return cb?.({ success: false, error: 'Only leader' });
+      const r: any = await withRoomLock(data.roomId, async () => {
       const state = await getGameState(data.roomId);
-      if (!state?.oneNight) return cb?.({ success: false, error: 'لا ليلةَ جارية' });
+      if (!state?.oneNight) return { error: 'لا ليلةَ جارية' };
       const on = state.oneNight;
 
       // 🌐 في الغرف البعيدة لا يُقبل تعديلُ المضيف — اختياراتُ اللاعبين نهائيّة (مكافحة غش).
@@ -375,8 +402,10 @@ export function registerOneNightEvents(io: Server, socket: Socket) {
       on.review = false;
       on.dispatched = false;
       await setGameState(data.roomId, state);
-
-      cb?.({ success: true, actions: Object.keys(state.dynamicNightState.actions).length });
+      return { actions: Object.keys(state.dynamicNightState.actions).length };
+      });
+      if (r.error) return cb?.({ success: false, error: r.error });
+      cb?.({ success: true, actions: r.actions });
     } catch (err: any) { cb?.({ success: false, error: err.message }); }
   });
 }

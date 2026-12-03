@@ -1239,7 +1239,8 @@ export function registerDayEvents(io: Server, socket: Socket) {
         //    ودورُ الأصغر المتحوّل وعقودُ السفّاح (قرار المالك 2026-10-09)
         addPhoneHold(currentState, {
           id: `day:${currentState.round}:${Date.now()}`, seats: eliminatedIds, voteReveal: true,
-          emits: [{ event: 'day:elimination-revealed', payload: revealPayload }, ...assassinHoldEmits],
+          // ☕ الهواتف: الفنجان بس لمّا ترحل القارئة فائزة (هاد اللي بيُعلن بالقاعة) — مش كلّ قراءة صحّت
+          emits: [{ event: 'day:elimination-revealed', payload: { ...revealPayload, cup: (revealPayload as any).cup?.departed ? (revealPayload as any).cup : null } }, ...assassinHoldEmits],
           fallbackMs: HOLD_MS.day(eliminatedIds.length),
         });
         if (currentState.heldBombResult) {

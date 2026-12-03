@@ -42,6 +42,9 @@ export function phoneHeldSeats(state: any, now = Date.now()): Set<number> {
 /** خرج أمام الجميع (طردٌ بالعقوبات أو إقصاءٌ إداريّ) — موتُه علنيّ ودورُه وحده سرّ حتّى يُقلب كرتُه */
 const publiclyOut = (p: any) => p?.isAlive === false && (p.penaltyKicked || p.adminEliminated);
 
+/** بنودُ ملخّص الصباح للموجّه وحده — ما بتوصل الشاشة (night.socket يرفض عرضها) */
+export const LEADER_ONLY_EVENTS: ReadonlySet<string> = new Set(['ABILITY_VOIDED', 'MASK_PLACED', 'MASK_BURNED', 'PROPHECY_OPENED', 'PROPHECY_BURNED', 'PROPHECY_UNAVAILABLE', 'CUP_READ', 'CUP_SEAL_BURNED']);
+
 /** المقاعدُ الميّتة التي لم يُكشف دورُها بعد — موتُها في الحالة يسبق إعلانَه. */
 export function unrevealedDeadSeats(state: any, opts: RevealOptions = {}): Set<number> {
   const out = new Set<number>();
@@ -56,9 +59,11 @@ export function unrevealedDeadSeats(state: any, opts: RevealOptions = {}): Set<n
     for (const id of state.heldBombResult?.bombEliminated || []) out.add(Number(id));
     for (const id of state.heldBombResult?.twinSuicideSeats || []) out.add(Number(id));
   }
-  // الليل: كلُّ حدثٍ لم يعرضه الموجّه بعد
+  // الليل: كلُّ حدثٍ لم يعرضه الموجّه بعد — إلّا بنود الموجّه وحده: ما بتنعرض أبداً وما هي موت، فكانت تُبقي
+  // هدفها «مخفيّاً» حتّى نهاية الملخّص (قراءة فنجان أو قناع على لاعبٍ قُتل نفس الليلة يجمّد العدّاد — فحص 2026-12-03)
   for (const ev of state.morningEvents || []) {
     if (ev?.revealed) continue;
+    if (LEADER_ONLY_EVENTS.has(String(ev?.type))) continue;
     if (ev?.targetPhysicalId != null) out.add(Number(ev.targetPhysicalId));
     const sniper = ev?.extra?.sniperPhysicalId;
     if (sniper != null) out.add(Number(sniper));

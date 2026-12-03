@@ -268,7 +268,8 @@ export async function emitTrustedVariant(
 export function stripEliminationSecrets(state: any): any {
   if (!state) return state;
   const out: any = { ...state };
-  if (out.pendingResolution) out.pendingResolution = { ...out.pendingResolution, revealedRoles: [], causes: undefined, deal: undefined };
+  // ☕ ونتيجةُ الفنجان (صدقت؟ كم مرّة؟ العتبة؟) ما بتوصل الهواتف — بتكشف وجود القارئة وتقدّمها (فحص 2026-12-03)
+  if (out.pendingResolution) out.pendingResolution = { ...out.pendingResolution, revealedRoles: [], causes: undefined, deal: undefined, cup: undefined };
   if (out.pendingBomb) out.pendingBomb = null;
   if (out.heldBombResult) out.heldBombResult = null;
   return out;

@@ -29,7 +29,7 @@ import { closeSession } from '../services/session.service.js';
 import { emitStateSanitized, emitPhaseChangedSanitized, emitLeaderOnly, emitMorningRecapSanitized, emitTrustedOnly } from './broadcast.util.js';
 import { emitGameOver } from './broadcast.util.js';
 import { addPhoneHold, armPhoneHolds, flushPhoneHolds, dropPhoneHolds, HOLD_MS } from './phone-hold.js';
-import { publicTeamCounts, seatsRevealedBy } from '../game/public-counts.js';
+import { publicTeamCounts, seatsRevealedBy, LEADER_ONLY_EVENTS } from '../game/public-counts.js';
 import { placeProphecyDeal } from '../game/oracle-engine.js';
 import { markDividedAnnounced } from '../game/divided-engine.js';
 import { flipLineFor } from '../game/prophecy-content.js';
@@ -1520,7 +1520,7 @@ export function registerNightEvents(io: Server, socket: Socket) {
       // 🔒 للموجّه وحده — لا يصل الشاشة مهما طُلب (فعلُ معطَّلٍ أُلغي)
       if ((event.type as string) === 'ABILITY_VOIDED') return callback({ success: false, error: 'هذا البند للموجّه وحده' });
       // 🎭 قناعُ المُضلّل لا يُعرض على الشاشة أبداً — وجودُه نفسُه سرّ
-      if (['MASK_PLACED', 'MASK_BURNED', 'PROPHECY_OPENED', 'PROPHECY_BURNED', 'PROPHECY_UNAVAILABLE', 'CUP_READ', 'CUP_SEAL_BURNED'].includes(event.type as string)) return callback({ success: false, error: 'هذا البند للموجّه وحده' });
+      if (LEADER_ONLY_EVENTS.has(event.type as string) && (event.type as string) !== 'ABILITY_VOIDED') return callback({ success: false, error: 'هذا البند للموجّه وحده' });
 
       // 🔍 بند الشريف (قرار المالك 2026-11-20): الشاشة تعرض الكرت وحده — «مواطن صالح» أو «مافيا».
       //    لا رقم ولا اسم ولا دور: الهدفُ لا يُرسل أصلاً، فلا يظهر على الشاشة حتّى بالخطأ.
