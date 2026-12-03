@@ -69,17 +69,17 @@ export default function ProphecyTasks({ api, phase, roster, seat }: { api?: Prop
     <>
       {o && (
         <div className="pr-blk"><h5>📜 النبوءة</h5>
-          {!o.used && o.canOpenTonight && (
+          {/* 🔮 الفتح بالنهار وقت النقاش (قرار المالك 2026-12-03): الاسم فوراً، والصفقة على الشاشة بعد ١٠ ثواني */}
+          {!o.used && (o.canOpenNow ?? o.canOpenTonight) && (
             <>
-              <p>صندوقان الليلة: في أحدهما مافيا وفي الآخر بريء. اختر واحداً — ترى الاسم صباحاً، ويصير صفقةً أولى في النهار بلا اسمك.</p>
-              <div className="grid grid-cols-3 gap-1.5">
-                <Btn on={o.pendingBox === 'A'} disabled={busy} onClick={() => act('oracle:open', { box: 'A' }, 'اخترت الصندوق «أ»')}>الصندوق «أ»</Btn>
-                <Btn on={o.pendingBox === 'B'} disabled={busy} onClick={() => act('oracle:open', { box: 'B' }, 'اخترت الصندوق «ب»')}>الصندوق «ب»</Btn>
-                <Btn on={!o.pendingBox} disabled={busy} onClick={() => act('oracle:open', { box: null }, 'لا الليلة')}>لا الليلة</Btn>
+              <p>اختر صندوقاً: في واحد مافيا وفي التاني بريء. بتشوف الاسم هلّق، وبتنزل صفقة النبوءة عليه بعد ١٠ ثواني بدون اسمك.</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <Btn disabled={busy} onClick={() => act('oracle:open', { box: 'A' }, 'فتحت الصندوق «أ»')}>الصندوق «أ»</Btn>
+                <Btn disabled={busy} onClick={() => act('oracle:open', { box: 'B' }, 'فتحت الصندوق «ب»')}>الصندوق «ب»</Btn>
               </div>
             </>
           )}
-          {!o.used && !o.canOpenTonight && <p>نبوءتك مرّةً في اللعبة — تُفتح من الليلة الثانية.</p>}
+          {!o.used && !(o.canOpenNow ?? o.canOpenTonight) && <p>نبوءتك مرّة باللعبة — بتفتحها بالنهار وقت النقاش، من النهار الثالث.</p>}
           {o.used && o.seenPhysicalId != null && <p>فتحت الصندوق «{BOX(o.chosenBox)}»: <b>#{o.seenPhysicalId} {o.seenName}</b></p>}
           {o.outcome && <p>{OUTCOME[o.outcome] || o.outcome}</p>}
           {o.canWithdraw && (

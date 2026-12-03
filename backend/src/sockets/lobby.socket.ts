@@ -36,7 +36,7 @@ import { initTwinState, getSiblingInfoFor } from '../game/twin-engine.js';
 import { initMayorState, mayorVoteWeight, configuredMayorWeight } from '../game/mayor-engine.js';
 import { initPhoenixState } from '../game/phoenix-engine.js';
 import { initDeceiverState } from '../game/deceiver-engine.js';
-import { initOracleState } from '../game/oracle-engine.js';
+import { initOracleState, canOpenProphecy } from '../game/oracle-engine.js';
 import { initCupState } from '../game/cup-engine.js';
 import { initDividedState, dividedNoticeFor } from '../game/divided-engine.js';
 import { initGuarantorState } from '../game/guarantor-engine.js';
@@ -6352,7 +6352,10 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
             // 📜 حقّ الشكّ: صفقتُه في النهار ولم يُفتح التصويت بعد
             canWithdraw: !o.outcome && state.phase === 'DAY_DISCUSSION'
               && (state.votingState?.deals || []).some((d: any) => d?.kind === 'PROPHECY' || String(d?.id || '').startsWith('prophecy-')),
-            canOpenTonight: !o.used && state.phase === 'NIGHT' && (state.round || 1) >= 3,
+            // 🔮 الفتح بالنهار وقت النقاش (2026-12-03). الاسم القديم يبقى: تطبيق 0.4.34 يعرض الأزرار به
+            canOpenTonight: canOpenProphecy(state as any, player.physicalId).ok === true,
+            canOpenNow: canOpenProphecy(state as any, player.physicalId).ok === true,
+            dayOpen: true,
           };
         })(),
         // عقود السفّاح

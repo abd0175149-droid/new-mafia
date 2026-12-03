@@ -102,15 +102,15 @@ class _ProphecyTasksV2State extends State<ProphecyTasksV2> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (o != null)
         _blk('📜 النبوءة', [
-          if (o['used'] != true && o['canOpenTonight'] == true) ...[
-            Text('صندوقان الليلة: في أحدهما مافيا وفي الآخر بريء. اختر واحداً — ترى الاسم صباحاً، ويصير صفقةً أولى في النهار بلا اسمك.', style: _t(13)),
+          // 🔮 الفتح بالنهار وقت النقاش (قرار المالك 2026-12-03): الاسم فوراً، والصفقة على الشاشة بعد ١٠ ثواني
+          if (o['used'] != true && (o['canOpenNow'] ?? o['canOpenTonight']) == true) ...[
+            Text('اختر صندوقاً: في واحد مافيا وفي التاني بريء. بتشوف الاسم هلّق، وبتنزل صفقة النبوءة عليه بعد ١٠ ثواني بدون اسمك.', style: _t(13)),
             _row([
-              _btn('الصندوق «أ»', () => _act('oracle:open', {'box': 'A'}, 'اخترت الصندوق «أ»'), on: o['pendingBox'] == 'A'),
-              _btn('الصندوق «ب»', () => _act('oracle:open', {'box': 'B'}, 'اخترت الصندوق «ب»'), on: o['pendingBox'] == 'B'),
-              _btn('لا الليلة', () => _act('oracle:open', {'box': null}, 'لا الليلة'), on: o['pendingBox'] == null),
+              _btn('الصندوق «أ»', () => _act('oracle:open', {'box': 'A'}, 'فتحت الصندوق «أ»')),
+              _btn('الصندوق «ب»', () => _act('oracle:open', {'box': 'B'}, 'فتحت الصندوق «ب»')),
             ]),
           ],
-          if (o['used'] != true && o['canOpenTonight'] != true) Text('نبوءتك مرّةً في اللعبة — تُفتح من الليلة الثانية.', style: _t(13)),
+          if (o['used'] != true && (o['canOpenNow'] ?? o['canOpenTonight']) != true) Text('نبوءتك مرّة باللعبة — بتفتحها بالنهار وقت النقاش، من النهار الثالث.', style: _t(13)),
           if (o['used'] == true && o['seenPhysicalId'] != null) Text('فتحت الصندوق «${box(o['chosenBox'])}»: #${o['seenPhysicalId']} ${o['seenName'] ?? ''}', style: _t(13.5, color: Colors.white)),
           if (o['outcome'] != null) Text(_outcome['${o['outcome']}'] ?? '${o['outcome']}', style: _t(13)),
           if (o['canWithdraw'] == true) ...[

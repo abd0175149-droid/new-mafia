@@ -15,7 +15,10 @@
 import type { Server, Socket } from 'socket.io';
 import { getRoom, withRoomLock } from '../game/state.js';
 import { setGameState } from '../config/redis.js';
-import { requestOpen, withdrawProphecy } from '../game/oracle-engine.js';
+import { requestOpen, withdrawProphecy, openProphecyNow, placeProphecyDeal } from '../game/oracle-engine.js';
+
+/** 🔮 الصفقة بتنزل على الشاشة بعد هالمدّة من فتح الصندوق — كي لا يُعرف مَن كان ماسك جواله (قرار المالك 2026-12-03) */
+export const PROPHECY_DEAL_DELAY_MS = 10_000;
 import { requestPublicCup, requestSeal } from '../game/cup-engine.js';
 import { chooseSide, type DividedSide } from '../game/divided-engine.js';
 import { phoneMafiaTeam } from '../game/public-counts.js';
@@ -61,17 +64,57 @@ export function registerProphecyEvents(io: Server, socket: Socket) {
     const seat = seatOf(data);
     if (seat == null) return reply(cb, { success: false, error: 'غير مصرّح' });
     try {
-      const out = await withRoomLock(data.roomId, async () => {
+      const out: any = await withRoomLock(data.roomId, async () => {
         const st: any = await getRoom(data.roomId);
         if (!st) return { success: false, error: 'Room not found' };
-        const r = requestOpen(st, seat, data.box ?? null);
+        // 🔮 بالنهار وقت النقاش: يفتح الآن ويرى الاسم، والصفقة تنزل بعد ١٠ ثواني (قرار المالك 2026-12-03)
+        if (st.phase === 'DAY_DISCUSSION') {
+          if (data.box == null) return { success: true, box: null };
+          const events: any[] = [];
+          const r = openProphecyNow(st, seat, data.box, events);
+          if (r.ok === false) return { success: false, error: r.error };
+          await setGameState(data.roomId, st);
+          return { success: true, box: data.box, opened: true, seenPhysicalId: r.seenPhysicalId, seenName: r.seenName, events, state: st };
+        }
+        const r = requestOpen(st, seat, data.box ?? null);   // بالليل: مرفوض («بالنهار وقت النقاش»)
         if (r.ok === false) return { success: false, error: r.error };
         await setGameState(data.roomId, st);
         return { success: true, box: data.box ?? null };
       });
-      reply(cb, out);
+      const { events, state: opened, ...res } = out;
+      reply(cb, res);
+      if (opened) {
+        // للموجّه: ما فتح ومَن رأى، ومتى تنزل الصفقة
+        const ev = (events || []).find((e: any) => e.type === 'PROPHECY_OPENED');
+        for (const s of await io.in(data.roomId).fetchSockets()) {
+          if (s.data?.role === 'leader') s.emit('day:oracle-opened', { seat, box: data.box, seenPhysicalId: res.seenPhysicalId, seenName: res.seenName,
+            fromMafiaBox: ev?.extra?.fromMafiaBox ?? null, targetRole: ev?.extra?.targetRole ?? null, dealInMs: PROPHECY_DEAL_DELAY_MS });
+          // 🎭 سحبُ مقنَّعٍ أحرق القناع: المُضلّل يُخطَر (بلا مَن ولا كيف)
+          if ((events || []).some((e: any) => e.type === 'MASK_BURNED') && s.data?.role === 'player'
+            && Number(s.data?.physicalId) === Number((opened as any).deceiverState?.deceiverPhysicalId)) s.emit('night:deceiver-notice', { maskBurned: true });
+        }
+        await emitStateSanitized(io, data.roomId, 'game:state-sync', opened);
+        const roomId = data.roomId;
+        setTimeout(async () => {
+          try {
+            const placed: any = await withRoomLock(roomId, async () => {
+              const st2: any = await getRoom(roomId);
+              // التصويت بلّش قبل العشر ثواني؟ الصفقة بتنزل الصبح الجاي (end-recap) — ما بتنحطّ نصّ التصويت
+              if (!st2 || st2.phase !== 'DAY_DISCUSSION') return null;
+              if (!placeProphecyDeal(st2)) { await setGameState(roomId, st2); return null; }
+              await setGameState(roomId, st2);
+              return st2;
+            });
+            if (!placed) return;
+            io.to(roomId).emit('day:deal-created', { deals: placed.votingState.deals, dealLockedPlayers: dealLockedList(placed) });
+            await emitStateSanitized(io, roomId, 'game:state-sync', placed);
+          } catch (e: any) { console.warn('⚠️ صفقة النبوءة المؤجّلة:', e?.message); }
+        }, PROPHECY_DEAL_DELAY_MS);
+        return;
+      }
+      const out2 = res;
       // للموجّه: يظهر في مراجعة الليلة أنّ العرّاف طلب الفتح (الطلبُ لا يصل الشاشة)
-      if ((out as any).success) {
+      if ((out2 as any).success) {
         for (const s of await io.in(data.roomId).fetchSockets()) {
           if (s.data?.role === 'leader') s.emit('night:oracle-request', { seat, box: data.box ?? null });
         }

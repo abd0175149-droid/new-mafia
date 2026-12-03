@@ -4,7 +4,8 @@
 // تشغيل: npx tsx src/scripts/test-oracle.ts
 // بلا قاعدة بيانات ولا Redis (المخزن في الذاكرة) — المحرّك الحقيقيّ: resolveNightDynamic وresolveVoting.
 //
-// قرارات المالك: ٢ (بالتصويت) · ٣ (من الليلة الثانية = الجولة ٣) · ٤ (لا تُحسب في صفقاته) ·
+// 🔮 2026-12-03 (قرار المالك): الفتح بالنهار وقت النقاش من النهار الثالث — الاسم فوراً والصفقة بعد ١٠ ثواني (المقبس).
+// قرارات المالك: ٢ (بالتصويت) · ٣ (الجولة ٣) · ٤ (لا تُحسب في صفقاته) ·
 // ٥ (بلا اسم صاحبها) · ٦ (الوصيّة بمفتاح الغرفة) · ٢٦ (حقّ الشكّ قبل التصويت) · ٣٠ (النقض يحرقها) ·
 // ب٢ (العرّاف يختار أ أو ب).
 // ══════════════════════════════════════════════════════
@@ -16,7 +17,7 @@ import { resolveNightDynamic, createDynamicNightState, actionKey } from '../game
 import { buildNightPlan } from '../game/night-plan.js';
 import { resolveVoting, buildVotingCandidates } from '../game/vote-engine.js';
 import {
-  initOracleState, requestOpen, canOpenProphecy, placeProphecyDeal, withdrawProphecy, closeProphecy,
+  initOracleState, requestOpen, canOpenProphecy, placeProphecyDeal, withdrawProphecy, closeProphecy, openProphecyNow,
   isProphecyDeal, __setOracleRandom, PROPHECY_FIRST_ROUND,
 } from '../game/oracle-engine.js';
 import { initDeceiverState, placeMask, activeMaskOn } from '../game/deceiver-engine.js';
@@ -55,6 +56,14 @@ function bag(list: Array<{ by: number; ab: string; t: number | null }>) {
   return n;
 }
 const has = (ev: any[], t: string) => ev.some((e) => e.type === t);
+/** الفتح بالنهار وقت النقاش — يرجع أحداث الموجّه */
+function openDay(s: any, seat: number, box: 'A' | 'B'): any[] {
+  s.phase = 'DAY_DISCUSSION';
+  const ev: any[] = [];
+  const r = openProphecyNow(s, seat, box, ev);
+  (ev as any).result = r;
+  return ev;
+}
 /** العشوائيّة: أوّل الحوض للمافيا وللمواطنين، وصندوق المافيا «أ» */
 const seq = (xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
 
@@ -70,30 +79,28 @@ const seq = (xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
 
   section('الطلب والتوقيت');
   {
-    const s = mk({ round: 2 });
-    check('الليلة الأولى (الجولة ٢) مرفوضة', canOpenProphecy(s, 4).ok === false);
-    const s3 = mk();
-    check('الليلة الثانية (الجولة ٣) مقبولة', requestOpen(s3, 4, 'A').ok === true && s3.oracleState.pendingBox === 'A');
-    check('من غير العرّاف مرفوض', requestOpen(s3, 7, 'A').ok === false);
-    check('نهاراً مرفوض', canOpenProphecy(mk({ phase: 'DAY_DISCUSSION' }), 4).ok === false);
-    check('الإلغاء قبل الحلّ', requestOpen(s3, 4, null).ok === true && s3.oracleState.pendingBox === null);
-    check('العرّاف بلا خطوةٍ في خطّة الليل (شاشته كشاشة الجميع)', !(await buildNightPlan(s3)).some((x) => x.seat === 4));
+    check('النهار الثاني (الجولة ٢) مرفوض', canOpenProphecy(mk({ round: 2, phase: 'DAY_DISCUSSION' }), 4).ok === false);
+    check('النهار الثالث وقت النقاش مقبول', canOpenProphecy(mk({ phase: 'DAY_DISCUSSION' }), 4).ok === true);
+    check('من غير العرّاف مرفوض', canOpenProphecy(mk({ phase: 'DAY_DISCUSSION' }), 7).ok === false);
+    const sn = mk({ phase: 'NIGHT' });
+    check('بالليل ما إله أيّ خيار', canOpenProphecy(sn, 4).ok === false && requestOpen(sn, 4, 'A').ok === false && sn.oracleState.pendingBox == null);
+    check('وقت التصويت مرفوض', canOpenProphecy(mk({ phase: 'DAY_VOTING' }), 4).ok === false);
+    check('العرّاف بلا خطوةٍ في خطّة الليل (شاشته كشاشة الجميع)', !(await buildNightPlan(sn)).some((x) => x.seat === 4));
   }
 
   section('فتح الصندوقين');
   {
     __setOracleRandom(seq([0, 0, 0.1]));  // المافيا: أوّلُ الحوض · المواطن: أوّلُه · صندوق المافيا «أ»
     const s = mk();
-    requestOpen(s, 4, 'A');
-    const ev = await resolveNightDynamic(s, bag([]));
+    const ev = openDay(s, 4, 'A');
     const o = s.oracleState;
-    check('استُعملت النبوءة', o.used === true && o.openedRound === 3 && o.pendingBox === null);
+    check('استُعملت النبوءة فوراً، ورأى الاسم', o.used === true && o.openedRound === 3 && (ev as any).result?.ok === true && (ev as any).result?.seenPhysicalId === o.seenPhysicalId);
+    check('ما في صفقة قبل العشر ثواني (المقبس يضعها)', s.votingState.deals.length === 0);
     check('صندوقٌ لمافيا وصندوقٌ لمواطن', !!o.boxes && [1, 2, 3].includes(o.boxes.aPhysicalId) && [5, 6, 7, 8, 10].includes(o.boxes.bPhysicalId), JSON.stringify(o.boxes));
     check('لا مستقلّ ولا العرّاف نفسه في الصندوقين', ![4, 9].includes(o.boxes.aPhysicalId) && ![4, 9].includes(o.boxes.bPhysicalId));
     check('رأى صاحب الصندوق «أ»', o.seenPhysicalId === o.boxes.aPhysicalId && o.chosenBox === 'A');
     check('حدث PROPHECY_OPENED للموجّه', has(ev, 'PROPHECY_OPENED'));
-    requestOpen(s, 4, 'B');
-    check('لا فتحٌ ثانٍ', s.oracleState.pendingBox === null);
+    check('لا فتحٌ ثانٍ', openProphecyNow(s, 4, 'B').ok === false);
   }
 
   section('القناع والصندوقان');
@@ -103,8 +110,7 @@ const seq = (xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
     placeMask(s, 2, 7);
     // حوض المافيا = [١، ٢، ٣، ٧] — الرابع (٠٫٨) هو ٧
     __setOracleRandom(seq([0.8, 0, 0.1]));
-    requestOpen(s, 4, 'A');
-    const ev = await resolveNightDynamic(s, bag([]));
+    const ev = openDay(s, 4, 'A');
     check('المقنَّع سُحب في صندوق المافيا', s.oracleState.boxes.aPhysicalId === 7 && s.oracleState.boxes.mafiaBox === 'A', JSON.stringify(s.oracleState.boxes));
     check('وسحبُه أحرق قناعه (بالعرّاف)', !activeMaskOn(s, 7) && ev.some((e: any) => e.type === 'MASK_BURNED' && e.extra?.burnedBy === 'ORACLE'));
     check('صندوق «أ» الآن مواطنان: النبوءة ستكذب', ![1, 2, 3].includes(s.oracleState.boxes.aPhysicalId) && ![1, 2, 3].includes(s.oracleState.boxes.bPhysicalId));
@@ -113,50 +119,54 @@ const seq = (xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
     const s = mk({ round: 3 });
     placeMask(s, 2, 7);
     __setOracleRandom(seq([0, 0, 0.1]));  // لا يُسحب ٧
-    requestOpen(s, 4, 'A');
-    await resolveNightDynamic(s, bag([]));
+    openDay(s, 4, 'A');
     check('دخولُ القرعة وحده لا يحرق القناع', !!activeMaskOn(s, 7));
   }
 
-  section('ما يحرق النبوءة ليلاً');
+  section('الصفقة ما لحقت تنزل نهارها (بلّش التصويت) ⇒ الصبح الجاي، والموت بالليل بيحرقها');
   {
     __setOracleRandom(seq([0, 0, 0.1]));
     const s = mk();
-    requestOpen(s, 4, 'B');
-    const ev = await resolveNightDynamic(s, bag([{ by: 1, ab: 'KILL', t: 4 }]));
-    check('قُتل العرّاف ليلة الفتح ⇒ تحترق', s.oracleState.outcome === 'BURNED_NIGHT' && has(ev, 'PROPHECY_BURNED'));
-    check('ولا صفقة صباحاً', placeProphecyDeal({ ...s, phase: 'MORNING_RECAP' }) === false);
+    openDay(s, 4, 'B');
+    s.round = 4; s.phase = 'NIGHT';
+    await resolveNightDynamic(s, bag([{ by: 1, ab: 'KILL', t: 4 }]));
+    check('ما انحسمت بالليل (ما في صفقة بعد)', s.oracleState.outcome == null);
+    check('قُتل العرّاف ⇒ ولا صفقة الصبح، وتحترق', placeProphecyDeal({ ...s, phase: 'MORNING_RECAP' }) === false && s.oracleState.outcome === 'BURNED_NIGHT');
   }
   {
     __setOracleRandom(seq([0, 0, 0.1]));  // «ب» = مواطن أوّلُ الحوض = ٥
     const s = mk();
-    requestOpen(s, 4, 'B');
-    const seen = 5;
-    const ev = await resolveNightDynamic(s, bag([{ by: 1, ab: 'KILL', t: seen }]));
-    check('مات صاحبُ الاسم قبل الصباح ⇒ تحترق', s.oracleState.seenPhysicalId === seen && s.oracleState.outcome === 'BURNED_NIGHT' && has(ev, 'PROPHECY_BURNED'));
+    openDay(s, 4, 'B');
+    const seen = s.oracleState.seenPhysicalId;
+    s.round = 4; s.phase = 'NIGHT';
+    await resolveNightDynamic(s, bag([{ by: 1, ab: 'KILL', t: seen }]));
+    check('مات صاحبُ الاسم ⇒ ولا صفقة الصبح', seen === 5 && placeProphecyDeal({ ...s, phase: 'MORNING_RECAP' }) === false && s.oracleState.outcome === 'BURNED_NIGHT');
   }
-  {
-    // الساحرة تعطّل العرّاف: يُلغى الطلب ولا تُستهلك
-    const pl = table(); pl[2] = P(3, 'WITCH');
-    const s = mk({ players: pl });
-    s.deceiverState = initDeceiverState(s);
-    requestOpen(s, 4, 'A');
-    const ev = await resolveNightDynamic(s, bag([{ by: 3, ab: 'DISABLE_ABILITY', t: 4 }]));
-    check('معطَّلٌ ⇒ لا فتح', s.oracleState.used === false && has(ev, 'ABILITY_VOIDED'));
-    s.round = 6; s.players[3].disabledUntilRound = 5;
-    requestOpen(s, 4, 'A');
-    __setOracleRandom(seq([0, 0, 0.1]));
-    await resolveNightDynamic(s, bag([]));
-    check('بعد زوال التعطيل يفتح', s.oracleState.used === true);
-  }
-
-  section('صفقة النبوءة صباحاً — بلا اسم صاحبها');
   {
     __setOracleRandom(seq([0, 0, 0.1]));
     const s = mk();
-    requestOpen(s, 4, 'A');
+    openDay(s, 4, 'A');
+    s.round = 4; s.phase = 'NIGHT';
     await resolveNightDynamic(s, bag([]));
-    s.phase = 'DAY_DISCUSSION';
+    s.phase = 'MORNING_RECAP';
+    check('الكلّ عايش ⇒ الصفقة بتنزل الصبح الجاي', placeProphecyDeal(s) === true && s.votingState.deals[0]?.kind === 'PROPHECY');
+  }
+  {
+    // الساحرة تعطّل العرّاف: ما بيفتح وهو معطَّل، والنبوءة بتضلّ إله
+    const s = mk({ phase: 'DAY_DISCUSSION' });
+    s.players[3].disabledUntilRound = 4;
+    const r = openProphecyNow(s, 4, 'A');
+    check('معطَّل ⇒ ما بيفتح، ورسالة إله', r.ok === false && /معطّلة/.test((r as any).error) && s.oracleState.used === false);
+    s.round = 5;
+    __setOracleRandom(seq([0, 0, 0.1]));
+    check('بعد زوال التعطيل بيفتح', openProphecyNow(s, 4, 'A').ok === true && s.oracleState.used === true);
+  }
+
+  section('صفقة النبوءة (بعد العشر ثواني) — بلا اسم صاحبها');
+  {
+    __setOracleRandom(seq([0, 0, 0.1]));
+    const s = mk();
+    openDay(s, 4, 'A');
     check('تُسجَّل', placeProphecyDeal(s) === true);
     const d = s.votingState.deals[0];
     check('أوّلاً، بنوعها، وصاحبُها صفر', isProphecyDeal(d) && d.kind === 'PROPHECY' && d.initiatorPhysicalId === 0 && d.targetPhysicalId === s.oracleState.seenPhysicalId);
@@ -175,12 +185,12 @@ const seq = (xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
   {
     __setOracleRandom(seq([0, 0, 0.1]));
     const s = mk();
-    requestOpen(s, 4, 'A'); await resolveNightDynamic(s, bag([]));
+    openDay(s, 4, 'A');
     s.phase = 'DAY_DISCUSSION'; placeProphecyDeal(s);
     check('من غير العرّاف مرفوض', withdrawProphecy(s, 7).ok === false);
     check('العرّاف يحرقها في النقاش', withdrawProphecy(s, 4).ok === true && s.oracleState.outcome === 'WITHDRAWN' && s.votingState.deals.length === 0);
     const s2 = mk();
-    requestOpen(s2, 4, 'A'); await resolveNightDynamic(s2, bag([]));
+    openDay(s2, 4, 'A');
     s2.phase = 'DAY_DISCUSSION'; placeProphecyDeal(s2); s2.phase = 'DAY_VOTING';
     check('بعد فتح التصويت مرفوض', withdrawProphecy(s2, 4).ok === false);
   }
@@ -189,7 +199,7 @@ const seq = (xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
   {
     __setOracleRandom(seq([0, 0, 0.1]));   // «أ» = المافيا ١ (الشيخ)
     const s = mk({ roomId: 'ov1', config: { bombEnabled: false } });
-    requestOpen(s, 4, 'A'); await resolveNightDynamic(s, bag([]));
+    openDay(s, 4, 'A');
     s.phase = 'DAY_VOTING'; placeProphecyDeal(s);
     const built = buildVotingCandidates(s).candidates.map((c: any) => (c.type === 'DEAL' ? { ...c, votes: 6 } : c));
     s.votingState.candidates = built;
@@ -206,7 +216,7 @@ const seq = (xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
   {
     __setOracleRandom(seq([0, 0, 0.1]));   // «ب» = المواطن ٥
     const s = mk({ roomId: 'ov2' });
-    requestOpen(s, 4, 'B'); await resolveNightDynamic(s, bag([]));
+    openDay(s, 4, 'B');
     s.phase = 'DAY_VOTING'; placeProphecyDeal(s);
     s.votingState.candidates = buildVotingCandidates(s).candidates.map((c: any) => (c.type === 'DEAL' ? { ...c, votes: 6 } : c));
     await setGameState('ov2', s);
@@ -221,7 +231,7 @@ const seq = (xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
   {
     __setOracleRandom(seq([0, 0, 0.1]));
     const s = mk({ roomId: 'ov3', config: { oracleTestament: false } });
-    requestOpen(s, 4, 'B'); await resolveNightDynamic(s, bag([]));
+    openDay(s, 4, 'B');
     s.phase = 'DAY_VOTING'; placeProphecyDeal(s);
     s.votingState.candidates = buildVotingCandidates(s).candidates.map((c: any) => (c.type === 'DEAL' ? { ...c, votes: 6 } : c));
     await setGameState('ov3', s);
@@ -234,7 +244,7 @@ const seq = (xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
   {
     __setOracleRandom(seq([0, 0, 0.1]));
     const s = mk();
-    requestOpen(s, 4, 'A'); await resolveNightDynamic(s, bag([]));
+    openDay(s, 4, 'A');
     s.phase = 'DAY_DISCUSSION'; placeProphecyDeal(s);
     s.round = 4; s.phase = 'NIGHT';
     await resolveNightDynamic(s, bag([]));
@@ -243,7 +253,7 @@ const seq = (xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
   {
     __setOracleRandom(seq([0, 0, 0.1]));
     const s = mk();
-    requestOpen(s, 4, 'A'); await resolveNightDynamic(s, bag([]));
+    openDay(s, 4, 'A');
     s.phase = 'DAY_VOTING'; placeProphecyDeal(s);
     s.votingState.candidates = buildVotingCandidates(s).candidates;
     check('النقض يحرقها ويُزيلها من المرشّحين', closeProphecy(s, 'VETOED') === true && s.oracleState.outcome === 'VETOED' && !s.votingState.candidates.some((c: any) => isProphecyDeal(c)) && !s.votingState.deals.length);
@@ -253,7 +263,7 @@ const seq = (xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
   {
     __setOracleRandom(seq([0, 0, 0.1]));
     const s = mk();
-    requestOpen(s, 4, 'A'); await resolveNightDynamic(s, bag([]));
+    openDay(s, 4, 'A');
     s.phase = 'DAY_VOTING'; placeProphecyDeal(s);
     s.votingState.candidates = buildVotingCandidates(s).candidates;
     let row: any = null;

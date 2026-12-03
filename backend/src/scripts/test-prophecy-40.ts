@@ -25,7 +25,7 @@ import { resolveNightDynamic, createDynamicNightState, actionKey, getAvailableTa
 import { buildNightPlan, slotKey } from '../game/night-plan.js';
 import { resolveVoting } from '../game/vote-engine.js';
 import { initDeceiverState, activeMaskOn } from '../game/deceiver-engine.js';
-import { initOracleState, requestOpen, placeProphecyDeal } from '../game/oracle-engine.js';
+import { initOracleState, requestOpen, placeProphecyDeal, openProphecyNow } from '../game/oracle-engine.js';
 import { initCupState, requestPublicCup, requestSeal } from '../game/cup-engine.js';
 import { initDividedState, chooseSide, markDividedAnnounced } from '../game/divided-engine.js';
 import { initGuarantorState, kafalaEligible, openKafalaWindow, applyKafala } from '../game/guarantor-engine.js';
@@ -85,13 +85,9 @@ async function playOne(tag: string, deck: string[], full: boolean, st: any) {
     if (round > 1) {
       state.round = round; state.phase = 'NIGHT';
       if (round === 2) initAssassinStates(state);
-      // ── الظرف (قبل الإرسال، أثناء الليل) ──
+      // ── الظرف (قبل الإرسال، أثناء الليل) — 🔮 العرّاف ما إله أيّ خيار بالليل ──
       const or = alive(state).find((p: any) => p.role === 'ORACLE');
-      if (or && !state.oracleState?.used) {
-        const want = rnd() < 0.5 ? (rnd() < 0.5 ? 'A' : 'B') : null;   // نصّ الليالي «لا الليلة»
-        const r: any = requestOpen(state, or.physicalId, want as any);
-        if (want && r?.ok && round < 3) bad(tag, `العرّاف فتح بالجولة ${round}`);
-      }
+      if (or && !state.oracleState?.used && requestOpen(state, or.physicalId, rnd() < 0.5 ? 'A' : 'B').ok) bad(tag, `العرّاف فتح بالليل (الجولة ${round})`);
       const cr = alive(state).find((p: any) => p.role === 'CUP_READER');
       if (cr && rnd() < 0.2) requestPublicCup(state, cr.physicalId, true);
       const c = state.cupState;
@@ -122,10 +118,6 @@ async function playOne(tag: string, deck: string[], full: boolean, st: any) {
       }
       const ev = await resolveNightDynamic(state, bag);
       prev = bag;
-      if (state.oracleState?.used && oracleOpenedRound == null) {
-        oracleOpenedRound = round;
-        if (round < 3) bad(tag, `العرّاف فتح قبل الجولة ٣ (${round})`);
-      }
       for (const e of ev) { if ((e as any).type === 'CUP_PUBLIC') publicCups++; if ((e as any).type === 'CUP_SEAL') st.seals++; }
       if (publicCups > 1) bad(tag, 'فنجان مكشوف أكثر من مرّة');
       for (const p of state.players) if (isMafiaRole(p.role as Role) && activeMaskOn(state, p.physicalId)) bad(tag, `قناع قائم على مافيا #${p.physicalId}`);
@@ -140,7 +132,22 @@ async function playOne(tag: string, deck: string[], full: boolean, st: any) {
     // ── النهار: صفقة النبوءة، تصويت، كفالة ──
     state.phase = 'DAY_JUSTIFICATION';
     state.votingState = { candidates: [], deals: [], totalVotesCast: 0, hiddenPlayersFromVoting: [], tieBreakerLevel: 0, playerVotes: {} };
-    placeProphecyDeal(state);
+    placeProphecyDeal(state);   // فتحٌ سابق ما لحقت صفقته تنزل نهارها ⇒ الصبح
+    {
+      // 🔮 العرّاف يفتح وقت النقاش؛ الصفقة بعد ١٠ ثواني (المقبس) — ١٥٪ بلّش التصويت قبلها ⇒ الصبح الجاي
+      const orD = alive(state).find((p: any) => p.role === 'ORACLE');
+      if (orD && !state.oracleState?.used && rnd() < 0.5) {
+        state.phase = 'DAY_DISCUSSION';
+        const r: any = openProphecyNow(state, orD.physicalId, rnd() < 0.5 ? 'A' : 'B');
+        if (r.ok) {
+          oracleOpenedRound = round;
+          if (round < 3) bad(tag, `العرّاف فتح قبل النهار الثالث (${round})`);
+          if (state.votingState.deals.some((d: any) => d.kind === 'PROPHECY')) bad(tag, 'الصفقة نزلت قبل العشر ثواني');
+          if (rnd() < 0.85) placeProphecyDeal(state);
+        }
+        state.phase = 'DAY_JUSTIFICATION';
+      }
+    }
     const living = alive(state);
     if (living.length < 3) break;
     const pd = (state.votingState.deals || []).find((d: any) => d.kind === 'PROPHECY');

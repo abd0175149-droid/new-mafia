@@ -3,7 +3,8 @@
 //
 // تشغيل: npx tsx src/scripts/test-one-night-concurrency.ts [جولات=20]
 // بلا قاعدة ولا Redis. المعالجات حقيقيّة (night:one-start/submit/close، oracle:open، divided:choose) على مقابس وهميّة.
-// الثابت: ولا اختيارٌ يضيع — كلّ إرسالٍ محفوظ بهدفه، وصندوق العرّاف وعبور المنقسم باقيان بعد كلّ الكتابات.
+// الثابت: ولا اختيارٌ يضيع — كلّ إرسالٍ محفوظ بهدفه، وعبور المنقسم باقٍ بعد كلّ الكتابات.
+// 🔮 2026-12-03: العرّاف بالليل مرفوض (ولا يفسد شيئاً)؛ بالنهار يفتح فوراً والصفقة تنزل بعد ١٠ ثواني إن بقي النقاش.
 // (قبل إصلاح 2026-12-03 كان الإرسال يقرأ ويكتب الحالة كاملةً بلا قفل الغرفة.)
 // ══════════════════════════════════════════════════════
 import { primeTestDefs } from './_game-fixtures.js';
@@ -29,8 +30,9 @@ const DECK = ['GODFATHER', 'SILENCER', 'CHAMELEON', 'WITCH', 'DECEIVER', 'MAFIA_
   'SHERIFF', 'DOCTOR', 'SNIPER', 'POLICEWOMAN', 'NURSE', 'ORACLE', 'MAYOR', 'PHOENIX', 'DIVIDED', ...Array(22).fill('CITIZEN'), 'JESTER', 'CUP_READER'];
 
 const all: any[] = [];
+const broadcasts: { room: string; ev: string; data: any }[] = [];
 const io: any = {
-  to: () => ({ emit() { return true; } }),
+  to: (room: string) => ({ emit(ev: string, data: any) { broadcasts.push({ room, ev, data }); return true; } }),
   in: (room: string) => ({ fetchSockets: async () => all.filter(s => s.rooms.has(room)), emit: () => true }),
   emit: () => true,
   sockets: { sockets: new Map<string, any>(), adapter: { rooms: new Map() } },
@@ -95,7 +97,9 @@ async function round(r: number) {
   sends.splice(Math.floor(Math.random() * sends.length), 0, phones[oracle.physicalId - 1].call('oracle:open', { roomId, box }));
   sends.splice(Math.floor(Math.random() * sends.length), 0, phones[divided.physicalId - 1].call('divided:choose', { roomId, side }));
   const results = await Promise.all(sends);
-  check(`r${r} كلّ الإرسالات قُبلت`, results.every(x => x?.success === true), JSON.stringify(results.filter(x => !x?.success).slice(0, 2)));
+  const oracleRes = results.find(x => x?.success === false && /بالنهار/.test(x?.error || ''));
+  check(`r${r} العرّاف بالليل مرفوض`, !!oracleRes, JSON.stringify(results.filter(x => !x?.success)));
+  check(`r${r} باقي الإرسالات قُبلت`, results.filter(x => x !== oracleRes).every(x => x?.success === true), JSON.stringify(results.filter(x => !x?.success && x !== oracleRes).slice(0, 2)));
 
   const s2: any = await getGameState(roomId);
   const on = s2.oneNight;
@@ -107,10 +111,54 @@ async function round(r: number) {
     if (on.choices[k] !== t) lost++;
   }
   check(`r${r} ولا اختيار ضاع`, lost === 0, `ضاع ${lost}`);
-  check(`r${r} صندوق العرّاف باقٍ`, s2.oracleState?.pendingBox === box, `pendingBox=${s2.oracleState?.pendingBox}`);
+  check(`r${r} العرّاف ما انفتح بالليل`, !s2.oracleState?.pendingBox && s2.oracleState?.used === false, `pendingBox=${s2.oracleState?.pendingBox}`);
   check(`r${r} اختيار المنقسم باقٍ`, s2.dividedState?.choice === side, `choice=${s2.dividedState?.choice}`);
   if (side === 'MAFIA') check(`r${r} العابر صار مافيا عاديّاً`, s2.players.find((p: any) => p.physicalId === divided.physicalId)?.role === 'MAFIA_REGULAR');
   check(`r${r} المراجعة فُتحت بعد آخر إرسال`, on.review === true);
+}
+
+/** 🔮 النهار: العرّاف يفتح وقت النقاش — الاسم فوراً، والصفقة على الشاشة بعد ١٠ ثواني؛ وإن بلّش التصويت قبلها ⇒ لا */
+async function dayOpen(voteEarly: boolean) {
+  all.length = 0; io.sockets.sockets.clear(); broadcasts.length = 0;
+  const tag = voteEarly ? 'نهار/تصويت مبكّر' : 'نهار';
+  const roomId = `day${voteEarly ? 'v' : 'd'}`;
+  const roles = [...DECK].sort(() => Math.random() - 0.5);
+  const st: any = {
+    roomId, round: 3, phase: 'DAY_DISCUSSION',
+    players: roles.map((role, i) => ({ physicalId: i + 1, name: `#${i + 1}`, phone: null, playerId: 3000 + i, role, isAlive: true, isSilenced: false, justificationCount: 0 })),
+    config: { useDynamicEngine: true, prophecy: true, prophecyCards: true, witchDisableRounds: 3, autoNightTime: 60, nightMode: 'manual' },
+    performanceTracking: { dealOutcomes: [], abilityResults: [], eliminationLog: [] },
+    dynamicNightState: { actions: {}, lastTargets: {} }, morningEvents: [], witchPreviousTargets: [],
+    votingState: { totalVotesCast: 0, deals: [], candidates: [], hiddenPlayersFromVoting: [], tieBreakerLevel: 0, playerVotes: {} },
+  };
+  st.mayorState = initMayorState(st); st.phoenixState = initPhoenixState(st);
+  st.deceiverState = initDeceiverState(st); st.oracleState = initOracleState(st); st.cupState = initCupState(st);
+  st.dividedState = initDividedState(st); st.guarantorState = initGuarantorState(st);
+  await setGameState(roomId, st);
+  const oracle = st.players.find((p: any) => p.role === 'ORACLE');
+  const ph = mk({ role: 'player', roomId, physicalId: oracle.physicalId }); ph.s.rooms.add(roomId);
+  const other = mk({ role: 'player', roomId, physicalId: oracle.physicalId === 1 ? 2 : 1 }); other.s.rooms.add(roomId);
+  const notOracle = await other.call('oracle:open', { roomId, box: 'A' });
+  check(`${tag}: غير العرّاف مرفوض`, notOracle?.success === false);
+  const t0 = Date.now();
+  const res = await ph.call('oracle:open', { roomId, box: 'B' });
+  check(`${tag}: انفتح ورأى الاسم فوراً`, res?.success === true && res?.opened === true && Number.isInteger(res?.seenPhysicalId) && typeof res?.seenName === 'string', JSON.stringify(res));
+  check(`${tag}: الردّ ما فيه الحالة`, res && !('state' in res) && !('events' in res));
+  const s1: any = await getGameState(roomId);
+  check(`${tag}: استُعملت، وبلا صفقة لهلّق`, s1.oracleState.used === true && !s1.votingState.deals.length);
+  const again = await ph.call('oracle:open', { roomId, box: 'A' });
+  check(`${tag}: ما بيفتح مرّتين`, again?.success === false);
+  if (voteEarly) { const sv: any = await getGameState(roomId); sv.phase = 'DAY_VOTING'; await setGameState(roomId, sv); }
+  await new Promise(r => setTimeout(r, 10_600));
+  const s2: any = await getGameState(roomId);
+  const pd = (s2.votingState.deals || []).find((d: any) => d.kind === 'PROPHECY');
+  const created = broadcasts.find(b => b.ev === 'day:deal-created' && b.room === roomId);
+  if (voteEarly) {
+    check(`${tag}: ما نزلت نصّ التصويت`, !pd && !created && s2.oracleState.dealRound == null);
+  } else {
+    check(`${tag}: الصفقة نزلت بعد ~١٠ ثواني`, !!pd && pd.targetPhysicalId === res.seenPhysicalId && pd.initiatorPhysicalId === 0 && s2.oracleState.dealRound === 3, JSON.stringify(s2.votingState.deals));
+    check(`${tag}: انبعثت للشاشة بلا اسم صاحبها`, !!created && Date.now() - t0 >= 10_000 && JSON.stringify(created.data).indexOf(`"initiatorPhysicalId":${oracle.physicalId}`) < 0);
+  }
 }
 
 (async () => {
@@ -132,6 +180,9 @@ async function round(r: number) {
   });
   for (let r = 1; r <= ROUNDS; r++) {
     try { await round(r); } catch (e: any) { fail++; failures.push(`r${r} استثناء: ${e?.message}`); }
+  }
+  for (const v of [false, true]) {
+    try { await dayOpen(v); } catch (e: any) { fail++; failures.push(`نهار استثناء: ${e?.message}`); }
   }
   console.log(`\n══════ ${pass} نجح · ${fail} فشل (${ROUNDS} ليلة × ٤٠ هاتفاً بنفس اللحظة) ══════`);
   for (const f of failures.slice(0, 15)) console.log('  ❌ ' + f);

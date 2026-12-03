@@ -48,7 +48,8 @@ export function ProphecyNightPanel() {
   const round = gs.round || 1;
   const o = gs.oracleState, c = gs.cupState, d = gs.dividedState;
 
-  const oracleOn = o && !o.used && aliveSeat(gs, o.oraclePhysicalId) && round >= 3;
+  // 🔮 العرّاف صار يفتح بالنهار وقت النقاش (2026-12-03) — ما إله شي بالليل
+  const oracleOn = false && o && !o.used && aliveSeat(gs, o.oraclePhysicalId) && round >= 3;
   const oracleBox = req.oracle !== undefined ? req.oracle : o?.pendingBox ?? null;
   const cupPublicOn = c && !c.departed && !c.publicUsed && aliveSeat(gs, c.readerPhysicalId);
   const cupPublic = req.cupPublic !== undefined ? req.cupPublic : !!c?.pendingPublic;
@@ -139,7 +140,16 @@ export function ProphecyDayPanel() {
   const pd = deals.find((x: any) => x?.kind === 'PROPHECY' || String(x?.id || '').startsWith('prophecy-'));
   const testament = o?.testamentPhysicalId;
   const openingShown = !!opening && (gs.round || 1) === 1 && gs.phase === 'DAY_DISCUSSION';
-  if (!pd && !testament && !openingShown) return null;
+  // 🔮 العرّاف يفتح من جواله وقت النقاش (من النهار الثالث)، أو الموجّه نيابةً عنه؛ والصفقة تنزل بعد ١٠ ثواني
+  const oracleCan = !!o && !o.used && gs.phase === 'DAY_DISCUSSION' && (gs.round || 1) >= 3 && aliveSeat(gs, o.oraclePhysicalId);
+  const oraclePending = !!o && o.used && !o.outcome && o.dealRound == null && o.seenPhysicalId != null;
+  if (!pd && !testament && !openingShown && !oracleCan && !oraclePending) return null;
+  const openFor = async (box: 'A' | 'B') => {
+    if (busy || !o) return;
+    setBusy(true);
+    await run(() => emit('oracle:open', { roomId: gs.roomId, seat: o.oraclePhysicalId, box }), `📜 فُتح الصندوق «${BOX_AR(box)}» — الصفقة بعد ١٠ ثواني`);
+    setBusy(false);
+  };
   const withdraw = async () => {
     if (busy || !o) return;
     setBusy(true);
@@ -150,6 +160,19 @@ export function ProphecyDayPanel() {
     <Section title="📜 النبوءة" aside="🔒 صاحبها للموجّه وحده">
       {openingShown && (
         <ListRow n="📜" title={<span style={{ fontFamily: 'Amiri, serif' }}>{opening!.line}</span>} sub={`سطر الافتتاح — الأسبوع ${opening!.week}: اقرأه للقاعة قبل النقاش`} />
+      )}
+      {oracleCan && (
+        <>
+          <ListRow n={o.oraclePhysicalId} title={<>📜 العرّاف — {nameAt(gs, o.oraclePhysicalId)}</>}
+            sub="بيفتح صندوقه من جواله وقت النقاش، والصفقة بتنزل على الشاشة بعد ١٠ ثواني. أو افتحه عنه بالإشارة:" />
+          <div className="grid grid-cols-2 gap-2">
+            <Btn disabled={busy} onClick={() => openFor('A')}>الصندوق «أ»</Btn>
+            <Btn disabled={busy} onClick={() => openFor('B')}>الصندوق «ب»</Btn>
+          </div>
+        </>
+      )}
+      {oraclePending && !pd && (
+        <Hint>📜 العرّاف فتح الصندوق «{BOX_AR(o.chosenBox)}» ورأى <b className="text-[#efe8da]">{o.seenPhysicalId} {nameAt(gs, o.seenPhysicalId)}</b> (🔒 {roleName(playerAt(gs, o.seenPhysicalId)?.role)}). الصفقة بتنزل على الشاشة خلال ١٠ ثواني — لا تبلّش التصويت قبلها، وإلّا بتنزل الصبح الجاي.</Hint>
       )}
       {pd && (
         <>

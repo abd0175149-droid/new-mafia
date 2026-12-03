@@ -21,7 +21,7 @@ import { resolveNightDynamic, createDynamicNightState, actionKey } from '../game
 import { killHolderSeat } from '../game/night-plan.js';
 import { resolveVoting } from '../game/vote-engine.js';
 import { initDeceiverState, activeMaskOn } from '../game/deceiver-engine.js';
-import { initOracleState, requestOpen, placeProphecyDeal, prophecyOwnerSeat } from '../game/oracle-engine.js';
+import { initOracleState, requestOpen, placeProphecyDeal, prophecyOwnerSeat, openProphecyNow } from '../game/oracle-engine.js';
 import { initCupState, requestPublicCup, requestSeal } from '../game/cup-engine.js';
 import { initDividedState, chooseSide, markDividedAnnounced } from '../game/divided-engine.js';
 import { initGuarantorState, kafalaEligible, openKafalaWindow, applyKafala } from '../game/guarantor-engine.js';
@@ -96,7 +96,8 @@ async function playOne(g: number, stats: any) {
       const c = state.cupState;
       if (c?.departed && c.sealAvailable && round > (c.departedRound || 0)) requestSeal(state, c.readerPhysicalId, pick(living).physicalId);
       const or = living.find((p: any) => p.role === 'ORACLE');
-      if (or && round >= 3 && !state.oracleState?.used && rnd() < 0.6) requestOpen(state, or.physicalId, rnd() < 0.5 ? 'A' : 'B');
+      // 🔮 بالليل ما إله أيّ خيار (الفتح صار بالنهار وقت النقاش)
+      if (or && !state.oracleState?.used && requestOpen(state, or.physicalId, 'A').ok) bad(g, 'العرّاف فتح بالليل');
 
       const ev = await resolveNightDynamic(state, bag);
       prev = bag;
@@ -112,7 +113,18 @@ async function playOne(g: number, stats: any) {
     // ═══ التصويت ═══
     state.phase = 'DAY_JUSTIFICATION';
     state.votingState = { candidates: [], deals: [], totalVotesCast: 0, hiddenPlayersFromVoting: [], tieBreakerLevel: 0, playerVotes: {} };
-    placeProphecyDeal(state);
+    placeProphecyDeal(state);   // فتحٌ سابق ما لحقت صفقته تنزل نهارها ⇒ الصبح
+    {
+      // 🔮 العرّاف يفتح وقت النقاش (من النهار الثالث)؛ الصفقة بعد ١٠ ثواني — وأحياناً بلّش التصويت قبلها
+      const orD = alive(state).find((p: any) => p.role === 'ORACLE');
+      if (orD && !state.oracleState?.used && rnd() < 0.6) {
+        state.phase = 'DAY_DISCUSSION';
+        const r: any = openProphecyNow(state, orD.physicalId, rnd() < 0.5 ? 'A' : 'B');
+        if (r.ok && round < 3) bad(g, `العرّاف فتح بالنهار ${round}`);
+        if (r.ok && rnd() < 0.85) placeProphecyDeal(state);
+        state.phase = 'DAY_JUSTIFICATION';
+      }
+    }
     const living = alive(state);
     if (living.length < 3) break;
     const pd = (state.votingState.deals || []).find((d: any) => d.kind === 'PROPHECY');

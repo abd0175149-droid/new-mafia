@@ -23,7 +23,7 @@
 //   • تُسجَّل صباحاً قبل غيرها، وتشغل خانةً من الثلاث، ولا يمنعها قفل الجولتين.
 // ══════════════════════════════════════════════════════
 
-import type { GameState, MorningEvent } from './state.js';
+import type { GameState, MorningEvent, Player } from './state.js';
 import { Role, isMafiaRole, isNeutralRole } from './roles.js';
 import { activeMaskOn, readThroughMask } from './deceiver-engine.js';
 import { undecidedDividedSeat } from './divided-engine.js';
@@ -83,15 +83,21 @@ export function initOracleState(state: GameState): OracleState | null {
   };
 }
 
-/** هل يحقّ لهذا المقعد طلبُ فتح الصندوقين الليلة؟ */
+/**
+ * هل يحقّ لهذا المقعد فتحُ الصندوقين الآن؟
+ * 🔮 قرار المالك (2026-12-03): الفتح **بالنهار وقت النقاش** — بالليل ما إله أيّ خيار. من النهار الثالث
+ *    (اللي بعد الليلة الثانية، الجولة ٣ — نفس توقيت النبوءة القديم). بيشوف الاسم فوراً، والصفقة بتنزل بعد ١٠ ثواني.
+ *    الساحرة: إن عطّلته فما بيفتح وهو معطَّل، والنبوءة بتضلّ إله.
+ */
 export function canOpenProphecy(state: GameState, seat: number): { ok: true } | { ok: false; error: string } {
   const o = os(state);
   if (!o || o.oraclePhysicalId !== seat) return { ok: false, error: 'ليس عرّافاً' };
   const me = state.players.find(p => p.physicalId === seat);
   if (!me?.isAlive || me.role !== Role.ORACLE) return { ok: false, error: 'العرّاف خارج اللعبة' };
   if (o.used) return { ok: false, error: 'النبوءة استُعملت' };
-  if ((state.phase as string) !== 'NIGHT') return { ok: false, error: 'الصندوقان يُفتحان ليلاً' };
-  if ((state.round || 1) < PROPHECY_FIRST_ROUND) return { ok: false, error: 'الصندوقان يُفتحان من الليلة الثانية' };
+  if ((state.phase as string) !== 'DAY_DISCUSSION') return { ok: false, error: 'الصندوقان بينفتحوا بالنهار وقت النقاش' };
+  if ((state.round || 1) < PROPHECY_FIRST_ROUND) return { ok: false, error: 'الصندوقان بينفتحوا من النهار الثالث' };
+  if (me.disabledUntilRound != null && me.disabledUntilRound >= (state.round || 1)) return { ok: false, error: 'قدرتك معطّلة اليوم — نبوءتك بتضلّ إلك لبعدين' };
   return { ok: true };
 }
 
@@ -110,7 +116,25 @@ export function __setOracleRandom(fn: () => number) { rand = fn; }
 const pick = <T>(xs: T[]): T => xs[Math.floor(rand() * xs.length)];
 
 /**
- * ١) أوّل الليل — قبل أيّ قتل: إن طلب العرّاف الفتح يُملأ الصندوقان من أحياء البداية ويُفتح المختار.
+ * 🔮 الفتح الآن — بالنهار وقت النقاش (قرار المالك 2026-12-03). يسحب الصندوقين من الأحياء ويفتح المختار.
+ * لا يضع الصفقة: المقبس يضعها بعد ١٠ ثواني (placeProphecyDeal) كي لا يُعرف مَن كان ماسك جواله.
+ */
+export function openProphecyNow(state: GameState, seat: number, box: 'A' | 'B', events: MorningEvent[] = []):
+  { ok: true; seenPhysicalId: number; seenName: string } | { ok: false; error: string; unavailable?: boolean } {
+  if (box !== 'A' && box !== 'B') return { ok: false, error: 'اختر الصندوق «أ» أو «ب»' };
+  const c = canOpenProphecy(state, seat);
+  if (c.ok === false) return c;
+  const o = os(state)!;
+  const oracle = state.players.find(p => p.physicalId === o.oraclePhysicalId)!;
+  if (!drawAndOpen(state, o, oracle, box, events)) {
+    return { ok: false, unavailable: true, error: 'ما في صندوقين هلّق: ما ضلّ مافيا أو مواطن غيرك. نبوءتك بتضلّ إلك' };
+  }
+  const seen = state.players.find(p => p.physicalId === o.seenPhysicalId)!;
+  return { ok: true, seenPhysicalId: seen.physicalId, seenName: seen.name };
+}
+
+/**
+ * ١) أوّل الليل — قبل أيّ قتل: طلبٌ ليليّ قديم معلّق (من غرفة بدأت قبل الانتقال للنهار) يُفتح كما كان.
  * يُستدعى من resolveNightDynamic قبل الآثار.
  */
 export function openProphecyAtNightStart(state: GameState, events: MorningEvent[]): void {
@@ -129,6 +153,11 @@ export function openProphecyAtNightStart(state: GameState, events: MorningEvent[
     } as any);
     return;
   }
+  drawAndOpen(state, o, oracle, box, events);
+}
+
+/** السحب والفتح (مشترك بين النهار والطلب الليليّ القديم). false = لا صندوقان (لا مافيا حيّ أو لا مواطن). */
+function drawAndOpen(state: GameState, o: OracleState, oracle: Player, box: 'A' | 'B', events: MorningEvent[]): boolean {
   // ⚖️ منقسمٌ لم يحسم فريقه ليلةَ اختياره لا يُسحب: لا مافيا هو بعد ولا مواطن
   const undecided = undecidedDividedSeat(state);
   const alive = state.players.filter(p => p.isAlive && p.role && p.physicalId !== o.oraclePhysicalId && p.physicalId !== undecided && !isNeutralRole(p.role as string));
@@ -138,7 +167,7 @@ export function openProphecyAtNightStart(state: GameState, events: MorningEvent[
   if (!mafiaPool.length || !citizenPool.length) {
     // لا مافيا حيّ أو لا مواطن غيره — لا تُفتح، ويبقى له حقّه
     events.push({ type: 'PROPHECY_UNAVAILABLE' as any, targetPhysicalId: oracle.physicalId, targetName: oracle.name, revealed: false, extra: {} } as any);
-    return;
+    return false;
   }
   const m = pick(mafiaPool).physicalId;
   const c = pick(citizenPool).physicalId;
@@ -172,6 +201,7 @@ export function openProphecyAtNightStart(state: GameState, events: MorningEvent[
     revealed: false,
     extra: { box, fromMafiaBox: box === mafiaBox, targetRole: seen.role, otherPhysicalId: boxSeat(boxes, box === 'A' ? 'B' : 'A') },
   } as any);
+  return true;
 }
 
 /**
