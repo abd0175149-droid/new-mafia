@@ -61,7 +61,13 @@ export function canSeatMask(state: GameState, seat: number): boolean {
 /** القناعُ القائم على مقعد (غير المحترق)، إن وُجد. */
 export function activeMaskOn(state: GameState, seat: number): DeceiverMask | undefined {
   const d = (state as any).deceiverState as DeceiverState | null | undefined;
-  return d?.masks.find(m => m.targetPhysicalId === seat && !m.burned && !m.lifted);
+  const m = d?.masks.find(x => x.targetPhysicalId === seat && !x.burned && !x.lifted);
+  if (!m) return undefined;
+  // 🎭 القناع للتلفيق وحده (قرار ٩): مَن صار مافيا بعد وضعه — الأخ الأصغر حين يتحوّل، أو أيّ تحوّلٍ آخر —
+  //    يسقط عنه القناع بلا ردّ (كعبور المنقسم). وإلّا قلب القناعُ قراءةَ الشريف فستر مافيا (وجدته محاكاة الـ٤٠، 2026-12-03).
+  const t = state.players.find(p => p.physicalId === seat);
+  if (t?.role && isMafiaRole(t.role as Role)) { m.lifted = true; return undefined; }
+  return m;
 }
 
 /**
