@@ -344,8 +344,8 @@ export async function findPlayer(db: any, raw: string): Promise<{ pl: { id: numb
   if (!q) return { error: 'حدّد اللاعب برقمه أو اسمه' };
   const cols = { id: players.id, name: players.name, phone: players.phone, isLocked: players.isLocked, geofenceExempt: players.geofenceExempt, chips: players.chipsBalance };
   if (/^[+\d\s()-]{7,}$/.test(q)) {
-    const { normalizeLocalPhone } = await import('../utils/phone.util.js');
-    const ph = normalizeLocalPhone(q); if (!ph) return { error: 'رقم غير صالح' };
+    const { normalizeAnyPhone } = await import('../utils/phone.util.js');
+    const ph = normalizeAnyPhone(q)?.local; if (!ph) return { error: 'رقم غير صالح' };
     const [pl] = await db.select(cols).from(players).where(eq(players.phone, ph)).limit(1);
     return pl ? { pl: pl as any } : { error: 'لا يوجد لاعب مسجّل بهذا الرقم' };
   }
@@ -694,9 +694,10 @@ export async function execExtTool(name: string, args: any, ctx: Ctx, h: ExtHelpe
 
     case 'start_registration': {
       if (conv.playerId) return { already: true, note: 'هذا الرقم مربوط بحساب لاعب أصلاً — لا تسجيل جديد' };
-      const { normalizeLocalPhone } = await import('../utils/phone.util.js');
-      const ph = normalizeLocalPhone(conv.phone);
-      if (!ph) return { error: 'التسجيل من الواتساب متاح للأرقام الأردنيّة فقط — وجّهه للتسجيل من الموقع (send_social_links)' };
+      // 🌍 2026-12-03 (قرار المالك): التسجيل من الواتساب لأيّ رقم — الأردنيّ بصيغته 07…، وغيره بصيغته الدوليّة
+      const { normalizeAnyPhone, displayPhone } = await import('../utils/phone.util.js');
+      const ph = normalizeAnyPhone(conv.phone)?.local;
+      if (!ph) return { error: 'رقم المحادثة غير صالح للتسجيل — حوّله للإدارة' };
       const [ex] = await db.select({ id: players.id }).from(players).where(eq(players.phone, ph)).limit(1);
       if (ex) return { already: true, note: 'يوجد حساب بهذا الرقم — اربط المحادثة به عبر request_account_link برقمه نفسه' };
       const nameIn = String(args.full_name || '').replace(/\s+/g, ' ').trim();
@@ -721,7 +722,7 @@ export async function execExtTool(name: string, args: any, ctx: Ctx, h: ExtHelpe
       if (dryRun) { ctx.interactives.push({ kind: 'buttons', preview: `تأكيد إنشاء حساب: ${nameIn}` }); return { pendingConfirm: true, dryRun: true }; }
       await stash(`wa-reg:${conv.id}`, { name: nameIn, gender: g, dob, phone: ph });
       await h.sendMessage({ conversationId: conv.id, source: 'bot', interactive: confirmButtons(
-        `📝 إنشاء حسابك في نادي المافيا:\nالاسم: ${nameIn}\nالجنس: ${g === 'FEMALE' ? 'أنثى' : 'ذكر'}\nتاريخ الميلاد: ${dob}\nرقم الدخول: ${ph}\n\n${age < 18 ? 'عمرك دون 18 — سيُطلب تأكيد وليّ أمرك داخل التطبيق عند أوّل دخول.\n' : ''}أنشئ الحساب؟`,
+        `📝 إنشاء حسابك في نادي المافيا:\nالاسم: ${nameIn}\nالجنس: ${g === 'FEMALE' ? 'أنثى' : 'ذكر'}\nتاريخ الميلاد: ${dob}\nرقم الدخول: ${displayPhone(ph)}\n\n${age < 18 ? 'عمرك دون 18 — سيُطلب تأكيد وليّ أمرك داخل التطبيق عند أوّل دخول.\n' : ''}أنشئ الحساب؟`,
         'reg_ok', 'أنشئ حسابي ✓') });
       return { pendingConfirm: true, note: 'أُرسل الملخّص وأزرار التأكيد — الإنشاء آليّ بعد ضغطه وتصله كلمة سرّ مؤقّتة. لا تكتب شيئاً طويلاً.' };
     }
@@ -988,9 +989,9 @@ export async function execExtTool(name: string, args: any, ctx: Ctx, h: ExtHelpe
       if (dryRun) return { dryRun: true, note: '(ساحة اختبار — لا تعيين فعليّ)' };
       const lr = await liveRoomOf(db, parseInt(args.activity_id)); if ('error' in lr) return { error: lr.error };
       const f = await playerByPhone(db, args.phone);
-      const { normalizeLocalPhone } = await import('../utils/phone.util.js');
+      const { normalizeAnyPhone } = await import('../utils/phone.util.js');
       const pl = 'pl' in f ? f.pl : null;
-      const ph = pl?.phone || normalizeLocalPhone(String(args.phone || ''));
+      const ph = pl?.phone || normalizeAnyPhone(String(args.phone || ''))?.local;
       if (!ph) return { error: ('error' in f ? f.error : 'رقم غير صالح'), candidates: (f as any).candidates };
       const r = await loopback(conv, 'POST', '/api/seating/door-assign', { activityId: lr.activityId, phone: ph, name: pl?.name || String(args.name || '').trim() || ph, playerId: pl?.id ?? null });
       if (r.status !== 200 || !r.data?.success) return { error: r.data?.error || 'تعذّر التعيين' };
@@ -1212,7 +1213,8 @@ export async function handleExtButton(conv: any, btnId: string, h: ExtHelpers): 
     // 🔗 حجزٌ أدخله موظّفٌ برقمه قبل هذا الحساب ⟵ يُربط به قبل أن يفتح التطبيق (فعاليّة ٣٩٢:
     //    سجّلت من هنا وحجزُها قائم، فقال لها التطبيق «محجوز مسبقاً» ولم يعرض حجزاً ولا زرّ دخول)
     try { const { linkOnAccountCreated } = await import('./booking-link.service.js'); await linkOnAccountCreated(pl.id, p.phone); } catch { /* يُستدرَك عند أوّل قراءة */ }
-    await say(`أهلاً فيك بالعيلة 🎭 حسابك جاهز ✅\n\n📱 رقم الدخول: ${p.phone}\n🔐 كلمة السرّ المؤقّتة: ${pwd}\n\nادخل من هون:\n${APP_LOGIN_URL}\n\nعند أوّل دخول رح يطلب منك التطبيق الموافقة على سياسة الخصوصيّة وشروط الاستخدام، وتغيير كلمة السرّ. ومعك 200 نقطة خبرة هديّة ترحيب 🎁\n\n📣 وتابع قناتنا على واتساب لأخبار الجلسات والفعاليّات والعروض أوّلاً بأوّل:\n${WA_CHANNEL_LINK}`);
+    const { displayPhone: shownPhone } = await import('../utils/phone.util.js');
+    await say(`أهلاً فيك بالعيلة 🎭 حسابك جاهز ✅\n\n📱 رقم الدخول: ${shownPhone(p.phone)}${/^0/.test(String(p.phone)) ? '' : ' (اكتبه مع رمز الدولة)'}\n🔐 كلمة السرّ المؤقّتة: ${pwd}\n\nادخل من هون:\n${APP_LOGIN_URL}\n\nعند أوّل دخول رح يطلب منك التطبيق الموافقة على سياسة الخصوصيّة وشروط الاستخدام، وتغيير كلمة السرّ. ومعك 200 نقطة خبرة هديّة ترحيب 🎁\n\n📣 وتابع قناتنا على واتساب لأخبار الجلسات والفعاليّات والعروض أوّلاً بأوّل:\n${WA_CHANNEL_LINK}`);
     h.notifyAdmins('🆕 لاعب جديد سجّل من واتساب', `${pl.name} — ${p.phone}`, { conversationId: conv.id, url: `/admin/players/${pl.id}` }).catch(() => {});
     void alertAdminsWA(`reg:${pl.id}`, `لاعب جديد سجّل حسابه من الواتساب: ${pl.name} (${p.phone}).`, { exceptConvId: conv.id });
     try { const io = (global as any).io; if (io) io.to('wa:inbox').emit('wa:conversation:update', { id: conv.id, playerId: pl.id }); } catch { /* غير حرج */ }

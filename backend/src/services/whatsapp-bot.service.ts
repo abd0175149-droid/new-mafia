@@ -2272,9 +2272,9 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
     case 'request_account_link': {
       if (conv.playerId) return { linked: true, note: 'المحادثة مربوطة أصلاً بحساب لاعب — لا حاجة لأي ربط' };
       if (dryRun) return { dryRun: true, note: 'ساحة اختبار — لا يُنفَّذ ربط حقيقي' };
-      const { normalizeLocalPhone, samePhone } = await import('../utils/phone.util.js');
-      const claimed = normalizeLocalPhone(String(args.registered_phone || ''));
-      if (!claimed) return { error: 'الرقم غير صالح — اطلب رقماً أردنياً موبايل (07XXXXXXXX)' };
+      const { normalizeAnyPhone, samePhone } = await import('../utils/phone.util.js');
+      const claimed = normalizeAnyPhone(String(args.registered_phone || ''))?.local;
+      if (!claimed) return { error: 'الرقم غير صالح — اطلب رقمه كاملاً: الأردنيّ 07XXXXXXXX، وغير الأردنيّ مع رمز الدولة (مثل +966…)' };
       const [pl] = await db.select({ id: players.id, name: players.name, rankTier: players.rankTier })
         .from(players).where(eq(players.phone, claimed)).limit(1);
       if (!pl) return { found: false, note: 'لا يوجد حساب مسجّل بهذا الرقم — اطلب التأكد من الرقم، أو وجّهه للتسجيل كلاعب جديد (send_social_links)، أو اعرض التحويل للإدارة' };
@@ -2827,8 +2827,8 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
       if (actId) { const nb = await notBookable(db, actId); if (nb) return nb; }
       const people = Math.max(1, parseInt(args.people_count) || 1);
       const typedName = String(args.name || '').trim();
-      const { normalizeLocalPhone } = await import('../utils/phone.util.js');
-      const phone = normalizeLocalPhone(String(args.phone || ''));
+      const { normalizeAnyPhone } = await import('../utils/phone.util.js');
+      const phone = normalizeAnyPhone(String(args.phone || ''))?.local;
       if (!phone) {
         return { error: 'رقم هاتف الشخص مطلوب — اطلبه من الأدمن («عطيني رقمه وبحجزله»). بلا رقم لا يُربط الحجز ببطاقة اللاعب ولا تُحتسب له نقاطه.' };
       }
@@ -2893,9 +2893,9 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
     case 'admin_move_booking': {
       const toId = Number(args.to_activity_id);
       if (toId) { const nb = await notBookable(db, toId); if (nb) return nb; }   // الوجهة وحدها — النقل من فعاليّةٍ ملغاة هو المقصود أحياناً
-      const { normalizeLocalPhone } = await import('../utils/phone.util.js');
-      const phone = normalizeLocalPhone(String(args.phone || ''));
-      if (!phone) return { error: 'رقم الهاتف غير صالح — لازم موبايل أردني (07XXXXXXXX)' };
+      const { normalizeAnyPhone } = await import('../utils/phone.util.js');
+      const phone = normalizeAnyPhone(String(args.phone || ''))?.local;
+      if (!phone) return { error: 'رقم الهاتف غير صالح — الأردنيّ 07XXXXXXXX، وغيره مع رمز الدولة' };
 
       if (await isTestActivity(db, toId)) return TEST_ACTIVITY_RESULT;
       const [toAct] = await db.select({ name: activities.name, date: activities.date })
@@ -3108,9 +3108,9 @@ ${unpaid} حجزاً غير مدفوع: ${dueBreakdown(unpaidRows)} = ${expected
 
     // ══════ 🔐 إعادة تعيين كلمة سرّ لاعب عبر رقمه (أدمن فقط) ══════
     case 'admin_reset_password': {
-      const { normalizeLocalPhone } = await import('../utils/phone.util.js');
-      const local = normalizeLocalPhone(String(args.phone || ''));
-      if (!local) return { error: 'رقم الهاتف غير صالح — أعطني رقم موبايل أردنيّ صحيح (07XXXXXXXX).' };
+      const { normalizeAnyPhone } = await import('../utils/phone.util.js');
+      const local = normalizeAnyPhone(String(args.phone || ''))?.local;
+      if (!local) return { error: 'رقم الهاتف غير صالح — الأردنيّ 07XXXXXXXX، وغيره مع رمز الدولة (مثل +966…).' };
       const [pl] = await db.select({ id: players.id, name: players.name, phone: players.phone })
         .from(players).where(eq(players.phone, local)).limit(1);
       if (!pl) return { notFound: true, note: `ما في حساب لاعب مسجّل بالرقم ${local}. تأكّد من الرقم.` };

@@ -59,10 +59,10 @@ export function toWaPhone(input: string | null | undefined): string | null {
   return '962' + local.slice(1);
 }
 
-/** هل الرقمان نفس الهاتف بعد التوحيد؟ */
+/** هل الرقمان نفس الهاتف بعد التوحيد؟ (الأردنيّ بصيغته المحلّيّة، وغيره بصيغته الدوليّة — 2026-12-03) */
 export function samePhone(a: string | null | undefined, b: string | null | undefined): boolean {
-  const na = normalizeLocalPhone(a);
-  const nb = normalizeLocalPhone(b);
+  const na = normalizeAnyPhone(a)?.local;
+  const nb = normalizeAnyPhone(b)?.local;
   return !!na && !!nb && na === nb;
 }
 
@@ -84,7 +84,9 @@ export function normalizeAnyPhone(input: string | null | undefined):
   const local = normalizeLocalPhone(input);
   if (local) return { local, wa: '962' + local.slice(1), isJordanian: true };
 
-  const d = digitsOnly(input || '');
+  let d = digitsOnly(input || '');
+  // «00» بادئة الاتّصال الدوليّ (00966…) = «+» — كانت تُرفض لأنّها تبدأ بصفر (2026-12-03)
+  if (d.startsWith('00')) d = d.slice(2);
   // E.164: من 8 إلى 15 خانة ولا تبدأ بصفر. أقصر من ذلك ليس رقماً دولياً حقيقياً.
   if (d.length < 8 || d.length > 15 || d.startsWith('0')) return null;
   return { local: d, wa: d, isJordanian: false };
@@ -114,6 +116,12 @@ export function nameKey(s: string | null | undefined): string {
 export function firstRealName(...cands: Array<string | null | undefined>): string {
   for (const c of cands) if (!isMissingName(c)) return String(c).trim().slice(0, 150);
   return '';
+}
+
+/** الرقم كما يُعرض للّاعب: الأردنيّ 07…، وغيره +رمز الدولة */
+export function displayPhone(stored: string | null | undefined): string {
+  const s = String(stored || '');
+  return !s || /^0/.test(s) || s.startsWith('+') ? s : '+' + s;
 }
 
 /** هل هذا الرقم المخزَّن محلي أردني؟ (للعرض والمنطق المرتبط باللاعبين) */

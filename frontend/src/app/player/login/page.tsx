@@ -10,11 +10,50 @@ import AndroidAppButton from '@/components/AndroidAppButton';
 
 type Mode = 'welcome' | 'login' | 'register' | 'change_password';
 
+// 🌍 رمز الدولة (2026-12-03): الأردن افتراضاً كما كان، وأيّ دولة أخرى تُرسل +رمز+الرقم
+const COUNTRY_CODES: Array<[string, string]> = [
+  ['962', '🇯🇴 الأردن +962'], ['966', '🇸🇦 السعودية +966'], ['971', '🇦🇪 الإمارات +971'], ['965', '🇰🇼 الكويت +965'],
+  ['974', '🇶🇦 قطر +974'], ['973', '🇧🇭 البحرين +973'], ['968', '🇴🇲 عُمان +968'], ['964', '🇮🇶 العراق +964'],
+  ['970', '🇵🇸 فلسطين +970'], ['972', '+972'], ['961', '🇱🇧 لبنان +961'], ['963', '🇸🇾 سوريا +963'],
+  ['20', '🇪🇬 مصر +20'], ['90', '🇹🇷 تركيا +90'], ['1', '🇺🇸 أمريكا وكندا +1'], ['44', '🇬🇧 بريطانيا +44'],
+  ['49', '🇩🇪 ألمانيا +49'], ['other', 'رمز آخر…'],
+];
+/** الرقم كما يُرسل للخادم: الأردنيّ كما كُتب (07…)، وغيره +رمز الدولة بلا صفر البداية، ومن كتب +… أو 00… كاملاً يُرسل كما هو */
+function composePhone(code: string, raw: string, custom: string): string {
+  const d = String(raw || '').trim().replace(/[^\d+]/g, '');
+  if (!d) return '';
+  if (d.startsWith('+') || d.startsWith('00')) return d;
+  if (code === '962') return d;
+  const c = (code === 'other' ? custom : code).replace(/\D/g, '');
+  return c ? `+${c}${d.replace(/^0+/, '')}` : d;
+}
+function PhoneInput({ code, setCode, custom, setCustom, value, onChange }: {
+  code: string; setCode: (v: string) => void; custom: string; setCustom: (v: string) => void; value: string; onChange: (v: string) => void;
+}) {
+  const cls = 'px-3 py-3 rounded-xl bg-white/5 border border-white/10 text-white text-sm focus:border-amber-500/50 outline-none';
+  return (
+    <div className="flex gap-2 w-full" dir="ltr">
+      <select aria-label="رمز الدولة" value={code} onChange={e => setCode(e.target.value)} className={`${cls} shrink-0 max-w-[46%] [&>option]:bg-[#111]`}>
+        {COUNTRY_CODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+      {code === 'other' && (
+        <input type="tel" inputMode="numeric" aria-label="رمز الدولة" placeholder="+رمز" value={custom}
+          onChange={e => setCustom(e.target.value.replace(/[^\d+]/g, '').slice(0, 5))} className={`${cls} w-20 shrink-0`} />
+      )}
+      <input type="tel" inputMode="tel" placeholder={code === '962' ? '07XXXXXXXX' : 'رقم الهاتف'} value={value}
+        onChange={e => onChange(e.target.value)} className={`${cls} w-full min-w-0 placeholder:text-gray-600`} />
+    </div>
+  );
+}
+
 export default function LoginPage() {
   const { player, isLoading, setPlayer } = usePlayer();
   const router = useRouter();
   const [mode, setMode] = useState<Mode>('welcome');
   const [phone, setPhone] = useState('');
+  const [cc, setCc] = useState('962');
+  const [ccOther, setCcOther] = useState('');
+  const fullPhone = () => composePhone(cc, phone, ccOther);
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [gender, setGender] = useState<'MALE' | 'FEMALE'>('MALE');
@@ -50,7 +89,7 @@ export default function LoginPage() {
       const res = await fetch('/api/player-auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, password }),
+        body: JSON.stringify({ phone: fullPhone(), password }),
       });
       const data = await res.json();
 
@@ -59,7 +98,7 @@ export default function LoginPage() {
         setLoading(false);
         // 📍 حسابٌ مقفول: نُبلّغ الإدارةَ بنقطة المحاولة — بلا طلبِ إذنٍ ولا
         //    انتظار. تفشل صامتةً إن لم يكن الإذنُ ممنوحاً سلفاً.
-        if (data.code === 'ACCOUNT_LOCKED') { void reportLockedFix(phone); }
+        if (data.code === 'ACCOUNT_LOCKED') { void reportLockedFix(fullPhone()); }
         return;
       }
 
@@ -96,7 +135,7 @@ export default function LoginPage() {
       const res = await fetch('/api/player-auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, password, name, gender }),
+        body: JSON.stringify({ phone: fullPhone(), password, name, gender }),
       });
       const data = await res.json();
 
@@ -218,14 +257,7 @@ export default function LoginPage() {
             <button onClick={() => { setMode('welcome'); setError(''); }} className="text-gray-500 text-sm self-start mb-2">→ رجوع</button>
             <h2 className="text-xl font-bold text-white">تسجيل الدخول</h2>
 
-            <input
-              type="tel"
-              placeholder="رقم الهاتف"
-              value={phone}
-              onChange={e => setPhone(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-gray-600 text-sm focus:border-amber-500/50 outline-none"
-              dir="ltr"
-            />
+            <PhoneInput code={cc} setCode={setCc} custom={ccOther} setCustom={setCcOther} value={phone} onChange={setPhone} />
             <input
               type="password"
               placeholder="كلمة المرور"
@@ -268,14 +300,7 @@ export default function LoginPage() {
               onChange={e => setName(e.target.value)}
               className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-gray-600 text-sm focus:border-amber-500/50 outline-none"
             />
-            <input
-              type="tel"
-              placeholder="رقم الهاتف"
-              value={phone}
-              onChange={e => setPhone(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-gray-600 text-sm focus:border-amber-500/50 outline-none"
-              dir="ltr"
-            />
+            <PhoneInput code={cc} setCode={setCc} custom={ccOther} setCustom={setCcOther} value={phone} onChange={setPhone} />
             <input
               type="password"
               placeholder="كلمة المرور (4 أحرف على الأقل)"

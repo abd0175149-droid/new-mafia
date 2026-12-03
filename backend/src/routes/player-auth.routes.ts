@@ -88,7 +88,7 @@ router.post('/register', async (req: Request, res: Response) => {
     const G = await import('../services/wa-number-gate.service.js');
     const canon = G.canonicalPhone(phone);
     const gateOn = await G.waGateEnabled();
-    if (gateOn && !canon) return res.status(400).json({ success: false, code: 'INVALID_PHONE', error: 'اكتب رقم موبايل صحيحاً — 10 خانات تبدأ بـ 07' });
+    if (gateOn && !canon) return res.status(400).json({ success: false, code: 'INVALID_PHONE', error: 'اكتب رقم موبايل صحيحاً — الأردنيّ 07XXXXXXXX، وغير الأردنيّ مع رمز الدولة (مثل +966…)' });
     const phoneToSave = canon?.local || String(phone).trim();
     if (gateOn && canon) {
       const onWa = await G.checkNow(canon.local);

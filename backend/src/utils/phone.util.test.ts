@@ -13,6 +13,7 @@ const cases: Array<[any, string | null]> = [
   ['0799123456', '0799123456'],
   ['0759123456', null],
   ['12345', null],
+  ['+966 50 123 4567', null],
   ['', null],
   [null, null],
 ];
