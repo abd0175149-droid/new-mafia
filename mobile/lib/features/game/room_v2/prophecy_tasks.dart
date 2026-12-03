@@ -110,7 +110,8 @@ class _ProphecyTasksV2State extends State<ProphecyTasksV2> {
               _btn('الصندوق «ب»', () => _act('oracle:open', {'box': 'B'}, 'فتحت الصندوق «ب»')),
             ]),
           ],
-          if (o['used'] != true && (o['canOpenNow'] ?? o['canOpenTonight']) != true) Text('نبوءتك مرّة باللعبة — بتفتحها بالنهار وقت النقاش، من النهار الثالث.', style: _t(13)),
+          if (o['used'] != true && (o['canOpenNow'] ?? o['canOpenTonight']) != true)
+            Text('${o['openBlock'] ?? ''}'.contains('معطّلة') ? '${o['openBlock']}' : 'نبوءتك مرّة باللعبة — بتفتحها بالنهار وقت النقاش، من النهار الثالث.', style: _t(13)),
           if (o['used'] == true && o['seenPhysicalId'] != null) Text('فتحت الصندوق «${box(o['chosenBox'])}»: #${o['seenPhysicalId']} ${o['seenName'] ?? ''}', style: _t(13.5, color: Colors.white)),
           if (o['outcome'] != null) Text(_outcome['${o['outcome']}'] ?? '${o['outcome']}', style: _t(13)),
           if (o['canWithdraw'] == true) ...[

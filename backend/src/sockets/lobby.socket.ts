@@ -6340,6 +6340,7 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
         oracleNotice: (() => {
           const o: any = (state as any).oracleState;
           if (!(shouldShowRole && player.role === 'ORACLE' && o && o.oraclePhysicalId === player.physicalId)) return null;
+          const can = canOpenProphecy(state as any, player.physicalId);
           return {
             used: !!o.used,
             pendingBox: o.pendingBox ?? null,
@@ -6353,8 +6354,10 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
             canWithdraw: !o.outcome && state.phase === 'DAY_DISCUSSION'
               && (state.votingState?.deals || []).some((d: any) => d?.kind === 'PROPHECY' || String(d?.id || '').startsWith('prophecy-')),
             // 🔮 الفتح بالنهار وقت النقاش (2026-12-03). الاسم القديم يبقى: تطبيق 0.4.34 يعرض الأزرار به
-            canOpenTonight: canOpenProphecy(state as any, player.physicalId).ok === true,
-            canOpenNow: canOpenProphecy(state as any, player.physicalId).ok === true,
+            canOpenTonight: can.ok === true,
+            canOpenNow: can.ok === true,
+            // ليش ما بيقدر يفتح هلّق (مثلاً «قدرتك معطّلة اليوم» من الساحرة)
+            openBlock: can.ok === true ? null : (can as any).error,
             dayOpen: true,
           };
         })(),

@@ -79,7 +79,7 @@ export default function ProphecyTasks({ api, phase, roster, seat }: { api?: Prop
               </div>
             </>
           )}
-          {!o.used && !(o.canOpenNow ?? o.canOpenTonight) && <p>نبوءتك مرّة باللعبة — بتفتحها بالنهار وقت النقاش، من النهار الثالث.</p>}
+          {!o.used && !(o.canOpenNow ?? o.canOpenTonight) && <p>{/معطّلة/.test(o.openBlock || '') ? o.openBlock : 'نبوءتك مرّة باللعبة — بتفتحها بالنهار وقت النقاش، من النهار الثالث.'}</p>}
           {o.used && o.seenPhysicalId != null && <p>فتحت الصندوق «{BOX(o.chosenBox)}»: <b>#{o.seenPhysicalId} {o.seenName}</b></p>}
           {o.outcome && <p>{OUTCOME[o.outcome] || o.outcome}</p>}
           {o.canWithdraw && (
