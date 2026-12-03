@@ -29,6 +29,17 @@ export interface OneNightHost {
   apply: (overrides: Array<{ seat: number; abilityId: string; targetPhysicalId: number | null }>) => Promise<void>;
 }
 
+export interface SoundRouteState { src: 'display' | 'leader'; dev: string | null; displays: number; tvSeen: boolean; tvReady: boolean }
+export interface CockpitSound {
+  route: SoundRouteState | null;
+  /** صوت جهاز الليدر مفتوح (المتصفّح سمح بالتشغيل) */
+  localReady: boolean;
+  setSrc: (src: 'display' | 'leader') => void;
+  test: () => void;
+  hush: () => void;
+  unlock: () => void;
+}
+
 export interface CockpitHost {
   alerts: CockpitAlert[];
   dismissAlert: (index: number) => void;
@@ -50,6 +61,8 @@ export interface CockpitHost {
     mafiaChat: () => void;
   };
   toggleSound: () => void;
+  /** 🔊 مصدر الصوت (2026-12-03 — نفس منطق البنجو): شاشة العرض أو جهاز الليدر */
+  sound?: CockpitSound;
   reflow?: () => void;
   adjustGameTimer: (minutes: number) => Promise<void>;
   /** إنهاء اللعبة والعودة للّوبي (Terminate) — يسأل الصفحة عن العقوبات كما اليوم */

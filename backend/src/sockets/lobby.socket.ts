@@ -22,7 +22,7 @@ import { isManualSeatActivity, stampManualSeats } from '../services/manual-seat.
 import type { SeatConstraints } from '../game/seat-allocator.js';
 import { generateRoles, validateRoleDistribution, Role, getTeamCounts, isMafiaRole, MAFIA_ROLES, ROLE_NAMES_AR, isProphecyRole } from '../game/roles.js';
 import { generateRolesDynamic } from '../game/dynamic-role-generator.js';
-import { getGameState, setGameState, deleteGameState } from '../config/redis.js';
+import { getGameState, setGameState, deleteGameState, getAux, setAux } from '../config/redis.js';
 import { createMatch, finalizeIfDecided } from '../services/match.service.js';
 import { createSession, addPlayerToSession, getSessionPlayers, removePlayerFromSession, closeSession, unlinkSessionFromActivity, deleteSession, remapSessionPlayerSeats, updateSessionMaxPlayers } from '../services/session.service.js';
 import { remapPhysicalIds, validateRenumberChanges, planSeatInsert, applySeatInsert } from '../game/seat-remap.js';
@@ -126,6 +126,56 @@ const SOUND_MIRROR_FNS = new Set([
   //    (نغمةُ النصر المشتراة) — تلك لا رسالةَ صوتٍ لها فلا مستوى يركبها.
   'setCategoryLevel',
 ]);
+
+// ══════════════════════════════════════════════════════
+// 🔊 مصدر الصوت (قرار المالك 2026-12-03 — نفس منطق البنجو):
+//    src = 'display' ⇒ الصوت من شاشة العرض، وجهاز الليدر صامت.
+//          dev = جهاز الشاشة اللي انضغط فيها «🔊 الصوت من هاي الشاشة» — وحدها بتطلّع الصوت.
+//          dev = null ⇒ كلّ شاشات العرض المفتوحة (السلوك القديم) — كي لا تصمت القاعة إن لم يُحدَّد أحد.
+//    src = 'leader'  ⇒ الصوت من جهاز الليدر وحده، وشاشات العرض صامتة (المرآة لا تُمرَّر).
+//    في مفتاح aux لا في حالة اللعبة: لا يمسّه حفظ الحالة ولا تصفيرها.
+// ══════════════════════════════════════════════════════
+type SoundRoute = { src: 'display' | 'leader'; dev: string | null };
+const soundRouteCache = new Map<string, SoundRoute>();
+const cleanDev = (d: unknown): string | null => (typeof d === 'string' && /^[A-Za-z0-9_-]{4,40}$/.test(d) ? d : null);
+export async function getSoundRoute(roomId: string): Promise<SoundRoute> {
+  const c = soundRouteCache.get(roomId);
+  if (c) return c;
+  let r: SoundRoute = { src: 'display', dev: null };
+  try {
+    const j: any = await getAux(`sound-route:${roomId}`);
+    if (j) r = { src: j.src === 'leader' ? 'leader' : 'display', dev: cleanDev(j.dev) };
+  } catch { /* الافتراضيّ */ }
+  soundRouteCache.set(roomId, r);
+  return r;
+}
+async function saveSoundRoute(roomId: string, r: SoundRoute): Promise<void> {
+  soundRouteCache.set(roomId, r);
+  try { await setAux(`sound-route:${roomId}`, r); } catch { /* الذاكرة تكفي لليلة */ }
+}
+/** الحالة كما يراها الليدر والشاشات: من وين الصوت، وهل شاشة الصوت متّصلة وصوتها مفتوح */
+export async function soundRouteState(io: Server, roomId: string) {
+  const r = await getSoundRoute(roomId);
+  const socks = await io.in(roomId).fetchSockets();
+  const displays = socks.filter(s => (s as any).data?.role === 'display');
+  const target = r.dev ? displays.filter(s => (s as any).data?.soundDev === r.dev) : displays;
+  return { src: r.src, dev: r.dev, displays: displays.length,
+    tvSeen: target.length > 0, tvReady: target.some(s => (s as any).data?.soundReady === true) };
+}
+async function broadcastSoundRoute(io: Server, roomId: string): Promise<void> {
+  try {
+    const st = await soundRouteState(io, roomId);
+    for (const s of await io.in(roomId).fetchSockets()) {
+      const role = (s as any).data?.role;
+      if (role === 'leader' || role === 'display') s.emit('room:sound-route', st);
+    }
+  } catch { /* تحسين — لا يُفشل شيئاً */ }
+}
+/** هل تُمرَّر أصوات الليدر إلى هذه الشاشة؟ */
+function displayGetsSound(r: SoundRoute, s: any): boolean {
+  if (r.src !== 'display') return false;
+  return !r.dev || s?.data?.soundDev === r.dev;
+}
 
 // 🔒 فتح مؤقّت للأدوات الحسّاسة (تعديل الأرقام/الأسماء) — يتطلب رقماً سرّياً يُضبط في env (RENUMBER_SECRET).
 // يُخزَّن وقت انتهاء الصلاحية على الاتصال نفسه (socket.data)، فلا يدوم بعد قطع الاتصال أو انتهاء المدة.
@@ -4771,12 +4821,65 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
       // 🎯 بثٌّ موجَّه لشاشةٍ بعينها: تُستعمل لإلحاق شاشةٍ انضمّت وسطَ الطور بالفراش
       //    الجاري، بلا أن يُقطع فراشُ الشاشات الأخرى ويُستأنف من أوّله أمام الطاولة.
       const only = typeof data.to === 'string' && data.to ? data.to : null;
+      // 🔊 مصدر الصوت: «جهاز الليدر» ⇒ لا شيء للشاشات؛ «شاشة العرض» ⇒ شاشة الصوت وحدها (أو كلّها إن لم تُحدَّد)
+      const route = await getSoundRoute(roomId);
       for (const s of sockets) {
         if ((s as any).data?.role !== 'display') continue;
         if (only && s.id !== only) continue;
+        if (!displayGetsSound(route, s)) continue;
         s.emit('display:sound-play', { fn: data.fn, args, vol });
       }
     } catch { /* صامت — لا يؤثّر على مجرى اللعبة */ }
+  });
+
+  // ── 🔊 مصدر الصوت: الليدر يختار (شاشة العرض / جهازه)، والشاشة تُعلن نفسها شاشةَ الصوت وتبلّغ جهوزيّتها ──
+  socket.on('room:sound-route-get', async (data: { roomId?: string }, cb?: any) => {
+    try {
+      const roomId = socket.data.roomId || data?.roomId;
+      if (!roomId || !['leader', 'display'].includes(socket.data.role)) return typeof cb === 'function' && cb({ success: false });
+      if (typeof cb === 'function') cb({ success: true, route: await soundRouteState(io, roomId) });
+    } catch { if (typeof cb === 'function') cb({ success: false }); }
+  });
+  socket.on('room:sound-route-set', async (data: { src: 'display' | 'leader' }, cb?: any) => {
+    try {
+      const roomId = socket.data.roomId;
+      if (socket.data.role !== 'leader' || !roomId) return typeof cb === 'function' && cb({ success: false, error: 'للّيدر فقط' });
+      const cur = await getSoundRoute(roomId);
+      const src = data?.src === 'leader' ? 'leader' : 'display';
+      await saveSoundRoute(roomId, { src, dev: cur.dev });
+      // الشاشة صارت المصدر: أَلحِقها بفراش الطور الجاري (الليدر يُعيد البثّ لها)
+      if (src === 'display' && cur.src !== 'display') {
+        for (const s of await io.in(roomId).fetchSockets()) {
+          if ((s as any).data?.role === 'display' && displayGetsSound({ src, dev: cur.dev }, s)) socket.emit('leader:display-joined', { roomId, socketId: s.id });
+        }
+      }
+      await broadcastSoundRoute(io, roomId);
+      if (typeof cb === 'function') cb({ success: true, route: await soundRouteState(io, roomId) });
+    } catch (e: any) { if (typeof cb === 'function') cb({ success: false, error: e?.message }); }
+  });
+  socket.on('display:sound-claim', async (_d: any, cb?: any) => {
+    try {
+      const roomId = socket.data.roomId;
+      const dev = cleanDev(socket.data.soundDev);
+      if (socket.data.role !== 'display' || !roomId || !dev) return typeof cb === 'function' && cb({ success: false });
+      const cur = await getSoundRoute(roomId);
+      if (cur.src !== 'display') return typeof cb === 'function' && cb({ success: false, error: 'الصوت من جهاز الليدر' });
+      await saveSoundRoute(roomId, { src: 'display', dev });
+      for (const s of await io.in(roomId).fetchSockets()) {
+        if ((s as any).data?.role === 'leader') s.emit('leader:display-joined', { roomId, socketId: socket.id });
+      }
+      await broadcastSoundRoute(io, roomId);
+      if (typeof cb === 'function') cb({ success: true });
+    } catch { if (typeof cb === 'function') cb({ success: false }); }
+  });
+  socket.on('display:sound-status', async (data: { ready?: boolean }) => {
+    try {
+      if (socket.data.role !== 'display' || !socket.data.roomId) return;
+      const ready = data?.ready === true;
+      if (socket.data.soundReady === ready) return;
+      socket.data.soundReady = ready;
+      await broadcastSoundRoute(io, socket.data.roomId);
+    } catch { /* */ }
   });
 
   // ── صلاحية الليدر: تسجيل عقوبة على لاعب ──
@@ -6557,7 +6660,7 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
   });
 
   // ── شاشة العرض تنضم للغرفة (بعد التحقق من PIN عبر REST) ──
-  socket.on('display:join-room', async (data: { roomId: string; displayToken?: string }, callback?: any) => {
+  socket.on('display:join-room', async (data: { roomId: string; displayToken?: string; dev?: string }, callback?: any) => {
     if (data.roomId) {
       // 🔒 الحارس الذي كان غائباً تماماً.
       //
@@ -6583,7 +6686,10 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
       socket.join(data.roomId);
       socket.data.role = 'display';
       socket.data.roomId = data.roomId;
+      // 🔊 هويّة جهاز الشاشة (ثابتة عبر إعادة الاتصال) — بها تُعرف «شاشة الصوت»
+      socket.data.soundDev = cleanDev(data.dev);
       console.log(`📺 Display joined room: ${data.roomId}`);
+      void broadcastSoundRoute(io, data.roomId);
 
       // 🔊 أَلحِقِ الشاشةَ الجديدةَ بفراش الطور الجاري.
       //
@@ -7692,6 +7798,7 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
     }
     if (socket.data.role === 'display' && socket.data.roomId) {
       console.log(`⚠️ Display disconnected from room ${socket.data.roomId} — ${reason}`);
+      void broadcastSoundRoute(io, socket.data.roomId);   // الليدر يرى إن انقطعت شاشة الصوت
     }
     // 🕵️ انقطاع لاعبٍ أثناء لعبةٍ حيّة = مغادرةٌ تُسجَّل فوراً.
     // بدونه كان «غادر ولم يعد» (قتل التطبيق، نفاد البطارية، خروجٌ من القاعة)

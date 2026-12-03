@@ -25,7 +25,16 @@ import { LoyaltyCelebration, type LoyaltyCelebrant } from '@/components/LoyaltyC
 //    ما هنا: تحميلُ الخريطة لمعرفة أين الملفّ حين يصل نداءُ الموجّه، وتطبيقُ الوارد،
 //    وفكُّ القفل واستئنافُ الفراش عند اللمسة. لا نداءَ صوتٍ محلّيّ — أيُّ نداءٍ يُضاف
 //    هنا يعود بصمتٍ عند أوّل سطرٍ ويُضلّل من يقرأ.
-import { loadSoundMap, reloadSoundMap, applyRemoteSound, setLocalPlayback, primeAudio, retryAmbient, heardLevel } from '@/lib/soundManager';
+import { loadSoundMap, reloadSoundMap, applyRemoteSound, setLocalPlayback, primeAudio, retryAmbient, heardLevel, setLocalMuted, isAudioReady } from '@/lib/soundManager';
+
+/** 🔊 هويّة هذا الجهاز كشاشة عرض (ثابتة) — بها يعرف الخادم «شاشة الصوت» */
+function displaySoundDev(): string {
+  try {
+    let d = localStorage.getItem('display-sound-dev');
+    if (!d || !/^[A-Za-z0-9_-]{4,40}$/.test(d)) { d = 'd' + Math.random().toString(36).slice(2, 12); localStorage.setItem('display-sound-dev', d); }
+    return d;
+  } catch { return 'd' + Math.random().toString(36).slice(2, 12); }
+}
 import { bindCountGate, holdTeamCounts, cancelHeldCounts, bindFlipReporter, teamCardRevealed } from '@/lib/countGate';
 
 // مؤثرات صوتية — يستخدم soundManager المركزي
@@ -297,6 +306,43 @@ function DisplayPageContent() {
   // نُعطّل التشغيل المحلي فتصبح كل نداءات الصوت في هذه الصفحة بلا مفعول، ونُشغّل فقط ما يصل من الليدر.
   useEffect(() => { setLocalPlayback(false); return () => setLocalPlayback(true); }, []);
 
+  // ── 🔊 مصدر الصوت (2026-12-03 — نفس منطق البنجو) ──
+  //    هذه الشاشة تطلّع الصوت فقط إن كان المصدر «شاشة العرض» وهي شاشة الصوت (أو لم تُحدَّد شاشة).
+  //    غير ذلك: صامتة تماماً — حتّى طبول المراسم (playCeremonySound) — والخادم لا يمرّر لها شيئاً.
+  const soundDevRef = useRef<string>('');
+  if (!soundDevRef.current && typeof window !== 'undefined') soundDevRef.current = displaySoundDev();
+  const [soundRoute, setSoundRoute] = useState<{ src: 'display' | 'leader'; dev: string | null; displays: number; tvSeen: boolean; tvReady: boolean } | null>(null);
+  const [soundReady, setSoundReady] = useState(false);
+  const [soundClaiming, setSoundClaiming] = useState(false);
+  const soundMine = !!soundRoute && soundRoute.src === 'display' && (!soundRoute.dev || soundRoute.dev === soundDevRef.current);
+  const pullSoundRoute = () => {
+    try { socketRef.current?.emit('room:sound-route-get', {}, (r: any) => { if (r?.success && r.route) setSoundRoute(r.route); }); } catch { /* */ }
+  };
+  const soundSilentRef = useRef(false);
+  useEffect(() => { soundSilentRef.current = !!soundRoute && !soundMine; setLocalMuted(soundSilentRef.current); }, [soundRoute, soundMine]);
+  useEffect(() => {
+    const tick = () => {
+      const ready = isAudioReady();
+      setSoundReady(ready);
+      try { socketRef.current?.emit('display:sound-status', { ready }); } catch { /* */ }
+    };
+    tick();
+    const iv = setInterval(tick, 5000);
+    return () => clearInterval(iv);
+  }, [soundRoute?.src, soundRoute?.dev]);
+  const claimSound = () => {
+    primeAudio(); retryAmbient();   // من الضغطة نفسها
+    setTimeout(() => { const ready = isAudioReady(); setSoundReady(ready); try { socketRef.current?.emit('display:sound-status', { ready }); } catch { /* */ } }, 400);
+    if (soundRoute?.dev === soundDevRef.current) return;
+    setSoundClaiming(true);
+    try { socketRef.current?.emit('display:sound-claim', {}, () => setSoundClaiming(false)); } catch { setSoundClaiming(false); }
+    setTimeout(() => setSoundClaiming(false), 4000);
+  };
+  // زرّ الصوت: على شاشة الصوت إن كان صوتها مقفولاً، وعلى غيرها إن لم تكن شاشة صوت جاهزة (أو فُتحت أكثر من شاشة بلا تحديد)
+  const soundPill: '' | 'unlock' | 'claim' = !soundRoute || soundRoute.src !== 'display' ? ''
+    : soundMine ? (!soundReady ? 'unlock' : (!soundRoute.dev && soundRoute.displays > 1 ? 'claim' : ''))
+    : (!soundRoute.tvReady ? 'claim' : '');
+
   // ── 🔊 فتح قفل الصوت عند أول تفاعل (Autoplay Policy) ──
   // المتصفحات تمنع الصوت بدون تفاعل المستخدم — هذا يشغله عند أول نقرة/لمسة
   useEffect(() => {
@@ -386,8 +432,9 @@ function DisplayPageContent() {
     };
 
     // ── الانضمام لغرفة السوكت — مع callback لمزامنة الحالة الأولية ──
-    socket.emit('display:join-room', { roomId: currentRoomId, displayToken: readDisplayToken(currentRoomId) }, (res: any) => {
+    socket.emit('display:join-room', { roomId: currentRoomId, displayToken: readDisplayToken(currentRoomId), dev: soundDevRef.current }, (res: any) => {
       if (res?.error === 'UNAUTHORIZED_DISPLAY') { setPinError(res.message || 'انتهت صلاحية الشاشة'); setStep('pin'); return; }
+      pullSoundRoute();
       if (res?.state) {
         console.log('✅ Display: Initial state synced on join');
         syncStateFromData(res.state);
@@ -401,8 +448,9 @@ function DisplayPageContent() {
     // ══════════════════════════════════════════════════
     const onReconnect = () => {
       console.log('🔄 Display: Socket reconnected — re-joining room...');
-      socket.emit('display:join-room', { roomId: currentRoomId, displayToken: readDisplayToken(currentRoomId) }, (res: any) => {
+      socket.emit('display:join-room', { roomId: currentRoomId, displayToken: readDisplayToken(currentRoomId), dev: soundDevRef.current }, (res: any) => {
         if (res?.error === 'UNAUTHORIZED_DISPLAY') { setPinError(res.message || 'انتهت صلاحية الشاشة'); setStep('pin'); return; }
+        pullSoundRoute();
         if (res?.state) {
           console.log('✅ Display: Re-synced state after reconnect');
           syncStateFromData(res.state);
@@ -690,6 +738,7 @@ function DisplayPageContent() {
     });
     // 🔊 استقبال الأصوات المبثوثة من الليدر (المصدر الحصري) وتشغيلها
     socket.on('display:sound-play', (d: any) => { if (d?.fn) applyRemoteSound(d); });
+    socket.on('room:sound-route', (r: any) => { if (r && (r.src === 'display' || r.src === 'leader')) setSoundRoute(r); });
 
     // 🔊 نغمة النصر المدفوعة — قرار المالك (٦): الشاشة تملكها حصراً.
     //
@@ -701,6 +750,8 @@ function DisplayPageContent() {
     //    على الشاشة (setLocalPlayback(false)) وتشغّل الـ impl الداخلية مباشرةً.
     socket.on('chips:victory-sting', (d: any) => {
       if (!d?.soundUrl && !d?.soundKey) return;
+      // 🔊 مصدر الصوت: شاشة الصوت وحدها تعزفها (وجوّال الليدر بدلها إن كان هو المصدر)
+      if (soundSilentRef.current) return;
       // تأخير قصير كي لا تتراكب مع صوت فوز الفريق
       setTimeout(() => {
         try {
@@ -935,6 +986,7 @@ function DisplayPageContent() {
       socket.off('display:loyalty-celebration', onLoyaltyCelebration);
       if (birthdayTimerRef.current) clearTimeout(birthdayTimerRef.current);
       socket.off('display:sound-play');
+      socket.off('room:sound-route');
       socket.off('chips:victory-sting');
       socket.off('game:phase-changed', onPhaseChanged);
       socket.off('night:animation', onNightAnimation);
@@ -2208,6 +2260,14 @@ function DisplayPageContent() {
       </AnimatePresence>
 
       </div>
+      {/* 🔊 مصدر الصوت (نفس منطق البنجو): على شاشة الصوت إن كان صوتها مقفولاً، وعلى غيرها إن ما في شاشة صوت جاهزة */}
+      {step === 'lobby' && soundPill && (
+        <button type="button" disabled={soundClaiming} onClick={(e) => { e.stopPropagation(); claimSound(); }}
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[200] rounded-full border border-[#C5A059]/70 bg-[#0b0a08]/90 px-6 py-3 text-[20px] font-bold text-[#efe8da] shadow-[0_0_24px_rgba(197,160,89,0.25)] backdrop-blur disabled:opacity-60"
+          style={{ fontFamily: 'Tajawal, system-ui, sans-serif' }} dir="rtl">
+          {soundPill === 'unlock' ? '🔊 اضغط هون لتشغيل صوت اللعبة' : '🔊 الصوت من هاي الشاشة؟ اضغط هون'}
+        </button>
+      )}
     </div>
     </DisplayViewportProvider>
   );

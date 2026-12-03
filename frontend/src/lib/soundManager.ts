@@ -228,6 +228,28 @@ export function resendAmbientTo(socketId: string): boolean {
   return true;
 }
 
+// ══════════════════════════════════════════════════════
+// 🔊 مصدر الصوت (2026-12-03 — نفس منطق البنجو): شاشة العرض أو جهاز الليدر
+// ══════════════════════════════════════════════════════
+/** صوت هذا الجهاز مفتوح؟ (المتصفّح سمح بالتشغيل بعد لمسة) */
+export function isAudioReady(): boolean {
+  return !!sharedCtx && sharedCtx.state === 'running';
+}
+/** الليدر صار المصدر: شغّل فراش الطور الجاري على جهازه (بلا بثّ للقاعة) */
+export function resumeLocalAmbient(): void {
+  const key = intendedAmbientKey ?? ambientKey;
+  if (!key || localMuted) return;
+  if (ambientAudio && !ambientAudio.paused && ambientKey === key) return;
+  _playAmbientSound(key);
+}
+/** شاشة العرض صارت المصدر: أعِد بثّ فراش الطور الجاري لكلّ شاشات الصوت */
+export function resendAmbientAll(): boolean {
+  const key = intendedAmbientKey ?? ambientKey;
+  if (!key || !mirrorEmit) return false;
+  mirrorEmit({ fn: 'playAmbientSound', args: [key], vol: resolveVol(key) });
+  return true;
+}
+
 /** المدّة المضبوطة لمفتاح (مللي ثانية) أو null = المقطع كاملاً. */
 export function soundDuration(eventKey: string): number | null {
   const d = customSoundDur[eventKey];

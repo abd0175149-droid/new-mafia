@@ -222,7 +222,49 @@ function GameTimerSheet({ open, onClose }: { open: boolean; onClose: () => void 
 }
 
 // ══════════ لوح الأدوات ══════════
-type ToolKey = 'cards' | 'late' | 'names' | 'seats' | 'arrivals' | 'photo' | 'monitor' | 'attendance' | 'penalty' | 'admin' | 'end' | 'close' | 'delete' | 'timer' | null;
+type ToolKey = 'cards' | 'late' | 'names' | 'seats' | 'arrivals' | 'photo' | 'monitor' | 'attendance' | 'penalty' | 'admin' | 'end' | 'close' | 'delete' | 'timer' | 'sound' | null;
+
+/** 🔊 من وين يطلع صوت اللعبة؟ نفس منطق البنجو: شاشة العرض (اللي انضغط فيها «الصوت من هاي الشاشة») أو جوال الليدر */
+export function soundStatus(snd: CockpitHost['sound']): { ok: boolean; note: string; src: 'display' | 'leader' } {
+  const r = snd?.route;
+  const src = r?.src === 'leader' ? 'leader' : 'display';
+  if (src === 'leader') return { src, ok: !!snd?.localReady, note: snd?.localReady ? 'الصوت مفتوح على جوالك' : 'الصوت مقفول على جوالك: اضغط «افتح الصوت على جوالي»' };
+  if (!r) return { src, ok: false, note: 'لحظة…' };
+  if (r.tvReady) return { src, ok: true, note: r.dev ? 'شاشة الصوت متّصلة وصوتها مفتوح' : (r.displays > 1 ? `كلّ شاشات العرض المفتوحة (${r.displays}) بتطلّع الصوت — لتحدّد وحدة اضغط فيها «🔊 الصوت من هاي الشاشة»` : 'شاشة العرض متّصلة وصوتها مفتوح') };
+  if (r.tvSeen) return { src, ok: false, note: 'شاشة الصوت متّصلة بس صوتها مقفول: اضغط على الشاشة مرّة بالماوس' };
+  return { src, ok: false, note: r.dev ? 'شاشة الصوت مش متّصلة: افتحها، أو اضغط «🔊 الصوت من هاي الشاشة» بشاشة تانية' : 'ما في شاشة عرض مفتوحة: افتح شاشة العرض على الجهاز الموصول بالسمّاعات' };
+}
+
+function SoundSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const host = useHost();
+  const snd = host.sound;
+  const st = soundStatus(snd);
+  return (
+    <BottomSheet open={open} title="🔊 صوت اللعبة" onClose={onClose}>
+      <Hint>من وين يطلع صوت اللعبة (الخلفيّات والمؤثّرات وأغاني الفوز)؟ بتقدر تغيّره بأيّ وقت.</Hint>
+      <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="مصدر الصوت">
+        {([['display', 'شاشة العرض', 'الجهاز الموصول بالسمّاعات'], ['leader', 'جوالي', 'سمّاعته أو البلوتوث الموصول']] as const).map(([v, l, sub]) => (
+          <button key={v} type="button" role="radio" aria-checked={st.src === v}
+            onClick={() => { if (v === 'leader') snd?.unlock(); if (st.src !== v) snd?.setSrc(v); }}
+            className={`min-h-[56px] rounded-xl border px-1.5 py-1 text-[14.5px] font-bold leading-tight ${st.src === v ? 'border-[#C5A059] bg-[#C5A059]/15 text-[#C5A059]' : 'border-[#2a241c] bg-[#16130f] text-[#efe8da]'}`}>
+            {l}<small className="block text-[12px] font-medium text-[#9a8f7e]">{sub}</small>
+          </button>
+        ))}
+      </div>
+      <p role="status" className={`m-0 text-[13.5px] font-bold leading-relaxed ${st.ok ? 'text-[#9fd39a]' : 'text-[#E39A5B]'}`}>{st.ok ? '✓ ' : '⚠️ '}{st.note}</p>
+      {st.src === 'leader' && <>
+        {!snd?.localReady && <button type="button" onClick={() => snd?.unlock()} className="min-h-[48px] rounded-[13px] border border-[#C5A059] bg-[#C5A059] text-[#110d08] text-[14.5px] font-bold">افتح الصوت على جوالي</button>}
+        <Hint>خلّي هالصفحة مفتوحة وقدّامك، والجوال مش مقفول الشاشة. شاشات العرض بتضلّ صامتة.</Hint>
+      </>}
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" onClick={() => snd?.test()} className="min-h-[48px] rounded-[13px] border border-[#C5A059]/50 text-[#C5A059] text-[14px] font-bold">جرّب الصوت</button>
+        <button type="button" onClick={() => snd?.hush()} className="min-h-[48px] rounded-[13px] border border-[#d0474c]/55 bg-[#16130f] text-[#f2a6a9] text-[14px] font-bold">أسكت الصوت الآن</button>
+      </div>
+      {st.src === 'display' && <Hint>«جرّب الصوت» بيطلّع نغمة من شاشة الصوت نفسها. «أسكت الصوت الآن» بيوقف اللي شغّال، والخلفيّة بترجع مع الطور الجاي.</Hint>}
+      <Hint>المستويات (🎚️) بتضبط الصوت وين ما كان مصدره.</Hint>
+    </BottomSheet>
+  );
+}
 
 function ToolsSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
@@ -267,7 +309,9 @@ function ToolsGrid({ onPick }: { onPick: () => void }) {
         <Tile icon="🗺️" label="الحضور" onClick={() => pick('attendance')} />
         <Tile icon="🎁" label="اختيار رابح" onClick={call(host.open.luckyDraw)} />
         <Tile icon="🎂" label="عيد ميلاد" onClick={call(host.open.birthday)} />
-        <Tile icon={host.soundOn ? '🔊' : '🔇'} label={host.soundOn ? 'الصوت يعمل' : 'الصوت مكتوم'} onClick={host.toggleSound} />
+        {host.sound
+          ? (() => { const st = soundStatus(host.sound); return <Tile icon="🔊" label={`الصوت: ${st.src === 'leader' ? 'جوالي' : 'الشاشة'}${st.ok ? '' : ' ⚠️'}`} onClick={() => pick('sound')} />; })()
+          : <Tile icon={host.soundOn ? '🔊' : '🔇'} label={host.soundOn ? 'الصوت يعمل' : 'الصوت مكتوم'} onClick={host.toggleSound} />}
         <Tile icon="🎚️" label="المستويات" onClick={call(host.open.mixer)} />
         <Tile icon="⚙️" label="الإعدادات" onClick={call(host.open.settings)} />
         <Tile icon="✏️" label="الأسماء" onClick={call(() => window.dispatchEvent(new CustomEvent('cockpit:open-names')))} />
@@ -286,6 +330,7 @@ function ToolsGrid({ onPick }: { onPick: () => void }) {
 
       <SeatsSheet open={tool === 'seats'} onClose={() => setTool(null)} />
       <GameTimerSheet open={tool === 'timer'} onClose={() => setTool(null)} />
+      <SoundSheet open={tool === 'sound'} onClose={() => setTool(null)} />
       <CardsSheet open={tool === 'cards'} onClose={() => setTool(null)} />
       <LateEntrySheet open={tool === 'late'} onClose={() => setTool(null)} />
       <PenaltySheet open={tool === 'penalty'} onClose={() => setTool(null)} />

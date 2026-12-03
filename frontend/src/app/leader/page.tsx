@@ -16,7 +16,7 @@ import PhotoZoneToggle from './PhotoZonePanel';
 import { AntiCheatProvider, AntiCheatToggle } from './AntiCheatWatch';
 import { AttendanceMapToggle } from './AttendanceMap';
 import ArrivalsPanel from './ArrivalsPanel';
-import { playGameSound, playAmbientSound, stopAmbientSound, stopOneShotSounds, playEliminationSound, playLocalSound, loadSoundMap, reloadSoundMap, setSoundMirror, primeAudio, setLocalMuted, playNightStepAmbient, playEventSound, resendAmbientTo, hasCustomSound, onSoundMapReady } from '@/lib/soundManager';
+import { playGameSound, playAmbientSound, stopAmbientSound, stopOneShotSounds, playEliminationSound, playLocalSound, loadSoundMap, reloadSoundMap, setSoundMirror, primeAudio, setLocalMuted, playNightStepAmbient, playEventSound, resendAmbientTo, hasCustomSound, onSoundMapReady, isAudioReady, resumeLocalAmbient, heardLevel } from '@/lib/soundManager';
 import { getSocket } from '@/lib/socket';
 import { ROLE_NAMES } from '@/lib/constants';
 import { swalConfirm, swalHtmlConfirm, swalToast, swalAlert, swalPick } from '@/lib/swal';
@@ -337,8 +337,7 @@ export default function LeaderPage() {
   useEffect(() => {
     loadSoundMap();
     try {
-      const saved = localStorage.getItem('leader-sound-on');
-      if (saved === '0') { setLeaderSoundOn(false); setLocalMuted(true); }
+      // 🔊 كتمُ الجهاز القديم (leader-sound-on) صار «مصدر الصوت» — لا يُستعاد
     } catch {}
     // فكّ قفل التشغيل التلقائي (Autoplay) عند أول نقرة/لمسة — يُهيّئ السياق الصوتي المشترَك
     const unlock = () => {
@@ -361,6 +360,50 @@ export default function LeaderPage() {
   //    بعد أوّل طور (أو تتغيّر برفعِ ملفٍّ من اللوحة) — فيجب أن يُعاد الحساب.
   const [soundMapVersion, setSoundMapVersion] = useState(0);
   useEffect(() => onSoundMapReady(() => setSoundMapVersion(v => v + 1)), []);
+
+  // ── 🔊 مصدر الصوت (2026-12-03 — نفس منطق البنجو): شاشة العرض أو جهاز الليدر ──
+  //    «شاشة العرض» ⇒ هذا الجهاز صامت والقاعة تسمع من شاشة الصوت. «جوالي» ⇒ هذا الجهاز وحده.
+  //    تنبيهات الليدر الخاصّة (playLocalSound) تبقى على جهازه دائماً — لا تمرّ بالقاعة أصلاً.
+  const [soundRoute, setSoundRoute] = useState<{ src: 'display' | 'leader'; dev: string | null; displays: number; tvSeen: boolean; tvReady: boolean } | null>(null);
+  const [localAudioReady, setLocalAudioReady] = useState(false);
+  const soundSrc: 'display' | 'leader' = soundRoute?.src === 'leader' ? 'leader' : 'display';
+  const soundSrcRef = useRef<'display' | 'leader'>('display');
+  soundSrcRef.current = soundSrc;
+  useEffect(() => {
+    const roomId = gameState?.roomId;
+    if (!roomId) { setSoundRoute(null); return; }
+    const s = getSocket();
+    const pull = () => { try { s.emit('room:sound-route-get', { roomId }, (r: any) => { if (r?.success && r.route) setSoundRoute(r.route); }); } catch { /* */ } };
+    const onRoute = (r: any) => { if (r && (r.src === 'display' || r.src === 'leader')) setSoundRoute(r); };
+    s.on('room:sound-route', onRoute);
+    s.on('connect', pull);
+    pull();
+    const iv = setInterval(() => { pull(); setLocalAudioReady(isAudioReady()); }, 10000);
+    return () => { s.off('room:sound-route', onRoute); s.off('connect', pull); clearInterval(iv); };
+  }, [gameState?.roomId]);
+  useEffect(() => {
+    // ⚠️ leaderSoundOn يبقى true: أصوات المؤقّت والصافرة للقاعة مشروطةٌ به (لو أُطفئ لصمتت القاعة
+    //    كلّما كان المصدر «شاشة العرض»)، وتنبيهات الليدر الخاصّة (playLocalSound) تبقى على جهازه.
+    //    ما يُسمع على هذا الجهاز يحكمه setLocalMuted وحده.
+    const leaderPlays = soundSrc === 'leader';
+    setLocalMuted(!leaderPlays);
+    if (leaderPlays) resumeLocalAmbient();
+  }, [soundSrc]);
+  const setSoundSrc = (src: 'display' | 'leader') => {
+    const roomId = gameState?.roomId;
+    if (!roomId) return;
+    if (src === 'leader') { primeAudio(); setTimeout(() => setLocalAudioReady(isAudioReady()), 400); }
+    setSoundRoute((r) => (r ? { ...r, src } : { src, dev: null, displays: 0, tvSeen: false, tvReady: false }));
+    try { getSocket().emit('room:sound-route-set', { src }, (r: any) => { if (r?.route) setSoundRoute(r.route); }); } catch { /* */ }
+  };
+  const soundApi = {
+    route: soundRoute,
+    localReady: localAudioReady,
+    setSrc: setSoundSrc,
+    test: () => playGameSound('voting_complete'),
+    hush: () => { stopOneShotSounds(); stopAmbientSound(); },
+    unlock: () => { primeAudio(); resumeLocalAmbient(); setTimeout(() => setLocalAudioReady(isAudioReady()), 400); },
+  };
 
   const [mirrorReady, setMirrorReady] = useState(false);
   useEffect(() => {
@@ -1489,6 +1532,15 @@ export default function LeaderPage() {
     //    سواء كان جهاز الليدر مكتوماً أو مغلقاً أو يُعيد الاتصال — والخادم
     //    يبثّ الحدث للغرفة كلها فتصل الشاشة مباشرةً.
     const offVictorySting = on('chips:victory-sting', (d: any) => {
+      // 🔊 مصدر الصوت «جوالي» (2026-12-03): الشاشات صامتة، فالنغمة تُعزف هنا — مرّة واحدة
+      if (soundSrcRef.current === 'leader' && (d?.soundUrl || d?.soundKey)) {
+        setTimeout(() => {
+          try {
+            if (d.soundUrl) { const a = new Audio(String(d.soundUrl)); a.volume = heardLevel('chips_victory_sting'); void a.play().catch(() => {}); }
+            else playLocalSound(String(d.soundKey));
+          } catch { /* زخرفيّة */ }
+        }, 1400);
+      }
       if (!d?.soundKey) return;
       setStingNotice(d.playerName ? `🔊 نغمة نصر ${d.playerName}` : '🔊 نغمة نصر');
       if (stingTimerRef.current) clearTimeout(stingTimerRef.current);
@@ -2196,22 +2248,15 @@ export default function LeaderPage() {
   );
 
   // ── 🔊 زرّ كتم/تشغيل أصوات الليدر (عائم، صمّام أمان لتجنّب صدى سمّاعات القاعة) ──
+  // 🔊 مصدر الصوت: الضغطة تبدّل بين شاشة العرض وجهاز الليدر (القمرة فيها ورقة كاملة بالحالة والتجربة)
   const soundToggleBtn = (
     <button
-      onClick={() => setLeaderSoundOn((v) => {
-        const nv = !v;
-        // ⚠️ لا نستدعي stopOneShotSounds() هنا: هي دالّة عامّة تبثّ أمر الإيقاف
-        //    للقاعة فتقطع ما يُعزف على شاشة العرض. setLocalMuted يُسكت هذا
-        //    الجهاز وحده.
-        setLocalMuted(!nv);
-        try { localStorage.setItem('leader-sound-on', nv ? '1' : '0'); } catch {}
-        return nv;
-      })}
-      title={leaderSoundOn ? 'كتم صوت هذا الجهاز فقط (القاعة تبقى تسمع)' : 'تشغيل صوت هذا الجهاز'}
-      aria-label={leaderSoundOn ? 'كتم الصوت' : 'تشغيل الصوت'}
-      className={`fixed bottom-4 left-4 z-[60] w-11 h-11 rounded-full flex items-center justify-center text-lg border backdrop-blur-sm shadow-lg transition-colors relative ${leaderSoundOn ? 'bg-[#0f2a1a]/80 border-emerald-600/40 text-emerald-300' : 'bg-[#2a0f0f]/80 border-red-700/40 text-red-300'}`}
+      onClick={() => setSoundSrc(soundSrc === 'leader' ? 'display' : 'leader')}
+      title={soundSrc === 'leader' ? 'الصوت من جهازك — اضغط ليطلع من شاشة العرض' : 'الصوت من شاشة العرض — اضغط ليطلع من جهازك'}
+      aria-label={soundSrc === 'leader' ? 'الصوت من جهازك' : 'الصوت من شاشة العرض'}
+      className={`fixed bottom-4 left-4 z-[60] w-11 h-11 rounded-full flex items-center justify-center text-lg border backdrop-blur-sm shadow-lg transition-colors relative ${soundSrc === 'leader' ? 'bg-[#0f2a1a]/80 border-emerald-600/40 text-emerald-300' : 'bg-[#2a210f]/80 border-amber-600/40 text-amber-200'}`}
     >
-      {leaderSoundOn ? '🔊' : '🔇'}
+      {soundSrc === 'leader' ? '📱' : '📺'}
     </button>
   );
 
@@ -2678,12 +2723,8 @@ export default function LeaderPage() {
         rename: () => window.dispatchEvent(new CustomEvent('cockpit:open-names')),
         mafiaChat: openMafiaChatModal,
       },
-      toggleSound: () => setLeaderSoundOn((v) => {
-        const nv = !v;
-        setLocalMuted(!nv);
-        try { localStorage.setItem('leader-sound-on', nv ? '1' : '0'); } catch { /* */ }
-        return nv;
-      }),
+      toggleSound: () => setSoundSrc(soundSrc === 'leader' ? 'display' : 'leader'),
+      sound: soundApi,
       reflow: gameState.activityId ? handleReflowSchedule : undefined,
       adjustGameTimer: async (minutes) => { await emit('game:adjust-game-timer', { roomId: rid, deltaMinutes: minutes }); },
       terminate: async () => {
