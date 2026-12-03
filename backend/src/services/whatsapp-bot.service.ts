@@ -1467,26 +1467,42 @@ async function lastInboundButtonId(db: any, convId: number): Promise<string | nu
  *  • آخر واردٍ كلمةُ موافقةٍ وبطاقةُ التأكيد أُرسلت قبل أقلّ من ١٠ دقائق ⟵ ما حُفظ مع البطاقة.
  */
 const RESCONF_TTL_MS = 10 * 60e3;
-async function pendingResConfirm(convId: number): Promise<{ activityId: number; people: number } | null> {
+async function pendingResConfirm(convId: number): Promise<{ activityId: number; people: number; choice?: boolean } | null> {
   try {
     const { getAux } = await import('../config/redis.js');
     const p: any = await getAux(`resconf:${convId}`);
     if (!p || !p.activityId || Date.now() - Number(p.at || 0) > RESCONF_TTL_MS) return null;
-    return { activityId: Number(p.activityId), people: Math.max(1, Number(p.people) || 1) };
+    return { activityId: Number(p.activityId), people: Math.max(1, Number(p.people) || 1), choice: p.mode === 'choice' };
   } catch { return null; }
 }
-async function confirmedReservationIntent(db: any, convId: number): Promise<{ activityId: number; people: number; via: 'button' | 'word' } | null> {
+type ResMode = 'normal' | 'split' | 'wait';
+/** 🪑 كم يُثبَّت من الطلب (الباقي انتظار): split = المتاح والباقي ينتظر · wait = لا شيء · normal = الكلّ إن كفى وإلّا لا شيء */
+export function capSplit(room: number, asked: number, mode: ResMode): number {
+  const r = Math.max(0, Math.floor(room)); const a = Math.max(1, Math.floor(asked));
+  if (mode === 'wait') return 0;
+  if (r >= a) return a;
+  return mode === 'split' ? r : 0;
+}
+/** معرّف زرّ التأكيد ⟵ الفعاليّة والعدد والوضع */
+export function parseResConfirm(id: string): { activityId: number; people: number; mode: ResMode } | null {
+  const mm = /^res_confirm:(\d+):(\d+)(?::([sw]))?$/.exec(String(id || ''));
+  if (!mm) return null;
+  return { activityId: parseInt(mm[1]), people: Math.max(1, parseInt(mm[2]) || 1), mode: mm[3] === 's' ? 'split' : mm[3] === 'w' ? 'wait' : 'normal' };
+}
+async function confirmedReservationIntent(db: any, convId: number): Promise<{ activityId: number; people: number; via: 'button' | 'word'; mode: ResMode } | null> {
   const [m] = await db.select({ payload: waMessages.payload, body: waMessages.body, msgType: waMessages.msgType }).from(waMessages)
     .where(and(eq(waMessages.conversationId, convId), eq(waMessages.direction, 'in'))).orderBy(desc(waMessages.createdAt), desc(waMessages.id)).limit(1);
   const p: any = m?.payload;
   const bid = p?.interactive?.button_reply?.id || p?.interactive?.list_reply?.id || '';
-  const mm = /^res_confirm:(\d+):(\d+)$/.exec(bid);
-  if (mm) return { activityId: parseInt(mm[1]), people: Math.max(1, parseInt(mm[2]) || 1), via: 'button' };
+  // 🪑 2026-12-03: «:s» = ثبّت المتاح والباقي انتظار · «:w» = كلّنا انتظار (بطاقة السقف)
+  const pr = parseResConfirm(bid);
+  if (pr) return { ...pr, via: 'button' };
   if (bid || m?.msgType !== 'text') return null;
   const { isConfirmWord } = await import('./wa-transport/menu-emulation.js');
   if (!isConfirmWord(String(m?.body || ''))) return null;
   const pend = await pendingResConfirm(convId);
-  return pend ? { ...pend, via: 'word' } : null;
+  if (pend?.choice) return null;   // بطاقة خيارات السقف: الكلمة لا تكفي — يضغط خياراً (أو يكتب رقمه)
+  return pend ? { activityId: pend.activityId, people: pend.people, via: 'word', mode: 'normal' } : null;
 }
 
 /** تحويل المحادثة للإدارة: إيقاف البوت + شارة «بحاجة تدخّل» + تنبيه الأدمن (واتساب/إشعار/دفع). أداةُ النموذج وحارسُ الوعد يمرّان من هنا */
@@ -1680,14 +1696,14 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
           enough: false,
           remaining: av.remaining,
           activity: act.name,
-          note: `العدد المطلوب (${people}) أكبر من المتبقي — أخبره بصراحة أن المتبقي ${av.remaining} فقط، واعرض عليه الخيارات: يقلل العدد، أو أسجل حجزه بقائمة الانتظار والإدارة تتواصل معه للتأكيد، أو أحوّله للإدارة ليتابعوا الموضوع.`,
+          note: `العدد المطلوب (${people}) أكبر من المتبقي (${av.remaining}) — استدعِ ask_confirmation بالعدد الكامل (${people}) مباشرة: البطاقة نفسها تعرض عليه الخيارين «نثبّت ${av.remaining} والباقي على الانتظار» أو «كلّكم على الانتظار». لا تثبّت شيئاً بنفسك ولا تعد بمقاعد.`,
         };
       }
       return {
         enough: false,
         remaining: 0,
         activity: act.name,
-        note: 'الفعالية مكتملة — أخبره بلطف واعرض: قائمة الانتظار (الإدارة تتواصل للتأكيد)، أو فعالية أخرى قادمة، أو التحويل للإدارة.',
+        note: 'الفعالية مكتملة — أخبره بلطف أنّ المقاعد اكتملت، واعرض: قائمة الانتظار (استدعِ ask_confirmation بالعدد — البطاقة تعرض «سجّلنا بالانتظار»، والإدارة تتواصل إذا فضي مكان)، أو فعالية أخرى قادمة.',
       };
     }
 
@@ -1740,6 +1756,31 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
           existing: dup,
           note: `العميل محجوز أصلاً لهذه الفعالية (${dup.source} — ${dup.people} أشخاص — ${dup.status}) — لا ترسل تأكيداً ولا تنشئ حجزاً ثانياً أبداً. أخبره بحجزه القائم، وإن أراد تعديل العدد: الطريق إلغاء الحجز الحالي (request_cancellation) ثم حجز جديد، أو التحويل للإدارة.`,
         };
+      }
+      // 🪑 2026-12-03 (قرار المالك): السقف مشغَّل والعدد أكبر من المتاح ⟵ البطاقة نفسها تعرض الخيارين
+      //    (حتميّ، لا يعتمد على صياغة النموذج): ثبّت المتاح والباقي انتظار، أو كلّنا انتظار. ممتلئة ⟵ الانتظار فقط.
+      {
+        const avc = await seatAvailability(db, activityId);
+        if (avc.capped && avc.remaining < people) {
+          const r = Math.max(0, avc.remaining);
+          const head = String(args.summary || '').trim();
+          const text = r > 0
+            ? `📋 ${head}\n\n⚠️ المتاح هلّق ${r} ${r === 1 ? 'مقعد' : 'مقاعد'} بس، وطلبك ${people}.\n• «ثبت ${r} والباقي انتظار»: بنثبّت ${r}، و${people - r} على قائمة الانتظار — الإدارة بتتواصل معكم إذا فضي مكان.\n• «كلّنا انتظار»: كلّكم على قائمة الانتظار مع بعض.`
+            : `📋 ${head}\n\n⚠️ المقاعد اكتملت حالياً. بتحب أسجّلكم على قائمة الانتظار؟ الإدارة بتتواصل معكم إذا فضي مكان.`;
+          const buttons = r > 0
+            ? [{ type: 'reply', reply: { id: `res_confirm:${activityId}:${people}:s`, title: `ثبت ${r} والباقي انتظار` } },
+               { type: 'reply', reply: { id: `res_confirm:${activityId}:${people}:w`, title: 'كلّنا انتظار' } },
+               { type: 'reply', reply: { id: 'res_cancel', title: 'إلغاء' } }]
+            : [{ type: 'reply', reply: { id: `res_confirm:${activityId}:${people}:w`, title: 'سجّلنا بالانتظار' } },
+               { type: 'reply', reply: { id: 'res_cancel', title: 'إلغاء' } }];
+          const interactive = { type: 'button', body: { text: text.slice(0, 1024) }, action: { buttons } };
+          if (dryRun) ctx.interactives.push({ kind: 'buttons', preview: text });
+          else {
+            await sendMessage({ conversationId: conv.id, interactive, source: 'bot' });
+            try { const { setAux } = await import('../config/redis.js'); await setAux(`resconf:${conv.id}`, { activityId, people, mode: 'choice', at: Date.now() }); } catch { /* الزرّ يكفي */ }
+          }
+          return { sent: true, capacityChoice: true, remaining: r, note: `المتاح (${r}) أقلّ من العدد (${people}) — أُرسلت بطاقة فيها الخيارات (${r > 0 ? 'ثبّت المتاح والباقي انتظار، أو كلّهم انتظار' : 'قائمة الانتظار'}). ⛔ لا تكتب بعدها شيئاً، ولا تقل إنّ الحجز تمّ أو إنّ المقاعد محجوزة.` };
+        }
       }
       // 💰 سطر التكلفة حتمي من النظام (قرار المالك: تُذكر دائماً عند التثبيت)
       const [actPrice] = await db.select({ basePrice: activities.basePrice }).from(activities).where(eq(activities.id, activityId)).limit(1);
@@ -1819,6 +1860,7 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
     case 'create_reservation': {
       let activityId = parseInt(args.activity_id);
       let people = Math.max(1, parseInt(args.people_count) || 1);
+      let resMode: ResMode = 'normal';
       if (!dryRun) {
         // 🔒 فرضٌ بالكود: لا حجز إلا وآخر رسالة من العميل تأكيدٌ (ضغطة الزرّ، أو كلمة موافقةٍ على بطاقةٍ حيّة).
         //    والفعاليّة والعدد هما ما أكّده العميل، لا ما يمرّره النموذج — يُفحص **قبل** صلاحيّة الفعاليّة،
@@ -1828,13 +1870,16 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
           const pend = await pendingResConfirm(conv.id);
           return {
             needsConfirmation: true,
-            note: pend
+            note: pend?.choice
+              ? `لم يختر العميل بعد — بطاقة خيارات المقاعد ما زالت قائمة: اطلب منه بجملة قصيرة أن يضغط أحد الخيارين (أو يكتب رقمه). لا تثبّت شيئاً.`
+              : pend
               ? `لم يؤكّد العميل بعد — بطاقة التأكيد (الفعاليّة ${pend.activityId}، ${pend.people} أشخاص) ما زالت قائمة: اطلب منه بجملة قصيرة أن يكتب الرقم 1 أو كلمة «تأكيد». لا تقل إنّ الفعاليّة انتهت ولا تعرض فعاليّات أخرى.`
               : 'لا يوجد تأكيدٌ قائم من العميل — لا يُنشأ حجز. استدعِ ask_confirmation من جديد (وإن لم تعرف معرّف الفعاليّة فاستدعِ get_available_activities أوّلاً). لا تقل إنّ الفعاليّة انتهت.',
           };
         }
         activityId = intent.activityId;
         people = intent.people;
+        resMode = intent.mode;
       }
       if (await isTestActivity(db, activityId)) return TEST_ACTIVITY_RESULT;
       { const nb = await notBookable(db, activityId); if (nb) return nb; }
@@ -1857,19 +1902,34 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
       }
       // 🪑 فحص إلزامي لحظة الإنشاء (يغطي سباق امتلاء المقاعد بين السؤال والتأكيد):
       // كافية ⟵ مؤكد كالمعتاد · غير كافية ⟵ يُسجَّل قائمة انتظار والإدارة تتواصل للتأكيد
-      const av = await seatAvailability(db, activityId);
-      const isWaitlist = av.remaining < people;
-      const [saved] = await db.insert(reservations).values({
-        activityId,
-        contactName: conv.displayName || conv.phone,
-        contactMethod: BOT_RESERVATION_TAG,
-        phone: conv.phone,
-        peopleCount: people,
-        playerId: conv.playerId || null,
-        status: isWaitlist ? 'waitlist' : 'confirmed', // قرار المالك: مؤكد مباشرة، وعند النقص قائمة انتظار
-        notes: `${isWaitlist ? `⏳ قائمة انتظار (المتبقي ${av.remaining} من ${av.total}) — بانتظار تأكيد الإدارة. ` : ''}${args.note ? `🤖 ${args.note}` : ''}`.trim(),
-        createdBy: `🤖 ${BOT_RESERVATION_TAG}`,
-      } as any).returning();
+      // 🔒 2026-12-03: السقف يُحسب ويُحجز تحت قفل الفعاليّة (قفل الدور نفسه 7311) — حجزان بنفس اللحظة
+      //    لا يأخذان المقاعد الأخيرة معاً. والعميل اختار على البطاقة: ثبّت المتاح والباقي انتظار (split) أو كلّنا انتظار (wait).
+      //    قرار المالك: مؤكد مباشرة إن كفى المتاح، وما زاد عن السقف لا يُثبَّت أبداً إلّا بموافقة الإدارة.
+      const askedPeople = people;
+      const { av, saved, waitSaved, confirmedN } = await db.transaction(async (tx: any) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(7311, ${activityId})`);
+        const av = await seatAvailability(db, activityId);
+        const room = av.capped ? Math.max(0, av.remaining) : askedPeople;
+        const confirmedN = capSplit(room, askedPeople, resMode);
+        const isWl = confirmedN === 0;
+        const base = { activityId, contactName: conv.displayName || conv.phone, contactMethod: BOT_RESERVATION_TAG, phone: conv.phone, playerId: conv.playerId || null, createdBy: `🤖 ${BOT_RESERVATION_TAG}` };
+        const [saved] = await tx.insert(reservations).values({
+          ...base,
+          peopleCount: isWl ? askedPeople : confirmedN,
+          status: isWl ? 'waitlist' : 'confirmed',
+          notes: `${isWl ? `⏳ قائمة انتظار (المتبقي ${av.remaining} من ${av.total}) — بانتظار تأكيد الإدارة. ` : ''}${!isWl && confirmedN < askedPeople ? `✂️ ثُبّت ${confirmedN} من ${askedPeople} — الباقي بقائمة الانتظار. ` : ''}${args.note ? `🤖 ${args.note}` : ''}`.trim(),
+        } as any).returning();
+        let waitSaved: any = null;
+        if (!isWl && confirmedN < askedPeople) {
+          [waitSaved] = await tx.insert(reservations).values({
+            ...base, peopleCount: askedPeople - confirmedN, status: 'waitlist',
+            notes: `⏳ باقي حجز #${saved.id}: ${askedPeople - confirmedN} على قائمة الانتظار (المتاح كان ${room} من ${av.total}) — بانتظار تأكيد الإدارة.`,
+          } as any).returning();
+        }
+        return { av, saved, waitSaved, confirmedN };
+      });
+      const isWaitlist = confirmedN === 0;
+      if (!isWaitlist) { people = confirmedN; totalCost = Math.round(unitCost * people * 100) / 100; }
       try { const { deleteAux } = await import('../config/redis.js'); await deleteAux(`resconf:${conv.id}`); } catch { /* تنتهي وحدها */ }
       // 🪞 مرآة تفاصيل النشاط — للمؤكَّد فقط (قائمة الانتظار ليست مقعداً محجوزاً بعد)
       if (!isWaitlist) {
@@ -1901,6 +1961,15 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
           reservation: { id: saved.id, activity: act.name, dateText: fmtJo(act.date), people, unitPriceJOD: unitCost, totalJOD: totalCost },
           note: `سُجّل الحجز في «قائمة الانتظار» لأن المقاعد المتبقية لا تكفي العدد — أخبر العميل بوضوح: حجزك مسجّل بقائمة الانتظار والإدارة ستتواصل معك لتأكيده. لا تقل إنه مؤكد.${totalCost > 0 ? ` واذكر التكلفة عند التأكيد: ${totalCost} د.أ (${people} × ${unitCost}) — الدفع بالمكان.` : ''}${epNote}`,
         };
+      }
+      // ✂️ التقسيم: الباقي على قائمة الانتظار — متابعة بشريّة كالانتظار العاديّ
+      if (waitSaved) {
+        try { await applyOnNewReservation(waitSaved.id); } catch { /* تكميليّ */ }
+        await db.update(waConversations).set({ needsAttention: true, updatedAt: new Date() } as any).where(eq(waConversations.id, conv.id));
+        sendPushToStaffByPermission('bookings', '⏳ قائمة انتظار — باقي حجز',
+          `${conv.displayName || conv.phone} — ثُبّت ${people} و${waitSaved.peopleCount} على الانتظار — ${act.name}`,
+          'reservation', { route: `/admin/reservations?activityId=${activityId}` }).catch(() => {});
+        void alertAdminsWA(`waitlist:${waitSaved.id}`, `قائمة انتظار: ${conv.displayName || conv.phone} — ثُبّت ${people} و${waitSaved.peopleCount} على الانتظار في ${act.name}. يحتاج تأكيدك.`, { exceptConvId: conv.id });
       }
       // إشعار الإدارة فوراً
       sendPushToStaffByPermission(
@@ -1971,7 +2040,8 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
           : `الحجز مؤكد ومسجّل — أبلغ العميل بالتفاصيل${costPart} وذكّره أن الدفع في المكان.`)
           + `${epNote}${offerReminder ? ' (أُرسل للعميل عرض تذكير قبل اللعبة بساعة عبر أزرار — لا داعي لذكره نصّاً).' : ''}`
           + (loyaltyOffered ? ' (أُرسل له زرّ زيارة الولاء المجّانيّة — لا تذكرها نصّاً ولا تقل إنّها طُبّقت).' : '')
-          + (msToGame <= 0 ? ` 🟢 ${LIVE_NOW_NOTE} قل له يتفضّل الآن.` : ''),
+          + (msToGame <= 0 ? ` 🟢 ${LIVE_NOW_NOTE} قل له يتفضّل الآن.` : '')
+          + (waitSaved ? ` ✂️ مهمّ: ثُبّت ${people} فقط (العدد المذكور فوق لهم وحدهم)، و${waitSaved.peopleCount} على قائمة الانتظار — قل له ذلك بوضوح، والإدارة بتتواصل معه إذا فضي مكان. لا تقل إنّ الكلّ مثبّت.` : ''),
       };
     }
 

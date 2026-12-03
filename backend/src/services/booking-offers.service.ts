@@ -472,7 +472,22 @@ export async function commitGroup(p: {
   const toBook = plan.members.filter(m => m.ok && !m.alreadyInGroup);
   if (!toBook.length && !plan.members.some(m => m.alreadyInGroup)) return { ok: false, text: 'ما في رقم صالح بالقائمة 🙏 ابعتلي الأسماء والأرقام كمان مرّة.' };
 
-  const result = await db.transaction(async (tx: any) => {
+  let result: any;
+  try { result = await db.transaction(async (tx: any) => {
+    // 🪑 2026-12-03: سقف الفعاليّة (إن كان مشغَّلاً) تحت قفل الدور نفسه (7311) — المجموعة لا تتجاوزه
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(7311, ${p.activityId})`);
+    {
+      const Q = await import('./capacity-queue.service.js');
+      const [ex0] = await tx.select({ people: reservations.peopleCount, status: reservations.status }).from(reservations).where(and(
+        eq(reservations.activityId, p.activityId), isNull(reservations.deletedAt),
+        or(eq(reservations.phone, p.conv.phone), p.conv.playerId ? eq(reservations.playerId, p.conv.playerId) : sql`false`),
+      )).limit(1);
+      const need = plan.people - (ex0 && ex0.status !== 'waitlist' ? Number(ex0.people || 1) : 0);
+      if (need > 0) {
+        const f = await Q.fits(p.activityId, need);
+        if (!f.ok) throw Object.assign(new Error('CAP_FULL'), { capRemaining: f.info.remaining });
+      }
+    }
     // 🔒 السقف يُفحص من جديد داخل المعاملة وعلى قفل صفّ العرض — قد يكتمل بين البطاقة والضغطة
     // 💸 السعر المبكّر أرخص ⟵ لا يُطالَب بعرض المجموعة (لا جمع)؛ المجموعة تُسجَّل هويّةً فقط
     let offerId: number | null = plan.useEarly ? null : (best?.offerId ?? null);
@@ -564,7 +579,15 @@ export async function commitGroup(p: {
       } as any).onConflictDoNothing();
     }
     return { groupId, resId, offerId, promisedFree, invites, isNew: !ex };
-  });
+  }); } catch (e: any) {
+    if (e?.message === 'CAP_FULL') {
+      const r = Number(e.capRemaining || 0);
+      return { ok: false, text: r > 0
+        ? `ما في متّسع لكلّ المجموعة 🙏 المتاح هلّق ${r} ${r === 1 ? 'مقعد' : 'مقاعد'} بس. بتقدر تحجز ${r}، أو تحجز حجز عادي بعددكم وبنعرض عليك تثبيت المتاح والباقي على قائمة الانتظار.`
+        : 'المقاعد اكتملت 🙏 بتقدر تحجز حجز عادي ونسجّلكم على قائمة الانتظار، والإدارة بتتواصل معكم إذا فضي مكان.' };
+    }
+    throw e;
+  }
 
   // ④ مرآةُ صاحب الحجز في تفاصيل النشاط (لاعبٌ مربوط) ثمّ وسمُ صفّه بالمجموعة
   try {
