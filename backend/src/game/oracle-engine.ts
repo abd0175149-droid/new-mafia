@@ -27,6 +27,7 @@ import type { GameState, MorningEvent, Player } from './state.js';
 import { Role, isMafiaRole, isNeutralRole } from './roles.js';
 import { activeMaskOn, readThroughMask } from './deceiver-engine.js';
 import { undecidedDividedSeat } from './divided-engine.js';
+import { sealVoteSeat } from './cup-engine.js';
 
 export const PROPHECY_FIRST_ROUND = 3;
 export const PROPHECY_DEAL_PREFIX = 'prophecy-';
@@ -98,6 +99,8 @@ export function canOpenProphecy(state: GameState, seat: number): { ok: true } | 
   if ((state.phase as string) !== 'DAY_DISCUSSION') return { ok: false, error: 'الصندوقان بينفتحوا بالنهار وقت النقاش' };
   if ((state.round || 1) < PROPHECY_FIRST_ROUND) return { ok: false, error: 'الصندوقان بينفتحوا من النهار الثالث' };
   if (me.disabledUntilRound != null && me.disabledUntilRound >= (state.round || 1)) return { ok: false, error: 'قدرتك معطّلة اليوم — نبوءتك بتضلّ إلك لبعدين' };
+  // ☕ يومُ قدر الغد: ورقةُ اليوم للمختوم وحده — صفقةُ النبوءة كانت ستضيع
+  if (sealVoteSeat(state) != null) return { ok: false, error: 'اليوم يوم الختم — نبوءتك بتضلّ إلك لبكرة' };
   return { ok: true };
 }
 
@@ -230,6 +233,8 @@ export function placeProphecyDeal(state: GameState): boolean {
   const target = state.players.find(p => p.physicalId === o.seenPhysicalId);
   const oracle = state.players.find(p => p.physicalId === o.oraclePhysicalId);
   if (!target?.isAlive || !oracle?.isAlive) { o.outcome = 'BURNED_NIGHT'; return false; }
+  // ☕ يومُ قدر الغد: ورقةُ اليوم للمختوم وحده — الصفقةُ تنتظر النهار التالي (لا تُستهلك)
+  if (sealVoteSeat(state) != null) return false;
   const deals = state.votingState.deals || [];
   // صفقةٌ أخرى على الهدف نفسه لا تُسبقها (الصفقات تُصفَّر قبلها، فهذا احتياط)
   state.votingState.deals = [

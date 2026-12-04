@@ -136,9 +136,13 @@ class _ProphecyTasksV2State extends State<ProphecyTasksV2> {
               _btn('🫖 اكشفها', () => _act('cup:public', {'on': true}, 'الفنجان مكشوفٌ الليلة'), on: c['pendingPublic'] == true),
             ]),
           ],
-          if (c['departed'] == true) Text('رحلتِ فائزة.', style: _t(13, color: _gold)),
+          if (c['departed'] == true)
+            Text(
+              'رحلتِ فائزة.${c['sealOutcome'] == 'EXECUTED' ? ' نُفّذ ختمك: خرج بالتصويت.' : c['sealOutcome'] == 'BURNED' ? ' احترق ختمك.' : c['sealVotePending'] == true ? ' فُتح ختمك على #${c['sealPhysicalId']} ${_name(c['sealPhysicalId'])} — بعد النقاش تصوّت المدينة عليه وحده ويخرج.' : ''}',
+              style: _t(13, color: _gold),
+            ),
           if (c['canSealTonight'] == true) ...[
-            Text('قدر الغد: اختمي اسماً — يُعدم أوّل النهار بلا تصويت.', style: _t(13)),
+            Text('قدر الغد: اختمي اسماً — يظهر صباحاً على الشاشة، وبعد النقاش تصوّت المدينة عليه وحده ويخرج حتماً.', style: _t(13)),
             Wrap(children: [
               for (final p in widget.controller.roster.where((p) => p.isAlive && p.physicalId != seat))
                 SizedBox(width: 64, child: _btn('${p.physicalId}', () => setState(() => _sealPick = p.physicalId), on: _sealPick == p.physicalId || c['sealPhysicalId'] == p.physicalId)),

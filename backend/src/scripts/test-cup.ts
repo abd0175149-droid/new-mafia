@@ -4,7 +4,7 @@
 // تشغيل: npx tsx src/scripts/test-cup.ts
 // بلا قاعدة بيانات ولا Redis — المحرّكان الحقيقيّان (الليل والتصويت).
 //
-// قرارات المالك: ١١ (قدر الغد يُفتح صباحاً ويُعدم صاحبه أوّل النهار) · ١٢ (العتبة) · ٢٧ (المكشوف) ·
+// قرارات المالك: ١١ (قدر الغد يُفتح صباحاً، وبعد النقاش تصويتٌ إجباريٌّ عليه ويخرج — تصحيح 2026-12-04) · ١٢ (العتبة) · ٢٧ (المكشوف) ·
 // ٢٨ (أرقامُ الصدق) · ٢٩ (مع المهرّج) · ب٣ (تختم في الليلة التالية).
 // ══════════════════════════════════════════════════════
 
@@ -13,8 +13,9 @@ import { __primeDefsForTest, getAbilityDefs, getRoleDefs } from '../game/definit
 import { setGameState, getGameState } from '../config/redis.js';
 import { resolveNightDynamic, createDynamicNightState, actionKey, getAvailableTargets } from '../game/dynamic-night-resolver.js';
 import { buildNightPlan } from '../game/night-plan.js';
-import { resolveVoting } from '../game/vote-engine.js';
-import { initCupState, requestPublicCup, requestSeal, cupWonSeat, defaultCupThreshold } from '../game/cup-engine.js';
+import { resolveVoting, buildVotingCandidates } from '../game/vote-engine.js';
+import { createDeal } from '../game/deal-engine.js';
+import { initCupState, requestPublicCup, requestSeal, cupWonSeat, defaultCupThreshold, sealVoteSeat } from '../game/cup-engine.js';
 import { initTwinState } from '../game/twin-engine.js';
 import { didPlayerWin } from '../game/win-attribution.js';
 import { computeMatchReward } from '../services/progression.service.js';
@@ -165,7 +166,7 @@ async function execute(s: any, seat: number, roomId: string) {
     check('وبلغت به عتبتها ⇒ رحلت فائزةً معه', st.cupState.departed === true && cupWonSeat(st, 4) === true);
   }
 
-  section('قدر الغد');
+  section('قدر الغد — تصويتٌ إجباريٌّ على المختوم (تصحيح المالك 2026-12-04)');
   {
     const s = mk({ roomId: 'cv6', config: { cupThreshold: 1 } });
     await resolveNightDynamic(s, bag([{ by: 4, ab: 'READ_CUP', t: 7 }]));
@@ -176,8 +177,27 @@ async function execute(s: any, seat: number, roomId: string) {
     st.round = 3;
     check('بل في الليلة التالية', requestSeal(st, 4, 9).ok === true && st.cupState.sealPhysicalId === 9);
     const ev = await resolveNightDynamic(st, bag([{ by: 5, ab: 'PROTECT', t: 9 }]));
-    check('يُنفَّذ: مات ٩ رغم حماية الطبيب', alive(st, 9) === false && has(ev, 'CUP_SEAL'));
-    check('لا ختمٌ ثانٍ', requestSeal(st, 4, 10).ok === false && st.cupState.sealOutcome === 'EXECUTED');
+    const sealEv: any = ev.find((e: any) => e.type === 'CUP_SEAL');
+    check('فُتح الختم صباحاً والمختوم حيّ', !!sealEv && sealEv.targetPhysicalId === 9 && alive(st, 9) === true);
+    check('حدثُ الشاشة بلا دوره', sealEv && sealEv.extra?.targetRole === undefined);
+    check('ينتظر تصويته', st.cupState.sealVotePending === true && sealVoteSeat(st) === 9);
+    st.phase = 'DAY_DISCUSSION';
+    const ballot = buildVotingCandidates(st).candidates;
+    check('ورقةُ اليوم: المختوم وحده', ballot.length === 1 && ballot[0].targetPhysicalId === 9 && ballot[0].type === 'PLAYER');
+    await setGameState('cv6', st);
+    let dealErr = '';
+    try { await createDeal('cv6', 7, 2); } catch (e: any) { dealErr = e.message; }
+    check('لا صفقات يوم الختم', dealErr.includes('يوم الختم'), dealErr);
+    st.phase = 'DAY_VOTING';
+    st.votingState.candidates = ballot;   // بلا أصوات أصلاً: يخرج حتماً
+    await setGameState('cv6', st);
+    const r: any = await resolveVoting('cv6');
+    st = await getGameState('cv6') as any;
+    check('خرج المختوم بالتصويت', r.type === 'ELIMINATION' && r.eliminated.includes(9) && alive(st, 9) === false);
+    check('نُفّذ الختم', st.cupState.sealOutcome === 'EXECUTED' && st.cupState.sealVotePending === false && sealVoteSeat(st) == null);
+    check('سجلُّ الخروج: CUP_SEAL', st.performanceTracking.eliminationLog.some((e: any) => e.physicalId === 9 && e.eliminatedBy === 'CUP_SEAL'));
+    st.phase = 'NIGHT'; st.round = 4;
+    check('لا ختمٌ ثانٍ', requestSeal(st, 4, 10).ok === false);
   }
   {
     const s = mk({ config: { cupThreshold: 1 }, roomId: 'cv7' });
@@ -187,17 +207,52 @@ async function execute(s: any, seat: number, roomId: string) {
     requestSeal(st, 4, 10);
     const ev = await resolveNightDynamic(st, bag([{ by: 1, ab: 'KILL', t: 10 }]));
     check('قُتل المختوم ليلاً ⇒ احترق الختم', st.cupState.sealOutcome === 'BURNED' && has(ev, 'CUP_SEAL_BURNED') && !has(ev, 'CUP_SEAL'));
+    check('وورقةُ النهار عاديّة', sealVoteSeat(st) == null && buildVotingCandidates(st).candidates.length > 1);
   }
   {
-    // الأخوان: ختمُ الأصغر ⇒ ينتحر الأكبر
+    // الأخوان: خروجُ الأصغر بتصويت الختم ⇒ ينتحر الأكبر
     const pl = table(); pl[1] = P(2, 'OLDER_BROTHER'); pl[7] = P(8, 'YOUNGER_BROTHER');
     const s = mk({ players: pl, twins: true, config: { cupThreshold: 1 }, roomId: 'cv8' });
     await resolveNightDynamic(s, bag([{ by: 4, ab: 'READ_CUP', t: 7 }]));
     let { st } = await execute(s, 7, 'cv8');
     st.phase = 'NIGHT'; st.round = 3;
     requestSeal(st, 4, 8);
-    const ev = await resolveNightDynamic(st, bag([]));
-    check('ختمُ الأصغر ⇒ انتحر الأكبر', alive(st, 8) === false && alive(st, 2) === false && has(ev, 'TWIN_SUICIDE'), JSON.stringify(ev.map((e: any) => e.type)));
+    await resolveNightDynamic(st, bag([]));
+    check('الأصغر حيّ حتّى تصويته', alive(st, 8) === true && alive(st, 2) === true);
+    st.phase = 'DAY_VOTING'; st.votingState.candidates = buildVotingCandidates(st).candidates;
+    await setGameState('cv8', st);
+    const r: any = await resolveVoting('cv8');
+    st = await getGameState('cv8') as any;
+    check('خروجُ الأصغر بالختم ⇒ انتحر الأكبر', alive(st, 8) === false && alive(st, 2) === false && r.causes.some((c: any) => c.by === 'TWIN_SUICIDE'), JSON.stringify(r.causes));
+  }
+  {
+    // المهرّج والشيخ: لا فوزَ ولا قنبلة بخروج المختوم (قرار ١١)
+    for (const [seat, roomId] of [[15, 'cv9'], [1, 'cv10']] as const) {
+      const s = mk({ roomId, bomb: true, config: { cupThreshold: 1 } });
+      await resolveNightDynamic(s, bag([{ by: 4, ab: 'READ_CUP', t: 7 }]));
+      let { st } = await execute(s, 7, roomId);
+      st.phase = 'NIGHT'; st.round = 3; st.pendingBomb = null;
+      requestSeal(st, 4, seat);
+      await resolveNightDynamic(st, bag([]));
+      st.phase = 'DAY_VOTING'; st.votingState.candidates = buildVotingCandidates(st).candidates;
+      await setGameState(roomId, st);
+      const r: any = await resolveVoting(roomId);
+      st = await getGameState(roomId) as any;
+      if (seat === 15) check('المختوم المهرّج لا يفوز', !r.neutralWin?.won && st.winner !== 'JESTER' && alive(st, 15) === false);
+      else check('المختوم الشيخ بلا قنبلة', !st.pendingBomb && alive(st, 1) === false);
+    }
+  }
+  {
+    // فُتح الختم ولم يُصوَّت عليه (خرج بغير تصويته / تخطّى الموجّه التصويت) ⇒ يحترق في الليلة التالية
+    const s = mk({ roomId: 'cv11', config: { cupThreshold: 1 } });
+    await resolveNightDynamic(s, bag([{ by: 4, ab: 'READ_CUP', t: 7 }]));
+    let { st } = await execute(s, 7, 'cv11');
+    st.phase = 'NIGHT'; st.round = 3;
+    requestSeal(st, 4, 9);
+    await resolveNightDynamic(st, bag([]));
+    st.phase = 'NIGHT'; st.round = 4;
+    await resolveNightDynamic(st, bag([]));
+    check('بلا تصويت ⇒ احترق في الليلة التالية', st.cupState.sealOutcome === 'BURNED' && st.cupState.sealVotePending === false && sealVoteSeat(st) == null && alive(st, 9) === true);
   }
 
   section('السرّيّة');

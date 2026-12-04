@@ -44,7 +44,7 @@ export const EVENT_META: Record<string, { icon: string; title: string; tone: EvT
   // ☕ القارئة: قراءتُها للموجّه، والمكشوفةُ وقدرُ الغد للقاعة
   CUP_READ:              { icon: '☕', title: 'قراءة الفنجان',            tone: 'n',  displayable: false },
   CUP_PUBLIC:            { icon: '☕', title: 'الفنجان المكشوف',          tone: 'n',  displayable: true },
-  CUP_SEAL:              { icon: '☕', title: 'فُتح ختمُ قدر الغد',       tone: 'n',  displayable: true },
+  CUP_SEAL:              { icon: '☕', title: 'فُتح ختمُ قدر الغد — تصويتٌ إجباريّ', tone: 'n',  displayable: true },
   CUP_SEAL_BURNED:       { icon: '☕', title: 'احترق الختم',              tone: 'n',  displayable: false },
   // ⚖️ المنقسم — يُعلن الجانب بلا رقمه (قرار ٣٧)، والعدّاد يتحرّك مع عرضه
   DIVIDED_SIDE:          { icon: '⚖️', title: 'انقسم المنقسم',            tone: 'n',  displayable: true },
@@ -96,7 +96,7 @@ export function eventDetail(e: any): string {
     case 'PROPHECY_BURNED': parts.push(x.reason === 'ORACLE_DIED' ? 'مات العرّاف ليلة الفتح' : `مات ${t} قبل الصباح`); break;
     case 'CUP_READ': parts.push(`${t}${x.isPublic ? ' — مكشوفة' : ''}`); break;
     case 'CUP_PUBLIC': parts.push(`«${t} سيُعدم اليوم»`); break;
-    case 'CUP_SEAL': parts.push(`${t}${role} — يُعدم أوّل النهار بلا تصويت`); break;
+    case 'CUP_SEAL': parts.push(`${t}${role} — حيّ؛ بعد النقاش التصويت عليه وحده ويخرج حتماً`); break;
     case 'DIVIDED_SIDE': parts.push(x.side === 'MAFIA' ? '«…إلى المافيا» — الشاشة بلا رقمه، والعدّاد يتغيّر مع العرض' : '«…وبقي مع المدينة» — بلا رقمه'); break;
     case 'TWIN_SUICIDE': parts.push(`${t} — بعد موت أخيه الأصغر`); break;
     case 'TWIN_TRANSFORM': parts.push(`${t} — صار مافيا${x.newRoleName ? ` (${x.newRoleName})` : ''}`); break;

@@ -6428,7 +6428,7 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
             lastRead: (c.reads || []).slice(-1)[0] || null, publicUsed: !!c.publicUsed, pendingPublic: !!c.pendingPublic,
             departed: !!c.departed, departedRound: c.departedRound ?? null,
             canSealTonight: !!c.departed && !!c.sealAvailable && state.phase === 'NIGHT' && (state.round || 1) > (c.departedRound || 0),
-            sealPhysicalId: c.sealPhysicalId ?? null, sealOutcome: c.sealOutcome ?? null,
+            sealPhysicalId: c.sealPhysicalId ?? null, sealOutcome: c.sealOutcome ?? null, sealVotePending: !!c.sealVotePending,
           };
         })(),
         // 🔮 ظرفُ العرّاف: هل استُعملت النبوءة، وماذا رأى، وما طلبُه الليلة — معلومتُه هو وحده

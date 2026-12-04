@@ -520,7 +520,13 @@ export default function PlayerRoom({ host }: { host: RoomHost & { openTasksFromN
 
       {sheet === 'tasks' && (
         <Sheet title="📋 مهامّي" onClose={() => setSheet(null)}>
-          {tasksBlocked || host.isDead ? (
+          {!tasksBlocked && host.isDead && host.role === 'CUP_READER' ? (
+            // ☕ القارئة التي رحلت فائزة خارج اللعبة، لكنّ ختم «قدر الغد» من هاتفها — يبقى ظرفُ الفنجان وحده
+            <>
+              <p className="pr-pk text-center">رحلتِ من الطاولة — ختمُ قدر الغد من هنا، والعيون مغمضة.</p>
+              <HoldReveal title="☕ فنجانك" panelTitle="☕ قدر الغد" watermark={host.watermark}>{() => <ProphecyTasks api={host.prophecy} phase={host.phase} roster={host.roster} seat={host.seat} />}</HoldReveal>
+            </>
+          ) : tasksBlocked || host.isDead ? (
             <div className="text-center py-8"><div className="text-4xl mb-3">☠️</div><p className="text-[14px] text-[#cdc3af]">{tasksBlocked || 'انتهت جولتُك — لا تُفتح المهامّ بعد الإقصاء.'}</p></div>
           ) : (
             <>

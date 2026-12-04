@@ -688,7 +688,9 @@ Widget _hubTile(IconData icon, String label, VoidCallback onTap, {bool red = fal
 
 /// 📋 مهامّي: الخادم يقرّر الفتح، ثمّ الظرف بالضغط المطوّل — الشكل واحدٌ لكلّ الأدوار
 Future<void> openTasksV2(BuildContext context, GameSessionController c) async {
-  final blocked = c.isPlayerDead ? 'انتهت جولتُك — لا تُفتح المهامّ بعد الإقصاء.' : await c.requestTasksOpen();
+  // ☕ القارئة التي رحلت فائزة خارج اللعبة، لكنّ ختم «قدر الغد» من هاتفها — يبقى ظرفُ الفنجان وحده
+  final cupOnly = c.isPlayerDead && c.assignedRole == 'CUP_READER';
+  final blocked = cupOnly ? null : c.isPlayerDead ? 'انتهت جولتُك — لا تُفتح المهامّ بعد الإقصاء.' : await c.requestTasksOpen();
   if (!context.mounted) return;
   await showModalBottomSheet<void>(
     context: context,
@@ -712,6 +714,15 @@ Future<void> openTasksV2(BuildContext context, GameSessionController c) async {
               const SizedBox(height: 10),
               Text(blocked, textAlign: TextAlign.center, style: ar(14, color: _ink2)),
             ]))
+          else if (cupOnly) ...[
+            Text('رحلتِ من الطاولة — ختمُ قدر الغد من هنا، والعيون مغمضة.', textAlign: TextAlign.center, style: ar(12.5, color: _muted)),
+            const SizedBox(height: 8),
+            HoldRevealButton(
+              title: '☕ فنجانك', panelTitle: '☕ قدر الغد', watermark: _watermark(c), guideId: 'tasks-hold',
+              onShow: c.enterSecretScreen, onHide: c.leaveSecretScreen,
+              builder: (_) => ProphecyTasksV2(controller: c),
+            ),
+          ]
           else ...[
             HoldRevealButton(
               title: 'دورك ومهامّك', panelTitle: '📋 مهامّي', watermark: _watermark(c), guideId: 'tasks-hold',

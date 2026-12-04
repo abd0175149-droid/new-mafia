@@ -2,8 +2,7 @@
 // ☕ قارئة الفنجان — تقرأ من ستعدمه المدينة، وتختم قدر الغد حين تبلغ عتبتها (موسم النبوءة)
 //
 // قرارات المالك (2026-11-26):
-//   ١١ حين تبلغ عتبتها ترحل فائزةً وتختم اسماً يُعدم في النهار التالي بلا تصويت («قدر الغد»).
-//      جواب الحوار: يُفتح الختم صباحاً ويُعدم صاحبه أوّل النهار، ثمّ يكمل النهار بتصويته.
+//   ١١ حين تبلغ عتبتها ترحل فائزةً وتختم اسماً («قدر الغد») — صُحّح في 2026-12-04، انظر أسفل.
 //   ١٢ العتبة: قراءتان من ١٦ إلى ٢٣ لاعباً، وثلاث من ٢٤ (والموجّه يضبطها: config.cupThreshold).
 //   ٢٧ «الفنجان المكشوف» مرّةً في اللعبة: قراءة الليلة تظهر صباحاً على الشاشة بلا اسمها.
 //   ٢٨ حين ترحل تُعرض الأرقام التي صدقت فيها.
@@ -14,13 +13,16 @@
 // ولا يُحسب: صاحب الصفقة المرتدّ، ضحايا القنبلة، لعنة الرماد، انتحار الأخ الأكبر، أيّ موتٍ ليليّ،
 // ولا ختمُها هي.
 //
-// «قدر الغد» يُنفَّذ في حلّ الليلة التي خُتم فيها، بعد كلّ أفعالها، ويظهر في ملخّص الصباح كحدثٍ
-// يقلبه الموجّه أوّلاً. ليس تصويتاً: لا قنبلة، ولا فوز للمهرّج، ولا لعنة رماد، ولا نقض ولا كفالة،
-// وحمايةُ الطبيب لا تمنعه. إن مات المختوم في الليلة نفسها احترق الختم.
+// «قدر الغد» — تصحيح المالك 2026-12-04 (يحلّ محلّ «يُعدم أوّل النهار بلا تصويت»):
+//   يُفتح الختم في حلّ الليلة التي خُتم فيها ويظهر صباحاً على الشاشة (رقمُه واسمُه، بلا دوره)،
+//   والمختوم حيٌّ يتكلّم في النقاش. بعد النقاش تصويتٌ إجباريٌّ عليه وحده ويخرج به حتماً
+//   (ورقةٌ بمرشّحٍ واحد، بلا صفقاتٍ ولا سحبٍ ولا كفالةٍ ولا نقض)، ثمّ تبدأ الليلة.
+//   باقٍ من قرار ١١: لا قنبلة، ولا فوز للمهرّج، ولا لعنة رماد، وحمايةُ الطبيب لا تمنعه.
+//   إن مات المختوم في الليلة نفسها احترق الختم؛ وإن خرج بغير تصويته قبل الليلة التالية احترق كذلك.
 // ══════════════════════════════════════════════════════
 
 import type { GameState, MorningEvent } from './state.js';
-import { Role, teamOfRole } from './roles.js';
+import { Role } from './roles.js';
 
 export interface CupRead { targetPhysicalId: number; round: number; isPublic: boolean }
 
@@ -40,6 +42,8 @@ export interface CupState {
   sealPhysicalId: number | null;
   sealRound: number | null;
   sealOutcome: 'EXECUTED' | 'BURNED' | null;
+  /** فُتح الختم وصاحبُه حيّ: تصويتُ نهار sealRound إجباريٌّ عليه وحده */
+  sealVotePending?: boolean;
 }
 
 const cs = (state: GameState): CupState | null => ((state as any).cupState as CupState | null) || null;
@@ -141,12 +145,18 @@ export function requestSeal(state: GameState, seat: number, targetSeat: number):
 }
 
 /**
- * آخر حلّ الليل — قبل الشرطيّة والتوأمين كي يُحسب موتُ المختوم فيهما:
- * إن خُتم اسمٌ الليلة يُنفَّذ قدرُ الغد (أو يحترق إن مات صاحبه في الليلة نفسها).
+ * آخر حلّ الليل: إن خُتم اسمٌ الليلة يُفتح الختم (حدث CUP_SEAL يُعرض صباحاً) ويبقى صاحبُه حيّاً
+ * حتّى تصويت النهار الإجباريّ — أو يحترق إن مات صاحبه في الليلة نفسها.
+ * ويُحرق هنا أيضاً ختمٌ فُتح في جولةٍ سابقة ولم يُحسم بتصويته (خرج صاحبه بطريقٍ آخر أو لم يُصوَّت).
  */
 export function applyCupSeal(state: GameState, events: MorningEvent[]): number | null {
   const c = cs(state);
-  if (!c || !c.sealAvailable || c.sealRound !== (state.round || 1) || c.sealPhysicalId == null) return null;
+  if (!c) return null;
+  if (c.sealVotePending && c.sealRound !== (state.round || 1)) {
+    c.sealVotePending = false;
+    if (!c.sealOutcome) c.sealOutcome = 'BURNED';
+  }
+  if (!c.sealAvailable || c.sealRound !== (state.round || 1) || c.sealPhysicalId == null) return null;
   c.sealAvailable = false;
   const t = state.players.find(p => p.physicalId === c.sealPhysicalId);
   if (!t || !t.isAlive) {
@@ -154,16 +164,30 @@ export function applyCupSeal(state: GameState, events: MorningEvent[]): number |
     events.push({ type: 'CUP_SEAL_BURNED' as any, targetPhysicalId: c.sealPhysicalId, targetName: t?.name || '', revealed: false, extra: {} } as any);
     return null;
   }
-  t.isAlive = false;
-  c.sealOutcome = 'EXECUTED';
-  state.performanceTracking?.eliminationLog.push({
-    physicalId: t.physicalId, eliminatedBy: 'CUP_SEAL' as any, round: state.round || 1, team: teamOfRole(t.role) as any,
-  });
+  c.sealVotePending = true;
+  // 🔒 بلا دوره: المختوم حيّ — كرتُه يُقلب حين يخرج بالتصويت
   events.push({
-    type: 'CUP_SEAL' as any, targetPhysicalId: t.physicalId, targetName: t.name, revealed: false,
-    extra: { targetRole: t.role },
+    type: 'CUP_SEAL' as any, targetPhysicalId: t.physicalId, targetName: t.name, revealed: false, extra: {},
   } as any);
   return t.physicalId;
+}
+
+/** مقعدُ المختوم إن كان تصويتُ هذا النهار إجباريّاً عليه (فُتح ختمُه الليلة وهو حيّ) — وإلّا null. */
+export function sealVoteSeat(state: GameState): number | null {
+  const c = cs(state);
+  if (!c?.sealVotePending || c.sealPhysicalId == null || c.sealRound !== (state.round || 1)) return null;
+  const t = state.players.find(p => p.physicalId === c.sealPhysicalId);
+  if (!t?.isAlive || t.penaltyKicked) return null;
+  return t.physicalId;
+}
+
+/** خرج المختوم بتصويته: نُفّذ قدر الغد. */
+export function settleSealVote(state: GameState, seat: number): boolean {
+  const c = cs(state);
+  if (!c?.sealVotePending || c.sealPhysicalId !== seat) return false;
+  c.sealVotePending = false;
+  c.sealOutcome = 'EXECUTED';
+  return true;
 }
 
 /** للكشف بعد اللعبة وظرفها */
@@ -173,6 +197,6 @@ export function cupSummary(state: GameState) {
   return {
     readerPhysicalId: c.readerPhysicalId, threshold: c.threshold, hits: c.hits.map(h => h.targetPhysicalId),
     reads: c.reads.length, publicUsed: c.publicUsed, departed: c.departed, departedRound: c.departedRound,
-    sealPhysicalId: c.sealPhysicalId, sealOutcome: c.sealOutcome,
+    sealPhysicalId: c.sealPhysicalId, sealOutcome: c.sealOutcome, sealVotePending: !!c.sealVotePending,
   };
 }

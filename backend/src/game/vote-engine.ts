@@ -13,7 +13,7 @@ import { armAshCurse } from './phoenix-engine.js';
 import { checkNeutralVoteWin, type NeutralResult } from './dynamic-win-checker.js';
 import { processTwinBond, applySuicide, applyTransform } from './twin-engine.js';
 import { isProphecyDeal, prophecyOwnerSeat, recordProphecyPassed } from './oracle-engine.js';
-import { cupOnCityExecution, type CupHit } from './cup-engine.js';
+import { cupOnCityExecution, sealVoteSeat, settleSealVote, type CupHit } from './cup-engine.js';
 import { takeKafalaDeath } from './guarantor-engine.js';
 
 // ── 🎩 درعُ العمدة ──────────────────────────────
@@ -33,6 +33,11 @@ export function activeMayorShield(state: GameState): number | null {
  *    من «إلغاء الحصر» أو من إعادةٍ بعد السحب.
  */
 export function buildVotingCandidates(state: GameState): { candidates: Candidate[]; hidden: number[] } {
+  // ☕ يومُ قدر الغد: ورقةٌ بمرشّحٍ واحد هو المختوم — بلا صفقاتٍ ولا درعِ عمدة (يخرج حتماً)
+  const sealed = sealVoteSeat(state);
+  if (sealed != null) {
+    return { candidates: [{ type: CandidateType.PLAYER as const, targetPhysicalId: sealed, votes: 0, voters: 0 }], hidden: [] };
+  }
   const shielded = activeMayorShield(state);
   const deals = (state.votingState.deals || []).filter(d => d.targetPhysicalId !== shielded);
   const dealTargets = deals.map(d => d.targetPhysicalId);
@@ -292,7 +297,23 @@ export async function resolveVoting(roomId: string): Promise<VoteResolution> {
     }
   };
 
-  if (winner.type === CandidateType.PLAYER) {
+  // ☕ تصويتُ قدر الغد: المختوم يخرج حتماً — لا قنبلة ولا لعنة رماد ولا فوز للمهرّج ولا صدقَ فنجان (قرار ١١)
+  const sealedSeat = winner.type === CandidateType.PLAYER && sealVoteSeat(state) === winner.targetPhysicalId
+    ? winner.targetPhysicalId : null;
+  if (sealedSeat != null) {
+    const player = state.players.find(p => p.physicalId === sealedSeat)!;
+    player.isAlive = false;
+    eliminated.push(player.physicalId);
+    revealedRoles.push({ physicalId: player.physicalId, role: player.role || 'UNKNOWN' });
+    causes.push({ physicalId: player.physicalId, by: 'DAY_VOTE' });
+    checkPolicewomanTrigger(state, player.physicalId);
+    if (!state.performanceTracking) state.performanceTracking = { dealOutcomes: [], abilityResults: [], eliminationLog: [] };
+    state.performanceTracking.eliminationLog.push({
+      physicalId: player.physicalId, eliminatedBy: 'CUP_SEAL', round: state.round || 1, team: teamOfRole(player.role),
+    });
+    stampConfrontationOutcome(state, player.physicalId);
+    settleSealVote(state, player.physicalId);
+  } else if (winner.type === CandidateType.PLAYER) {
     // فوز لاعب عادي: يُقصى وتكشف هويته
     const player = state.players.find(p => p.physicalId === winner.targetPhysicalId);
     if (player) {
@@ -494,6 +515,7 @@ export async function resolveVoting(roomId: string): Promise<VoteResolution> {
   let neutralWin: NeutralResult | null = null;
   const eliminationType = winner.type === CandidateType.DEAL ? 'DEAL' : 'DAY_VOTE';
   for (const elId of eliminated) {
+    if (elId === sealedSeat) continue;   // ☕ المختوم لا يفوز بخروجه (لا مهرّج ولا غيره)
     try {
       const method = winner.type === CandidateType.DEAL && elId !== winner.targetPhysicalId
         ? 'DEAL_BACKFIRE'

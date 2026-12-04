@@ -4,10 +4,9 @@
 //
 //   DIVIDED_SIDE  «انقسم المنقسم… إلى المافيا» / «…وبقي مع المدينة» — بلا رقمه (قرار ٣٧)
 //   CUP_PUBLIC    الفنجان المكشوف: قراءة الليلة برقمها، بلا اسم القارئة (قرار ٢٧)
-//   CUP_SEAL      قدر الغد: فُتح الختم، والمختوم يُعدم أوّل النهار بلا تصويت (قرار ١١)
+//   CUP_SEAL      قدر الغد: فُتح الختم — رقمُ المختوم واسمُه بلا دوره؛ بعد النقاش تصويتٌ عليه وحده ويخرج (تصحيح 2026-12-04)
 // ══════════════════════════════════════════════════════
 import { motion } from 'framer-motion';
-import { ROLE_NAMES } from '@/lib/constants';
 
 export const PROPHECY_MORNING = new Set(['DIVIDED_SIDE', 'CUP_PUBLIC', 'CUP_SEAL']);
 export const isProphecyMorning = (t: any) => PROPHECY_MORNING.has(String(t || ''));
@@ -46,16 +45,14 @@ export function ProphecyMorningCard({ ev, players }: { ev: any; players: any[] }
       </div>
     );
   }
-  // CUP_SEAL
-  const role = ev?.extra?.targetRole;
+  // CUP_SEAL — المختوم حيّ: كرتُه يُقلب حين يخرج بالتصويت، فلا دور هنا
   return (
     <div className="flex h-full flex-col items-center justify-center gap-5 text-center" dir="rtl">
       <motion.span initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="text-[100px] leading-none">📜</motion.span>
       <p className="text-4xl font-black text-white" style={AMIRI}>فُتح ختمُ قدر الغد</p>
       <motion.b initial={{ opacity: 0, scale: 0.7 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: 0.8 }} className="text-[110px] font-black leading-none text-[#ff6b6b] tabular-nums">{seat}</motion.b>
       {name && <p className="text-4xl text-white/90" style={AMIRI}>{name}</p>}
-      {role && <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 2.4 }} className="text-3xl font-black text-[#C5A059]" style={AMIRI}>{(ROLE_NAMES as any)[role] || role}</motion.p>}
-      <p className="text-[#ffe7a8]/70 text-xl" style={AMIRI}>يُعدم أوّل النهار — بلا تصويت</p>
+      <motion.p initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 2 }} className="text-3xl font-black text-[#ffe7a8]" style={AMIRI}>تصوّت المدينة عليه بعد النقاش… ولا مفرّ</motion.p>
     </div>
   );
 }

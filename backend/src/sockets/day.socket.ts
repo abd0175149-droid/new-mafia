@@ -24,7 +24,7 @@ import { isMafiaRole, teamOfRole, getTeamCounts } from '../game/roles.js';
 import { isProphecyDeal, prophecyOwnerSeat, recordProphecyPassed, closeProphecy } from '../game/oracle-engine.js';
 import { kafalaEligible, openKafalaWindow, closeKafalaWindow, applyKafala } from '../game/guarantor-engine.js';
 import { flipLineFor } from '../game/prophecy-content.js';
-import { cupOnCityExecution } from '../game/cup-engine.js';
+import { cupOnCityExecution, sealVoteSeat } from '../game/cup-engine.js';
 import { getGameState, setGameState } from '../config/redis.js';
 import { checkPolicewomanTrigger } from '../game/night-resolver.js';
 import { armAshCurse, applyAshCurse } from '../game/phoenix-engine.js';
@@ -544,6 +544,9 @@ export function registerDayEvents(io: Server, socket: Socket) {
         }
       }
 
+      // ☕ يومُ قدر الغد: لا سحبَ أصوات — المختوم يخرج حتماً
+      if (sealVoteSeat(state) != null) votersForAccused.length = 0;
+
       // 🎩 السحبُ يُقاس **بالأصوات** لا بالرؤوس: صوتُ العمدة المكشوف دخل عدّادَ المتّهم بوزنه،
       //    فالمجموعُ والنصفُ المطلوب يُحسبان هنا مرّةً ويصلان كلَّ الشاشات. كانت كلُّ شاشةٍ
       //    تحسبهما من عدد المصوّتين (votersForAccused.length) قبل أوّل سحب، فتعرض «المطلوب
@@ -840,6 +843,12 @@ export function registerDayEvents(io: Server, socket: Socket) {
 
       const state = await getGameState(data.roomId);
       if (!state) return callback({ success: false, error: 'Room not found' });
+
+      // ☕ يومُ قدر الغد: المختوم يخرج حتماً — لا سحبَ أصوات ولا كفالة ولا نقضَ عمدة
+      if (sealVoteSeat(state) != null) {
+        if (state.withdrawalState) { state.withdrawalState = null; await setGameState(data.roomId, state); }
+        return callback(await mayorThenEliminate(io, data.roomId, true));
+      }
 
       // ── الخطوة 1: بدء فترة سحب الأصوات (إن لم تبدأ بعد) ──
       if (!state.withdrawalState && !data.skipWithdrawal) {

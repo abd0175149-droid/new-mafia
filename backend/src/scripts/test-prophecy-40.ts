@@ -23,10 +23,10 @@ import { __primeDefsForTest, getAbilityDefs, getRoleDefs } from '../game/definit
 import { setGameState, getGameState } from '../config/redis.js';
 import { resolveNightDynamic, createDynamicNightState, actionKey, getAvailableTargets } from '../game/dynamic-night-resolver.js';
 import { buildNightPlan, slotKey } from '../game/night-plan.js';
-import { resolveVoting } from '../game/vote-engine.js';
+import { resolveVoting, buildVotingCandidates } from '../game/vote-engine.js';
 import { initDeceiverState, activeMaskOn } from '../game/deceiver-engine.js';
 import { initOracleState, requestOpen, placeProphecyDeal, openProphecyNow } from '../game/oracle-engine.js';
-import { initCupState, requestPublicCup, requestSeal } from '../game/cup-engine.js';
+import { initCupState, requestPublicCup, requestSeal, sealVoteSeat } from '../game/cup-engine.js';
 import { initDividedState, chooseSide, markDividedAnnounced } from '../game/divided-engine.js';
 import { initGuarantorState, kafalaEligible, openKafalaWindow, applyKafala } from '../game/guarantor-engine.js';
 import { initTwinState } from '../game/twin-engine.js';
@@ -150,6 +150,26 @@ async function playOne(tag: string, deck: string[], full: boolean, st: any) {
     }
     const living = alive(state);
     if (living.length < 3) break;
+    // ☕ يومُ قدر الغد: الورقة للمختوم وحده، ويخرج حتماً (تصحيح المالك 2026-12-04)
+    const sealedSeat = sealVoteSeat(state);
+    if (sealedSeat != null) {
+      if ((state.votingState.deals || []).some((d: any) => d.kind === 'PROPHECY')) bad(tag, 'صفقة النبوءة نزلت يوم الختم');
+      const ballot = buildVotingCandidates(state).candidates;
+      if (ballot.length !== 1 || ballot[0].targetPhysicalId !== sealedSeat) bad(tag, `ورقة يوم الختم ليست للمختوم وحده (${JSON.stringify(ballot)})`);
+      state.votingState.candidates = ballot.map((c: any) => ({ ...c, votes: 5, voters: 5 }));
+      state.voteHistory.push({ id: `r${round}`, round, seq: round, kind: 'DAY', candidates: [], outcome: { type: 'ELIMINATED', eliminated: [] } });
+      await setGameState(roomId, state);
+      await resolveVoting(roomId);
+      state = await getGameState(roomId);
+      if (state.players.find((p: any) => p.physicalId === sealedSeat)?.isAlive) bad(tag, `المختوم ${sealedSeat} نجا من تصويته`);
+      if (state.cupState?.sealOutcome !== 'EXECUTED') bad(tag, 'الختم لم يُسجَّل منفّذاً');
+      if (state.pendingBomb || state.pendingAshCurse) bad(tag, 'قنبلة/لعنة من خروج المختوم');
+      st.sealVotes = (st.sealVotes || 0) + 1;
+      if (state.winner) break;
+      const w0 = checkWinCondition(state) as any;
+      if (w0 !== 'CONTINUE') { state.winner = String(w0); break; }
+      continue;
+    }
     const pd = (state.votingState.deals || []).find((d: any) => d.kind === 'PROPHECY');
     const cands: any[] = [];
     if (pd) { st.prophecyDeals++; if (rnd() < 0.6) cands.push({ type: 'DEAL', id: pd.id, kind: 'PROPHECY', initiatorPhysicalId: 0, targetPhysicalId: pd.targetPhysicalId, votes: 15, voters: 15 }); }
@@ -226,7 +246,7 @@ async function playOne(tag: string, deck: string[], full: boolean, st: any) {
       slotsPerNight: Math.round((st.slots / Math.max(1, st.nights)) * 10) / 10,
       mask: { used: st.maskUsed, skipped: st.maskSkipped, burned: st.masksBurned },
       oracle: { opened: st.oracleOpened, prophecyDeals: st.prophecyDeals, trueP: st.pTrue, falseP: st.pFalse },
-      cup: { won: st.cupWon, publicUsed: st.cupPublic, seals: st.seals },
+      cup: { won: st.cupWon, publicUsed: st.cupPublic, seals: st.seals, sealVotes: st.sealVotes || 0 },
       divided: { crossed: st.crossed, stayed: st.stayed }, kafala: { used: st.kaf, saved: st.kafSaved } };
   }
   console.log(JSON.stringify(out, null, 1));

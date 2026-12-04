@@ -609,8 +609,9 @@ export async function resolveNightDynamic(
     if (revenge) events.push(revenge);
   }
 
-  // ═══ ☕ قدرُ الغد: الختمُ يُنفَّذ بعد أفعال الليلة كلّها وقبل الشرطيّة والتوأمين ═══
-  //    (موتُ المختوم يُحسب في عتبة الشرطيّة ورابط الأخوين، وحمايةُ الطبيب لا تمنعه)
+  // ═══ ☕ قدرُ الغد: يُفتح الختمُ بعد أفعال الليلة كلّها (يحترق إن مات صاحبه الليلة) ═══
+  //    المختوم لا يموت هنا: يخرج بتصويت النهار الإجباريّ (تصحيح المالك 2026-12-04) — فالشرطيّة
+  //    والتوأمان يُحسبان له في resolveVoting لا هنا.
   applyCupSeal(state, events);
 
   // ═══ 👮‍♀️ فحص تفعيل الشرطية لكل من مات هذه الليلة (مطابق للمحرك القديم) ═══
@@ -618,7 +619,7 @@ export async function resolveNightDynamic(
   //  وفيات المواطنين نحو عتبتها. هذا إصلاح لتطابق سلوك المحرك القديم.)
   const deadThisNight: number[] = [];
   for (const ev of events) {
-    if (['ASSASSINATION', 'SNIPE_MAFIA', 'SNIPE_CITIZEN', 'ASSASSIN_KILL', 'SHERIFF_REVENGE', 'PHOENIX_BURN', 'CUP_SEAL'].includes(ev.type)) {
+    if (['ASSASSINATION', 'SNIPE_MAFIA', 'SNIPE_CITIZEN', 'ASSASSIN_KILL', 'SHERIFF_REVENGE', 'PHOENIX_BURN'].includes(ev.type)) {
       // إزالة التكرار: قد يظهر نفس اللاعب في حدثين (اغتيال المافيا + اغتيال السفّاح على نفس الهدف)
       if (!deadThisNight.includes(ev.targetPhysicalId)) deadThisNight.push(ev.targetPhysicalId);
       if (ev.type === 'SNIPE_CITIZEN' && ev.extra?.sniperPhysicalId) {

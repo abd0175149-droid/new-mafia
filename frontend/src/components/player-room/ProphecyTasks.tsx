@@ -113,10 +113,10 @@ export default function ProphecyTasks({ api, phase, roster, seat }: { api?: Prop
               </div>
             </>
           )}
-          {c.departed && <p>رحلتِ فائزة. {c.sealOutcome === 'EXECUTED' ? 'نُفّذ ختمك.' : c.sealOutcome === 'BURNED' ? 'احترق ختمك.' : ''}</p>}
+          {c.departed && <p>رحلتِ فائزة. {c.sealOutcome === 'EXECUTED' ? 'نُفّذ ختمك: خرج بالتصويت.' : c.sealOutcome === 'BURNED' ? 'احترق ختمك.' : c.sealVotePending ? `فُتح ختمك على #${c.sealPhysicalId} ${nameOf(c.sealPhysicalId)} — بعد النقاش تصوّت المدينة عليه وحده ويخرج.` : ''}</p>}
           {c.canSealTonight && (
             <>
-              <p>قدر الغد: اختمي اسماً — يُعدم أوّل النهار بلا تصويت.</p>
+              <p>قدر الغد: اختمي اسماً — يظهر صباحاً على الشاشة، وبعد النقاش تصوّت المدينة عليه وحده ويخرج حتماً.</p>
               <div className="grid grid-cols-4 gap-1.5">
                 {roster.filter(p => p.isAlive !== false && p.physicalId !== seat).map(p => (
                   <Btn key={p.physicalId} on={sealPick === p.physicalId || c.sealPhysicalId === p.physicalId} disabled={busy} onClick={() => setSealPick(p.physicalId)}>{p.physicalId}</Btn>

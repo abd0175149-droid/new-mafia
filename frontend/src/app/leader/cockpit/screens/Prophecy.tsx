@@ -89,10 +89,10 @@ export function ProphecyNightPanel() {
       {sealOn && (
         <>
           <ListRow n={c.readerPhysicalId} title={<>☕ قدر الغد — رحلت القارئة {nameAt(gs, c.readerPhysicalId)}</>}
-            sub={seal ? `ختمت ${seal} ${nameAt(gs, seal)} — يُعدم أوّل النهار بلا تصويت` : 'تختم اسماً الليلة من هاتفها، أو تسجّله نيابةً'}
+            sub={seal ? `ختمت ${seal} ${nameAt(gs, seal)} — يُفتح الصبح، وبعد النقاش التصويت عليه وحده ويخرج حتماً` : 'تختم اسماً الليلة من هاتفها، أو تسجّله نيابةً'}
             right={<Btn tone="line" disabled={busy} onClick={() => setSealOpen(true)}>{seal ? 'غيّر' : 'سجّل الختم'}</Btn>} />
           <BottomSheet open={sealOpen} title="☕ ختمُ قدر الغد" onClose={() => setSealOpen(false)}>
-            <Hint>اختر من ختمته القارئة. يُعدم صاحبه أوّل النهار — والطبيب لا يمنعه، وإن مات ليلاً احترق الختم.</Hint>
+            <Hint>اختر من ختمته القارئة. يظهر الصبح على الشاشة، وبعد النقاش تصوّت المدينة عليه وحده ويخرج حتماً — الطبيب لا يمنعه، وإن مات ليلاً احترق الختم.</Hint>
             <SeatGrid cells={seatCells(gs)}
               mark={(x) => (!x.player?.isAlive ? { disabled: true } : x.seat === seal ? { done: true } : null)}
               onSeat={(x) => { if (!x.player?.isAlive) return; setSealOpen(false); void send('cup:seal', { seat: c.readerPhysicalId, target: x.seat }, `☕ خُتم ${x.seat}`); }} />
@@ -141,9 +141,12 @@ export function ProphecyDayPanel() {
   const testament = o?.testamentPhysicalId;
   const openingShown = !!opening && (gs.round || 1) === 1 && gs.phase === 'DAY_DISCUSSION';
   // 🔮 العرّاف يفتح من جواله وقت النقاش (من النهار الثالث)، أو الموجّه نيابةً عنه؛ والصفقة تنزل بعد ١٠ ثواني
-  const oracleCan = !!o && !o.used && gs.phase === 'DAY_DISCUSSION' && (gs.round || 1) >= 3 && aliveSeat(gs, o.oraclePhysicalId);
+  // ☕ يومُ قدر الغد: فُتح الختم الليلة وصاحبُه حيّ ⇒ التصويت عليه وحده (والعرّاف ينتظر بكرة)
+  const cup = gs.cupState;
+  const sealDay = !!cup?.sealVotePending && cup.sealRound === (gs.round || 1) && aliveSeat(gs, cup.sealPhysicalId);
+  const oracleCan = !sealDay && !!o && !o.used && gs.phase === 'DAY_DISCUSSION' && (gs.round || 1) >= 3 && aliveSeat(gs, o.oraclePhysicalId);
   const oraclePending = !!o && o.used && !o.outcome && o.dealRound == null && o.seenPhysicalId != null;
-  if (!pd && !testament && !openingShown && !oracleCan && !oraclePending) return null;
+  if (!pd && !testament && !openingShown && !oracleCan && !oraclePending && !sealDay) return null;
   const openFor = async (box: 'A' | 'B') => {
     if (busy || !o) return;
     setBusy(true);
@@ -158,6 +161,10 @@ export function ProphecyDayPanel() {
   };
   return (
     <Section title="📜 النبوءة" aside="🔒 صاحبها للموجّه وحده">
+      {sealDay && (
+        <ListRow n={cup.sealPhysicalId} title={<>☕ يوم الختم — المختوم {cup.sealPhysicalId} {nameAt(gs, cup.sealPhysicalId)}</>}
+          sub={<>🔒 {roleName(playerAt(gs, cup.sealPhysicalId)?.role)} · بعد النقاش التصويت عليه وحده ويخرج حتماً — لا صفقات ولا سحب ولا كفالة ولا نقض. بعد خروجه تبدأ الليلة.</>} />
+      )}
       {openingShown && (
         <ListRow n="📜" title={<span style={{ fontFamily: 'Amiri, serif' }}>{opening!.line}</span>} sub={`سطر الافتتاح — الأسبوع ${opening!.week}: اقرأه للقاعة قبل النقاش`} />
       )}

@@ -6,6 +6,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { type GameState, getAlivePlayers, type Deal } from './state.js';
 import { getGameState, setGameState } from '../config/redis.js';
+import { sealVoteSeat } from './cup-engine.js';
 
 /**
  * إنشاء اتفاقية جديدة
@@ -26,6 +27,9 @@ export async function createDeal(
 
   if (!initiator) throw new Error(`Initiator #${initiatorPhysicalId} is not alive`);
   if (!target) throw new Error(`Target #${targetPhysicalId} is not alive`);
+
+  // ☕ يومُ قدر الغد: التصويت على المختوم وحده — لا صفقات
+  if (sealVoteSeat(state) != null) throw new Error('اليوم يوم الختم: التصويت على المختوم وحده — لا صفقات');
 
   // ── قواعد جديدة للحد من الاتفاقيات ──
   
