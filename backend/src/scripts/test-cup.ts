@@ -186,7 +186,9 @@ async function execute(s: any, seat: number, roomId: string) {
     check('ورقةُ اليوم: المختوم وحده', ballot.length === 1 && ballot[0].targetPhysicalId === 9 && ballot[0].type === 'PLAYER');
     await setGameState('cv6', st);
     let dealErr = '';
-    try { await createDeal('cv6', 7, 2); } catch (e: any) { dealErr = e.message; }
+    // طرفا الصفقة حيّان (غير المختوم) كي يصل الفحص إلى حارس يوم الختم لا إلى «ليس حيّاً»
+    const livePair = st.players.filter((p: any) => p.isAlive && p.physicalId !== 9).map((p: any) => p.physicalId);
+    try { await createDeal('cv6', livePair[0], livePair[1]); } catch (e: any) { dealErr = e.message; }
     check('لا صفقات يوم الختم', dealErr.includes('يوم الختم'), dealErr);
     st.phase = 'DAY_VOTING';
     st.votingState.candidates = ballot;   // بلا أصوات أصلاً: يخرج حتماً
