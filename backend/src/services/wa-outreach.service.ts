@@ -16,7 +16,7 @@ import { sql, eq } from 'drizzle-orm';
 import { getDB } from '../config/db.js';
 import { waBroadcasts, waConversations, reservations } from '../schemas/admin.schema.js';
 import { normalizeAnyPhone } from '../utils/phone.util.js';
-import { pickChannel, webConfigured } from './wa-transport/router.js';
+import { pickChannel, webConfigured, webLaneBlockedReason } from './wa-transport/router.js';
 import { transportSettings } from './wa-transport/settings.js';
 import type { Lane, LineFilter } from './wa-transport/types.js';
 import { lineStatusOf } from './wa-transport/line-roster.js';
@@ -167,6 +167,10 @@ export async function startOutreach(input: {
 }): Promise<{ ok: boolean; id?: number; queued?: number; error?: string; preview?: any }> {
   const db = getDB(); if (!db) return { ok: false, error: 'DB unavailable' };
   if (!directEnabled()) return { ok: false, error: 'الإرسال المباشر غير مفعّل — فعّل رقم الأعمال ووضعاً غير «ميتا وحدها» من القنوات' };
+  // 🛡️ الفئات (التحليلات والمستكشف) جماعيّة: موقوفة من رقم الأعمال لحمايته (2026-12-05). الحجوزات خدميّة فتبقى.
+  if (laneOf(input.origin) === 'bulk' && transportSettings().mode === 'web_final') {
+    const g = webLaneBlockedReason('bulk'); if (g) return { ok: false, error: g };
+  }
   const pv = await previewOutreach(input.origin, input.items, input.lineFilter);
   const ex = new Set((input.excludePhones || []).map(p => normalizeAnyPhone(p)?.local).filter(Boolean) as string[]);
   const rows = pv.rows.filter(r => !ex.has(r.local));

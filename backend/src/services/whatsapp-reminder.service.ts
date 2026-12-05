@@ -87,7 +87,8 @@ export async function runReminderScan(): Promise<void> {
         + (loc ? `📍 المكان: ${loc}\n` : '')
         + `\nنستنّاك 🎭 الدفع بالمكان.`;
 
-      await sendMessage({ conversationId: conv.id, text, source: 'system', lane: 'timely' });
+      // ⏳ ينتهي ببدء اللعبة: إن احتُجز خارج ساعات الخدمة (بعد ٠٠:١٥) لا يخرج صباحاً «لعبتك بعد ساعة» عن لعبةٍ مضت
+      await sendMessage({ conversationId: conv.id, text, source: 'system', lane: 'timely', meta: { _expiresAt: new Date(r.actDate as any).toISOString() } });
       await db.update(reservations).set({ remindSentAt: new Date() } as any).where(eq(reservations.id, r.id));
       console.log(`🔔 WA reminder sent → reservation #${r.id} (${r.actName})`);
     } catch (err: any) {

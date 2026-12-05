@@ -19,7 +19,7 @@ import { waMessages, waConversations } from '../../schemas/admin.schema.js';
 import { buildCloudBody, WA_CAPTION_MAX } from './cloud.transport.js';
 import { transportSettings } from './settings.js';
 import { channelSuspendedReason } from './locks.js';
-import { isWebReady, webConfigured } from './router.js';
+import { isWebReady, webConfigured, webLaneBlockedReason, replyOnlyUntil } from './router.js';
 import { renderInteractive, renderPoll, saveMenu } from './menu-emulation.js';
 import { pollVotesReady } from './web.health.js';
 import * as gw from './openwa.client.js';
@@ -66,6 +66,8 @@ interface OutboxContent {
   pollOptions?: string[];
   pollMulti?: boolean;
   fallbackText?: string;
+  /** ⏳ لا تُرسل بعد هذا الوقت (ISO): تذكيرُ لعبةٍ حُجز خارج ساعات الخدمة لا يخرج صباحاً بعد أن مضت */
+  expiresAt?: string;
 }
 
 /** الخيارات تُرسل استفتاءً؟ المفتاح في «القنوات» مفعّل، والبوّابة قبلت الاشتراك في الأصوات */
@@ -118,10 +120,18 @@ export async function enqueueWeb(saved: any, conv: any, c: OutboundContent, lane
   if (!webConfigured()) {
     const err: any = new Error('رقم الأعمال غير مهيّأ'); err.code = 'CHANNEL_UNAVAILABLE'; throw err;
   }
+  // 🛡️ حماية الرقم (المنفذ الوحيد إلى الطابور): الموجِّه وsendMessage يفحصانها قبل كتابة الصفّ — هذا حزامٌ ثانٍ
+  const block = webLaneBlockedReason(lane, { otp: !!saved?.payload?.phoneOtp });
+  if (block) {
+    await db.update(waMessages).set({ status: 'failed', errorMessage: block.slice(0, 300) } as any).where(eq(waMessages.id, saved.id)).catch(() => {});
+    const err: any = new Error(block); err.code = 'CHANNEL_UNAVAILABLE'; throw err;
+  }
   const { content, rendered } = toOutboxContent(conv, c);
   if (!content.chatId) {
     const err: any = new Error('لا معرّف محادثة لرقم الأعمال'); err.code = 'CHANNEL_UNAVAILABLE'; throw err;
   }
+  const exp = saved?.payload?._expiresAt;
+  if (exp && Number.isFinite(Date.parse(String(exp)))) content.expiresAt = new Date(String(exp)).toISOString();
   // ❄️ محادثةٌ باردة = ليست دافئةً في سجلّ جهات الخطّ (لا راسلَنا ولا خيطٌ قائم). أخطر ما يُحظر
   //    عليه الرقم، فتُعامَل بسقفٍ أصغر وتباعدٍ أوسع في المسار الجماعيّ. مصدرٌ واحد للحقيقة.
   let cold = false;
@@ -172,16 +182,26 @@ function joNow(): { minutes: number; dayStartUtc: Date } {
 }
 const hm = (s: string) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
 
-/** متى يجوز الجماعيّ التالي: الآن، أو بداية النافذة القادمة */
-function bulkWindowDelayMs(): number {
-  const s = transportSettings().bulk;
+/** متى تُفتح نافذةٌ يوميّة بتوقيت عمّان: ٠ إن كنّا داخلها، وإلّا المدّة إلى بدايتها. تعبر منتصف الليل (٠٩:٠٠–٠٠:١٥) */
+function windowDelayMs(fromS: string, toS: string): number {
   const { minutes, dayStartUtc } = joNow();
-  const from = hm(s.from), to = hm(s.to);
-  const inside = from <= to ? minutes >= from && minutes < to : minutes >= from || minutes < to;
+  const from = hm(fromS), to = hm(toS);
+  if (from === to) return 0;
+  const inside = from < to ? minutes >= from && minutes < to : minutes >= from || minutes < to;
   if (inside) return 0;
   let target = dayStartUtc.getTime() + from * 60e3;
   if (target <= Date.now()) target += 24 * 3600e3;
   return target - Date.now();
+}
+/** متى يجوز الجماعيّ التالي: الآن، أو بداية النافذة القادمة */
+function bulkWindowDelayMs(): number {
+  const s = transportSettings().bulk;
+  return windowDelayMs(s.from, s.to);
+}
+/** 🕘 ساعات الخدمة لغير الردود (المقيّد بوقت والفواتير) — قرار المالك 2026-12-05: ما بعد ٠٠:١٥ ينتظر الصباح */
+export function serviceWindowDelayMs(): number {
+  const g = transportSettings().guard;
+  return windowDelayMs(g.serviceFrom, g.serviceTo);
 }
 
 /** رسائل تثبيت الحجز (reservation-confirm.service) — في المسار المقيّد بوقت بسقفٍ مستقلّ */
@@ -250,6 +270,8 @@ export async function bulkLaneState(): Promise<any> {
   const at = (t: number) => new Date(t).toISOString();
   const tomorrowWindow = () => joNow().dayStartUtc.getTime() + 24 * 3600e3 + hm(s.bulk.from) * 60e3;
   if (!webConfigured()) return { ...base, state: 'paused', code: 'not_configured', reason: 'رقم الأعمال غير مهيّأ' };
+  const guard = webLaneBlockedReason('bulk');
+  if (guard) return { ...base, state: 'paused', code: 'guard', reason: guard };
   const lock = channelSuspendedReason('web');
   if (lock) return { ...base, state: 'paused', code: 'locked', reason: `الإرسال من رقم الأعمال مقفل: ${lock}` };
   if (!isWebReady()) return { ...base, state: 'paused', code: 'offline', reason: 'رقم الأعمال غير متّصل الآن — يستأنف وحده حين يعود' };
@@ -386,6 +408,22 @@ async function step(): Promise<void> {
       let coldJob = false;
       let jobSql = sql`SELECT * FROM wa_outbox WHERE lane = ${lane} AND not_before <= NOW() AND (lease_until IS NULL OR lease_until < NOW()) ORDER BY priority ASC, message_id ASC LIMIT 1`;
 
+      // 🛡️ حماية الرقم: الجماعيّ موقوف، وبعد ربطٍ جديد الردود فقط (رمز تأكيد الرقم مستثنى). الموجِّه يمنع دخولها
+      //    الطابور أصلاً؛ هذا لما دخل قبل تفعيلها — ينتظر ولا يخرج.
+      const otpOnly = sql`SELECT o.* FROM wa_outbox o JOIN wa_messages m ON m.id = o.message_id
+            WHERE o.lane = 'invoice' AND o.not_before <= NOW() AND (o.lease_until IS NULL OR o.lease_until < NOW()) AND m.payload->>'phoneOtp' = 'true'
+            ORDER BY o.priority ASC, o.message_id ASC LIMIT 1`;
+      if (lane === 'bulk' && webLaneBlockedReason('bulk')) continue;
+      if ((lane === 'timely' || lane === 'invoice') && replyOnlyUntil()) {
+        if (lane === 'timely') continue;
+        jobSql = otpOnly;
+      }
+      // 🕘 ساعات الخدمة: المقيّد بوقت والفواتير بعد ٠٠:١٥ تنتظر الصباح (رمز التأكيد يخرج دائماً — صاحبه ينتظره الآن)
+      if ((lane === 'timely' || lane === 'invoice') && serviceWindowDelayMs() > 0) {
+        if (lane === 'timely') { nextAllowed.timely = now + Math.min(serviceWindowDelayMs(), 10 * 60e3); continue; }
+        jobSql = otpOnly;
+      }
+
       if (lane === 'bulk') {
         if (bulkPausedUntil() > now) continue;
         const wait = bulkWindowDelayMs();
@@ -429,6 +467,12 @@ async function step(): Promise<void> {
         continue;
       }
       coldJob = !!job.cold;
+      // ⏳ فات وقتها وهي تنتظر ساعات الخدمة (تذكير لعبةٍ مضت) ⟵ لا تخرج متأخّرة
+      const expAt = job.content?.expiresAt ? Date.parse(String(job.content.expiresAt)) : NaN;
+      if (Number.isFinite(expAt) && expAt <= Date.now()) {
+        await finalizeFailure(job.message_id, 'فات وقتها قبل أن تفتح ساعات الإرسال — لم تُرسل');
+        break;
+      }
       // 🔒 حجزٌ ذرّيّ: عاملٌ آخر سبق إليه ⟵ لا يُرسل مرّتين (كان التحديث بلا شرط والاختيار لا ينظر للحجز)
       const claimed: any = await db.execute(sql`UPDATE wa_outbox SET lease_until = NOW() + INTERVAL '2 minutes', attempts = attempts + 1
         WHERE message_id = ${job.message_id} AND (lease_until IS NULL OR lease_until < NOW()) RETURNING message_id`);
@@ -526,6 +570,7 @@ export async function outboxStats(): Promise<any> {
     sentLastHour: bc.lastHour,
     caps: { bulkDaily: Number.isFinite(dayCap) ? dayCap : null, coldDaily: Number.isFinite(coldCap) ? coldCap : null, bulkHourly: s.bulk.hourlyCap },
     warmup: { enabled: s.warmup.enabled, ageDays: Number.isFinite(age) ? age : null, linked: Number.isFinite(age) },
+    guard: { webBulk: s.guard.webBulk, service: `${s.guard.serviceFrom}–${s.guard.serviceTo}`, serviceOpen: serviceWindowDelayMs() === 0, replyOnlyUntil: iso(replyOnlyUntil()) },
     next: { reply: null, invoice: null, timely: iso(nextAllowed.timely), bulk: iso(nextAllowed.bulk) },
   };
 }

@@ -23,7 +23,7 @@ import { players, playerNotes } from '../schemas/player.schema.js';
 import { activities, reservations, locations, staff, waConversations, waMessages } from '../schemas/admin.schema.js';
 import { logStaffAction } from './staff-action-log.service.js';
 import { notTestActivity, notTestActivitySql, notTestLocationSql, isTestActivity, TEST_ACTIVITY_RESULT } from './test-location.util.js';
-import { reachableSql, webConfigured } from './wa-transport/router.js';
+import { reachableSql, webConfigured, webLaneBlockedReason } from './wa-transport/router.js';
 import { transportSettings } from './wa-transport/settings.js';
 import { bookingPolicy } from './booking-policy.service.js';
 
@@ -72,8 +72,11 @@ export async function auditBot(conv: any, action: string, details: any, extra?: 
 }
 
 // ══════════════════════════════════════════════════════
-// 🔔 تنبيهات الأدمن على الواتساب — داخل نافذتهم المفتوحة فقط، وبمفتاح منع تكرار
+// 🔔 تنبيهات الأدمن — إشعار تطبيقٍ لا رسالة واتساب، وبمفتاح منع تكرار
 // ══════════════════════════════════════════════════════
+// 🛡️ 2026-12-05 (قرار المالك): كانت تخرج من رقم الأعمال إلى هواتف الأدمن — رسائل آليّة من الرقم المقيّد
+// في أيّ ساعة (الليل كلّه). صارت إشعاراً في التطبيق (FCM) كبقيّة تنبيهات الأدمن، فلا تلمس الرقم أبداً.
+// الاسم باقٍ لأنّ أربعة عشر مستدعياً يستعملونه. exceptConvId: صاحب المحادثة لا يُنبَّه عن نفسه.
 export async function alertAdminsWA(key: string, text: string, opts?: { exceptConvId?: number }): Promise<number> {
   try {
     const db = getDB(); if (!db) return 0;
@@ -81,17 +84,16 @@ export async function alertAdminsWA(key: string, text: string, opts?: { exceptCo
     if (await getAux(`wa-alert:${key}`)) return 0;
     await setAux(`wa-alert:${key}`, { at: Date.now() });
     const r: any = await db.execute(sql`
-      SELECT c.id FROM wa_conversations c JOIN players p ON p.id = c.player_id JOIN staff s ON s.id = p.linked_staff_id
-       WHERE s.role = 'admin' AND ${reachableSql('c', 'timely', 10)} AND c.phone_verified = true
-    `);
-    const { sendMessage } = await import('./whatsapp-inbox.service.js');
-    let n = 0;
-    for (const row of rowsOf(r)) {
-      if (opts?.exceptConvId && Number(row.id) === opts.exceptConvId) continue;
-      try { await sendMessage({ conversationId: Number(row.id), text: `🔔 ${text}`, source: 'system', lane: 'timely' }); n++; } catch { /* نافذة أُغلقت أو قفل إرسال */ }
-    }
-    return n;
-  } catch { return 0; }
+      SELECT DISTINCT p.id FROM players p JOIN staff s ON s.id = p.linked_staff_id
+       WHERE s.role = 'admin'
+         ${opts?.exceptConvId ? sql`AND p.id IS DISTINCT FROM (SELECT player_id FROM wa_conversations WHERE id = ${opts.exceptConvId})` : sql``}`);
+    const ids = rowsOf(r).map((x: any) => Number(x.id)).filter(Boolean);
+    if (!ids.length) return 0;
+    const { sendPushToPlayers } = await import('./fcm.service.js');
+    const clean = String(text || '').trim();
+    await sendPushToPlayers(ids, '🔔 تنبيه من الواتساب', clean, 'whatsapp', { route: '/admin/whatsapp' });
+    return ids.length;
+  } catch (e: any) { console.warn('⚠️ admin alert push:', e?.message); return 0; }
 }
 
 // ══════════════════════════════════════════════════════
@@ -1490,6 +1492,14 @@ async function surveyTick() {
   if (!questions.length) return;               // لا سؤال على هذه القناة ⇒ لا رسالة
   const { sendingSuspendedReason } = await import('./whatsapp-inbox.service.js');
   if (sendingSuspendedReason()) return;
+  // 🛡️ حماية رقم الأعمال (قرار المالك 2026-12-05):
+  //   • الجماعيّ من الرقم موقوف ⟵ لا استبيان (سؤاله الأوّل يبادر به النادي)
+  //   • نهاراً فقط ١١:٠٠–٢٠:٠٠ بتوقيت عمّان: الأمسية تنتهي بعد منتصف الليل، فكان السؤال يخرج فجراً؛ صار صباح الغد
+  //     (validHours يُبقي الدعوة صالحةً حتّى ذلك الحين)
+  //   • لا محادثة باردة أبداً: من راسلَنا على رقم الأعمال وحده (كانت تُفتح محادثةٌ جديدة برقم اللاعب)
+  if (transportSettings().mode === 'web_final' && webLaneBlockedReason('bulk')) return;
+  const joMin = (() => { const jo = new Date(Date.now() + 3 * 3600e3); return jo.getUTCHours() * 60 + jo.getUTCMinutes(); })();
+  if (joMin < 11 * 60 || joMin >= 20 * 60) return;
 
   const r: any = await db.execute(sql`
     SELECT f.id, f.player_id, c.id AS conv_id, p.phone AS player_phone, a.name AS activity
@@ -1501,10 +1511,8 @@ async function surveyTick() {
        AND f.created_at > NOW() - (${cfg.validHours} || ' hours')::interval
        -- 🧪 موقع اختبار: لا استبيان على أمسيةٍ هناك (f.location_id يُلتقط عند إغلاق الغرفة)
        AND (f.location_id IS NULL OR f.location_id NOT IN (SELECT id FROM locations WHERE is_test_location IS TRUE))
-       AND (
-         (c.id IS NOT NULL AND c.bot_enabled = true AND ${reachableSql('c', 'bulk', 30)})
-         ${webConfigured() && transportSettings().mode !== 'cloud_only' ? sql`OR (c.id IS NULL AND p.phone IS NOT NULL)` : sql``}
-       )
+       AND c.id IS NOT NULL AND c.bot_enabled = true AND ${reachableSql('c', 'bulk', 30)}
+       ${transportSettings().mode === 'cloud_only' ? sql`` : sql`AND c.web_last_inbound_at IS NOT NULL`}
      ORDER BY f.created_at DESC LIMIT 40`);
   const { getAux, setAux } = await import('../config/redis.js');
   const seenPlayer = new Set<number>();
@@ -1516,13 +1524,7 @@ async function surveyTick() {
     if (seen && Number(seen.until || 0) > Date.now()) continue;
     await setAux(`wa-survey:${x.player_id}`, { at: Date.now(), rowId: x.id, until: Date.now() + cfg.onceHours * 3600e3 });
     try {
-      // رقم الأعمال: لاعبٌ بلا محادثة تُفتح محادثته برقمه (لا شرط محادثة سابقة)
-      if (!x.conv_id) {
-        const { getOrCreateConversation } = await import('./whatsapp-inbox.service.js');
-        const cv: any = await getOrCreateConversation(String(x.player_phone), '', { channel: 'web' });
-        if (!cv) continue;
-        x.conv_id = cv.id;
-      }
+      if (!x.conv_id) continue;   // لا محادثة باردة (انظر أعلاه)
       // موضعُ اللاعب من الأسئلة — النمطُ نفسه المستعمَل في زرّ «أضيف ملاحظة»
       await setAux(`wa-survey-at:${Number(x.conv_id)}`, { rowId: Number(x.id), idx: 0, total: questions.length });
       const first = { ...questions[0] };

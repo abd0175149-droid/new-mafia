@@ -73,6 +73,12 @@ export function normalizeSettings(raw: any): TransportSettings {
     followupMaxAgeHours: num(r.followupMaxAgeHours, d.followupMaxAgeHours, 1, 24 * 30),
     lineDefault: LINE_FILTERS.includes(r.lineDefault) ? r.lineDefault : d.lineDefault,
     menus: r.menus === 'numbers' ? 'numbers' : r.menus === 'poll' ? 'poll' : d.menus,
+    guard: {
+      webBulk: typeof r.guard?.webBulk === 'boolean' ? r.guard.webBulk : d.guard.webBulk,
+      serviceFrom: hhmm(r.guard?.serviceFrom, d.guard.serviceFrom),
+      serviceTo: hhmm(r.guard?.serviceTo, d.guard.serviceTo),
+      replyOnlyDays: num(r.guard?.replyOnlyDays, d.guard.replyOnlyDays, 0, 30),
+    },
   };
 }
 
@@ -105,6 +111,7 @@ export async function saveTransportSettings(patch: Partial<TransportSettings>): 
     longPause: { ...cached.longPause, ...(patch.longPause || {}) },
     cloudRedirect: { ...cached.cloudRedirect, ...(patch.cloudRedirect || {}) },
     outreach: { ...cached.outreach, ...(patch.outreach || {}) },
+    guard: { ...cached.guard, ...(patch.guard || {}) },
   });
   await db.execute(sql`INSERT INTO wa_runtime_flags (key, value, updated_at) VALUES ('transport', ${JSON.stringify(merged)}::jsonb, NOW())
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`);

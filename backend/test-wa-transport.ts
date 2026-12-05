@@ -2,7 +2,8 @@
 // 🧪 الموجِّه بين القناتين — اختبار بلا قاعدة
 //   npx tsx test-wa-transport.ts
 // يغطّي: الأوضاع الأربعة × المسارات الثلاثة × (نافذة ميتا، اللصوق، التثبيت، القفل، البديل،
-// غياب الجلسة) + قاعدة المالك: لا شرط على الجلسة (لا نافذة ولا محادثة سابقة).
+// غياب الجلسة) + قاعدة المالك: لا شرط على الجلسة (لا نافذة ولا محادثة سابقة)
+// + حماية الرقم (2026-12-05): الجماعيّ من رقم الأعمال موقوف افتراضاً، والردود فقط أيّاماً بعد كلّ ربط.
 // ══════════════════════════════════════════════════════
 
 process.env.WA_TOKEN = 'test-token';
@@ -21,11 +22,12 @@ const ago = (h: number) => new Date(Date.now() - h * H);
 const conv = (o: any = {}) => ({ id: 1, phone: '0790000000', waPhone: '962790000000', channel: 'cloud', channelPin: null, cloudLastInboundAt: null, webLastInboundAt: null, lastInboundAt: null, ...o });
 
 (async () => {
-  const { pickChannel, setWebReady, cloudWindowOpen } = await import('./src/services/wa-transport/router.js');
+  const { pickChannel, setWebReady, cloudWindowOpen, setWebLinkedAt, webLaneBlockedReason, replyOnlyUntil } = await import('./src/services/wa-transport/router.js');
   const { __setTransportSettingsForTest } = await import('./src/services/wa-transport/settings.js');
   const { suspendSending, resumeSending, sendingSuspendedReason } = await import('./src/services/wa-transport/locks.js');
   const { isUnreachable } = await import('./src/services/wa-transport/types.js');
-  const mode = (m: any, extra: any = {}) => __setTransportSettingsForTest({ mode: m, ...extra });
+  // الحالات القديمة تُختبر والجماعيّ من الرقم مسموح (كما كان قبل الحماية) — الحماية لها قسمها في الآخر
+  const mode = (m: any, extra: any = {}) => __setTransportSettingsForTest({ mode: m, guard: { webBulk: true }, ...extra });
 
   console.log('— cloud_only (الوضع الحاليّ تماماً)');
   mode('cloud_only');
@@ -84,6 +86,35 @@ const conv = (o: any = {}) => ({ id: 1, phone: '0790000000', waPhone: '962790000
   suspendSending('اختبار', 'web');
   ok(sendingSuspendedReason() === null, 'cloud_only: قفل الجلسة لا يوقف شيئاً');
   await resumeSending('web');
+
+  console.log('— 🛡️ حماية الرقم');
+  __setTransportSettingsForTest({ mode: 'web_final' });   // الافتراضيّ: الجماعيّ من الرقم موقوف
+  const gb = pickChannel(conv({ channel: 'web', webLastInboundAt: ago(1) }), 'bulk');
+  ok(gb.channel === null && gb.code === 'CHANNEL_UNAVAILABLE' && !!gb.reason, 'web_final: الجماعيّ موقوف ⇒ غير متاح (يُتخطّى، لا طابور)');
+  ok(pickChannel(conv({ channel: 'web' }), 'reply').channel === 'web', 'الردّ يخرج من الرقم دائماً');
+  ok(pickChannel(conv({ channel: 'web' }), 'timely').channel === 'web', 'المقيّد بوقت يخرج (لا ربط حديث)');
+  __setTransportSettingsForTest({ mode: 'dual' });
+  ok(pickChannel(conv({ channel: 'web', cloudLastInboundAt: ago(1) }), 'bulk').channel === 'cloud', 'dual: الجماعيّ موقوف من الرقم ⇒ ميتا إن كانت نافذتها مفتوحة');
+  ok(pickChannel(conv({ channel: 'web', cloudLastInboundAt: ago(30) }), 'bulk').channel === null, 'dual: ونافذة ميتا مغلقة ⇒ غير متاح');
+  __setTransportSettingsForTest({ mode: 'web_final' });
+  setWebLinkedAt(new Date(Date.now() - 24 * H).toISOString());
+  ok(replyOnlyUntil() > Date.now(), 'ربطٌ قبل يوم ⇒ ما زلنا في أيّام الردود فقط');
+  ok(webLaneBlockedReason('reply') === null, 'الردود لا تُحجب أبداً');
+  ok(pickChannel(conv({ channel: 'web' }), 'reply').channel === 'web', 'أيّام الردود: الردّ يخرج');
+  const rt = pickChannel(conv({ channel: 'web', cloudLastInboundAt: ago(1) }), 'timely');
+  ok(rt.channel === 'cloud' && rt.failover === true, 'أيّام الردود: التذكير ⇒ ميتا بديلاً (نافذتها مفتوحة)');
+  const rc = pickChannel(conv({ channel: 'web', cloudLastInboundAt: ago(30) }), 'timely');
+  ok(rc.channel === null && rc.code === 'CHANNEL_UNAVAILABLE', 'أيّام الردود: التذكير ونافذة ميتا مغلقة ⇒ يُتخطّى');
+  ok(pickChannel(conv({ channel: 'web' }), 'invoice', { otp: true }).channel === 'web', 'أيّام الردود: رمز تأكيد الرقم يخرج');
+  ok(pickChannel(conv({ channel: 'web' }), 'invoice').channel === null, 'أيّام الردود: الفاتورة بلا نافذة ميتا ⇒ غير متاحة');
+  ok(pickChannel(conv({ channel: 'web' }), 'bulk', { otp: true }).channel === null, 'رمز التأكيد لا يفتح الجماعيّ');
+  setWebLinkedAt(new Date(Date.now() - 4 * 24 * H).toISOString());
+  ok(replyOnlyUntil() === 0 && pickChannel(conv({ channel: 'web' }), 'timely').channel === 'web', 'بعد ثلاثة أيّام ⇒ يعود المقيّد بوقت');
+  __setTransportSettingsForTest({ mode: 'web_final', guard: { replyOnlyDays: 0 } });
+  setWebLinkedAt(new Date().toISOString());
+  ok(replyOnlyUntil() === 0, 'أيّام الردود = ٠ ⇒ لا حجب');
+  setWebLinkedAt(null);
+  ok(replyOnlyUntil() === 0, 'غير مربوط ⇒ لا «أيّام ردود» (القفل يتولّاه)');
 
   console.log('— بلا جلسة مهيّأة');
   delete process.env.OPENWA_URL;

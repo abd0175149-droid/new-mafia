@@ -1,8 +1,10 @@
 // ══════════════════════════════════════════════════════
 // 🩺 صحّة جلسة رقم الأعمال — الحالة، الحارس، الويبهوك، الإنذار
 // ══════════════════════════════════════════════════════
-// درسان من WB web: «ready» قد تكون جلسةً متجمّدة ⇒ فحصٌ حقيقيّ (contacts/check على رقمنا) كلّ دقيقتين؛
+// درسان من WB web: «ready» قد تكون جلسةً متجمّدة ⇒ فحصٌ حقيقيّ (contacts/check على رقمنا)؛
 // والإنذار عبر FCM لا واتساب، لأنّ تنبيه واتساب يموت مع العطل نفسه.
+// 🛡️ 2026-12-05: الفحص الحقيقيّ يسأل خوادم واتساب — كان كلّ دقيقتين بالضبط (٧٢٠ مرّة يوميّاً بإيقاع آلةٍ صريح).
+//    صار كلّ ٨–١٣ دقيقة بتوقيتٍ عشوائيّ، ويُعاد بعد ٢–٤ دقائق إن فشل. حالة الجلسة المحلّيّة تبقى كلّ دقيقتين.
 //
 // الأقفال (sending_suspended:web):
 //   • الجلسة غير مربوطة (LOGOUT/UNPAIRED/إعادة ربط)  ⟵ يُرفع تلقائيّاً متى عادت جاهزة وفحصها سليم
@@ -13,7 +15,7 @@ import { sql } from 'drizzle-orm';
 import { getDB } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import * as gw from './openwa.client.js';
-import { webConfigured, setWebReady } from './router.js';
+import { webConfigured, setWebReady, setWebLinkedAt } from './router.js';
 import { suspendSending, resumeSending, channelSuspendedReason } from './locks.js';
 
 const UNLINKED_PREFIX = 'رقم الأعمال غير مربوط';
@@ -64,6 +66,8 @@ export function webSessionAgeDays(): number {
 let timer: NodeJS.Timeout | null = null;
 let lastRestartAt = 0;
 let lastSig = '';
+let nextProbeAt = 0;
+const jitter = (minMin: number, maxMin: number) => (minMin + Math.random() * (maxMin - minMin)) * 60e3;
 
 export function getWebHealth(): WebHealth {
   return { ...state, configured: webConfigured(), locked: channelSuspendedReason('web') };
@@ -78,6 +82,7 @@ export function bulkPausedUntil(): number {
 }
 
 async function persist(): Promise<void> {
+  setWebLinkedAt(state.linkedAt);   // أيّام «الردود فقط» بعد الربط تُحسب منه (الموجِّه)
   const db = getDB(); if (!db) return;
   await db.execute(sql`INSERT INTO wa_runtime_flags (key, value, updated_at) VALUES ('web_session', ${JSON.stringify(getWebHealth())}::jsonb, NOW())
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`).catch(() => {});
@@ -126,15 +131,16 @@ export async function onSessionEvent(event: string, d: any): Promise<void> {
   switch (event) {
     case 'session.status':
       await applyStatus(String(d.status || ''));
-      if (String(d.status).toLowerCase() === 'ready') void tick();
+      if (String(d.status).toLowerCase() === 'ready') void tick(true);
       break;
     case 'session.authenticated':
       await applyStatus('ready', { phone: String(d.phone || '').replace(/\D/g, '') || state.phone, pushName: d.pushName ?? state.pushName });
       pollRetryAt = 0;   // بوّابةٌ أُعيد تشغيلها قد تكون صارت تعرف الأصوات — نسأل من جديد
       void ensureWebhook();
-      void tick();
-      // 📇 ربطٌ جديد ⟵ مزامنةٌ كاملة لسجلّ جهات الخطّ (بعد لحظات ليستقرّ المحرّك)
-      setTimeout(() => { import('./line-roster.js').then(m => m.syncLineContacts({ max: 2000 })).catch(() => {}); }, 20_000);
+      void tick(true);
+      // 📇 مزامنة سجلّ جهات الخطّ — إن لم تجرِ خلال ٢٤ ساعة فقط: المصادقة تتكرّر مع كلّ إعادة تشغيلٍ للبوّابة،
+      //    وكانت كلّ مرّةٍ تقرأ ٢٠٠٠ محادثة وتسأل واتساب عن أرقامها دفعةً واحدة. المعروف مسبقاً لا يُسأل عنه.
+      setTimeout(() => { import('./line-roster.js').then(m => m.syncLineContactsIfStale()).catch(() => {}); }, 20_000 + Math.random() * 40_000);
       break;
     case 'session.disconnected': {
       state.disconnectReason = String(d.reason || '');
@@ -144,6 +150,12 @@ export async function onSessionEvent(event: string, d: any): Promise<void> {
         if (!channelSuspendedReason('web')) suspendSending(`${UNLINKED_PREFIX}: ${state.disconnectReason}`, 'web');
         // فكُّ ربطٍ نهائيّ ⟵ الجهاز التالي جديدٌ عند واتساب: يُصفَّر التسخين ليبدأ من أدنى سقف
         state.linkedAt = null;
+      }
+      // 🛑 واتساب فكّ الربط بنفسه (خروج/حظر) ⟵ نوقف الجلسة في البوّابة بدل إعادة الاتّصال وتوليد رموز ربطٍ بلا نهاية.
+      //    الربط من جديد قرارٌ بشريّ: زرّ «ربط الجلسة» يشغّلها (POST /channels/web/pair). «conflict» ليس فكّ ربط — لا يُوقف.
+      if (/logout|unpaired|banned|tos/i.test(state.disconnectReason)) {
+        console.warn(`🛑 WA web: ${state.disconnectReason} — stopping the gateway session until a manual re-link`);
+        void gw.stop().catch(() => {});
       }
       setWebReady(false);
       break;
@@ -198,8 +210,8 @@ export async function ensureWebhook(): Promise<void> {
   }
 }
 
-// ── الحارس: كلّ دقيقتين ────────────────────────────────
-async function tick(): Promise<void> {
+// ── الحارس: حالة الجلسة كلّ دقيقتين، والفحص الحقيقيّ كلّ ٨–١٣ دقيقة ────────
+async function tick(forceProbe = false): Promise<void> {
   if (!webConfigured()) return;
   try {
     const s = await gw.session();
@@ -214,12 +226,16 @@ async function tick(): Promise<void> {
   }
 
   if (state.linked && state.phone) {
-    const ok = await gw.probe(state.phone);
-    state.lastProbeAt = new Date().toISOString();
-    state.lastProbeOk = ok;
-    state.probeFailStreak = ok ? 0 : state.probeFailStreak + 1;
+    if (forceProbe || Date.now() >= nextProbeAt) {
+      const ok = await gw.probe(state.phone);
+      state.lastProbeAt = new Date().toISOString();
+      state.lastProbeOk = ok;
+      state.probeFailStreak = ok ? 0 : state.probeFailStreak + 1;
+      nextProbeAt = Date.now() + (ok ? jitter(8, 13) : jitter(2, 4));
+    }
   } else {
     state.probeFailStreak = 0;
+    nextProbeAt = 0;
   }
   state.ready = state.linked && state.lastProbeOk !== false;
   setWebReady(state.ready);
@@ -228,8 +244,8 @@ async function tick(): Promise<void> {
   const lock = channelSuspendedReason('web');
   if (state.ready && lock && lock.startsWith(UNLINKED_PREFIX)) await resumeSending('web');
 
-  // جلسة «جاهزة» لا تستجيب ثلاث مرّات ⟵ إعادة تشغيل (مرّة كلّ ٣٠ دقيقة على الأكثر)
-  if (state.probeFailStreak >= 3 && Date.now() - lastRestartAt > 30 * 60e3) {
+  // جلسة «جاهزة» لا تستجيب مرّتين متتاليتين (الثانية بعد ٢–٤ دقائق) ⟵ إعادة تشغيل (مرّة كلّ ٣٠ دقيقة على الأكثر)
+  if (state.probeFailStreak >= 2 && Date.now() - lastRestartAt > 30 * 60e3) {
     lastRestartAt = Date.now();
     console.warn('🔁 WA web session wedged — restarting');
     void gw.restart().catch(() => {});
@@ -239,7 +255,7 @@ async function tick(): Promise<void> {
 }
 
 export async function checkWebNow(): Promise<WebHealth> {
-  await tick();
+  await tick(true);
   return getWebHealth();
 }
 
@@ -254,8 +270,9 @@ export async function startWebHealth(): Promise<void> {
       if (at) state.linkedAt = String(at);
     }
   } catch { /* الجدول قد لا يكون جاهزاً */ }
+  setWebLinkedAt(state.linkedAt);
   await ensureWebhook();
-  await tick().catch(() => {});
+  await tick(true).catch(() => {});
   timer = setInterval(() => {
     void tick().catch(() => {});
     // 📊 أصواتٌ لم تُقبل بعد ⟵ نعيد السؤال بعد مهلة الساعة (بوّابةٌ رُقّيت دون حدث مصادقة)

@@ -138,10 +138,19 @@ export async function syncLineContacts(opts: { max?: number } = {}): Promise<Syn
     const raw = await gw.chats(opts.max ?? 2000);
     const list = (Array.isArray(raw) ? raw : []).filter((c: any) => ['user', 'lid'].includes(jidKind(chatIdOf(c))) && !c.isGroup);
     st.chats = list.length;
+    // 🛡️ معرّفٌ مستعار (@lid) عرفنا رقمه من قبل لا يُسأل عنه واتساب ثانيةً (2026-12-05): كلّ سؤالٍ طلبٌ لخوادمها،
+    //    وكانت كلّ مزامنةٍ تعيد السؤال عن المئات نفسها
+    const known = new Map<string, string>();
+    const db0 = getDB();
+    if (db0) {
+      for (const x of rowsOf(await db0.execute(sql`SELECT wa_id, phone FROM wa_line_contacts WHERE wa_id LIKE '%@lid'`))) known.set(String(x.wa_id), String(x.phone));
+      for (const x of rowsOf(await db0.execute(sql`SELECT web_chat_id AS wa_id, phone FROM wa_conversations WHERE web_chat_id LIKE '%@lid' AND phone NOT LIKE 'lid:%'`))) if (!known.has(String(x.wa_id))) known.set(String(x.wa_id), String(x.phone));
+    }
     for (const c of list) {
       const chatId = chatIdOf(c);
       let local: string | null = null;
       if (jidKind(chatId) === 'user') { local = normalizeAnyPhone(jidUser(chatId))?.local || null; }
+      else if (known.has(chatId)) { local = normalizeAnyPhone(known.get(chatId)!)?.local || null; }
       else {
         const phone = await gw.resolvePhone(chatId);   // متباعدٌ 700ms داخل العميل
         if (phone) { local = normalizeAnyPhone(phone)?.local || null; st.resolved++; }
@@ -163,6 +172,18 @@ export async function syncLineContacts(opts: { max?: number } = {}): Promise<Syn
     syncing = false;
   }
   return syncState();
+}
+
+/** مزامنةٌ فقط إن لم تجرِ خلال ٢٤ ساعة — للإقلاع والمصادقة (تتكرّران مع كلّ نشرٍ وكلّ إعادة تشغيلٍ للبوّابة) */
+export async function syncLineContactsIfStale(maxAgeMs = 24 * 3600e3): Promise<SyncState | null> {
+  const db = getDB(); if (!db) return null;
+  try {
+    const r: any = await db.execute(sql`SELECT value->>'at' AS at, value->>'error' AS err FROM wa_runtime_flags WHERE key = 'line_roster_sync' LIMIT 1`);
+    const x = rowsOf(r)[0];
+    const at = x?.at ? Date.parse(String(x.at)) : NaN;
+    if (Number.isFinite(at) && Date.now() - at < maxAgeMs && !x?.err) return null;
+  } catch { /* بلا علامة ⟵ نزامن */ }
+  return syncLineContacts();
 }
 
 async function saveFlag(): Promise<void> {
@@ -401,7 +422,7 @@ export function startLineRosterSync(): void {
   };
   timer = setInterval(() => { void tick(); }, 10 * 60e3);
   timer.unref?.();
-  // بذرة لأوّل تشغيل بعد الربط: مزامنةٌ خفيفة إن لم يُزامَن اليوم
-  setTimeout(() => { if (isWebReady()) void syncLineContacts().catch(() => {}); }, 90e3);
+  // بذرة لأوّل تشغيل بعد الربط: مزامنةٌ إن لم يُزامَن خلال ٢٤ ساعة (كان التعليق يقول هذا والكود يزامن مع كلّ نشر)
+  setTimeout(() => { if (isWebReady()) void syncLineContactsIfStale().catch(() => {}); }, 90e3);
   console.log('📇 WA line roster scheduler started (daily 04:30 Amman)');
 }

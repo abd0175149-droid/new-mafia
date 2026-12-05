@@ -38,6 +38,10 @@ export interface ContactsConfig {
   nameFormat: 'plain' | 'status' | 'city';
   parts: { join: boolean; place: boolean; play: boolean; loyal: boolean; msg: boolean; noshow: boolean; link: boolean };
   birthday: boolean;
+  /** 🧊 تجميد البطاقات القائمة (قرار المالك 2026-12-05): بطاقةٌ على الهاتف لا تُعاد كتابتها حين تتغيّر ملاحظتها
+   *  (الألعاب، آخر زيارة، آخر رسالة…) — كانت تتبدّل يوميّاً بالمئات، فيعيد الهاتف مزامنتها وواتساب الأعمال على
+   *  الهاتف نفسه يعيد فحص جهاته. الجديد يُضاف، والمحذوف (حذف حساب) يُزال. مطفأ = تحديثٌ كامل كما كان. */
+  freezeExisting: boolean;
 }
 export const DEFAULT_CONTACTS_CONFIG: ContactsConfig = {
   enabled: true, prefix: 'MC',
@@ -45,6 +49,7 @@ export const DEFAULT_CONTACTS_CONFIG: ContactsConfig = {
   includeTestPlayed: true, nameFormat: 'plain',
   parts: { join: true, place: true, play: true, loyal: true, msg: true, noshow: true, link: true },
   birthday: true,
+  freezeExisting: true,
 };
 let cfgCache: { v: ContactsConfig; at: number } | null = null;
 export async function getContactsConfig(): Promise<ContactsConfig> {
@@ -78,6 +83,7 @@ export async function saveContactsConfig(patch: any): Promise<ContactsConfig> {
     nameFormat: ['plain', 'status', 'city'].includes(patch.nameFormat) ? patch.nameFormat : cur.nameFormat,
     parts: Object.fromEntries(Object.keys(cur.parts).map(k => [k, b(patch.parts?.[k], (cur.parts as any)[k])])) as any,
     birthday: b(patch.birthday, cur.birthday),
+    freezeExisting: b(patch.freezeExisting, cur.freezeExisting),
   };
   await db.execute(sql`INSERT INTO contacts_sync_config (key, value, updated_at) VALUES ('contacts', ${JSON.stringify(next)}::jsonb, NOW())
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`);
@@ -275,7 +281,7 @@ export async function refreshCards(force = false): Promise<void> {
         const vcard = buildVCard(c, cfg);
         const etag = crypto.createHash('sha1').update(vcard).digest('hex').slice(0, 24);
         const h = have.get(c.uid);
-        if (h && h.etag === etag && !h.deleted) continue;
+        if (h && !h.deleted && (h.etag === etag || cfg.freezeExisting)) continue;   // 🧊 القائمة لا تُمسّ
         await db.execute(sql`
           INSERT INTO carddav_cards (uid, etag, vcard, source, version, deleted, updated_at)
           VALUES (${c.uid}, ${etag}, ${vcard}, ${c.source}, nextval('carddav_version_seq'), false, NOW())

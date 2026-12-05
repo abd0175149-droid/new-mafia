@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
-  AlertTriangle, Ban, Bot, Check, Cloud, DatabaseBackup, Flame, KeyRound, Loader2, QrCode, RefreshCw, Save, Smartphone, Snowflake, Undo2, X,
+  AlertTriangle, Ban, Bot, Check, Cloud, DatabaseBackup, Flame, KeyRound, Loader2, QrCode, RefreshCw, Save, ShieldCheck, Smartphone, Snowflake, Undo2, X,
 } from 'lucide-react';
 import { swalConfirm, swalToast } from '@/lib/swal';
 import { Badge, Banner, Card, Field, HBar, PageHead, Setting, Skel, Toggle, type Tone } from './wa-ui';
@@ -255,6 +255,37 @@ export default function ChannelsSection({ apiFetch }: { apiFetch: Fetcher }) {
           ))}
         </div>
       </Card>
+
+      {/* ── 🛡️ حماية الرقم (قرار المالك 2026-12-05، بعد التقييد والمراجعة) ── */}
+      {draft.guard && (
+        <Card title="حماية رقم الأعمال">
+          <div className="stack">
+            {ob?.guard?.replyOnlyUntil && (
+              <Banner tone="warn" icon={<ShieldCheck aria-hidden="true" />}>
+                رُبط الرقم حديثاً: الردود فقط حتّى {new Date(ob.guard.replyOnlyUntil).toLocaleString('ar-JO-u-nu-latn', { timeZone: 'Asia/Amman' })} — التذكيرات والفواتير تُتخطّى أو تخرج من رقم ميتا إن كانت نافذته مفتوحة.
+              </Banner>
+            )}
+            <Setting title="الرسائل الجماعيّة من رقم الأعمال"
+              hint="مطفأ = لا بثّ ولا فئات (التحليلات والمستكشف) ولا متابعة ولا استبيان ولا عروض من رقم الأعمال أبداً. الترويج من قناة واتساب أو قوالب ميتا. الردود والتذكيرات ورسائل الحجز والفواتير تبقى.">
+              <Toggle on={!!draft.guard.webBulk} onChange={v => set('guard.webBulk', v)} label="الرسائل الجماعيّة من رقم الأعمال" />
+            </Setting>
+            <div style={SUB}>ساعات غير الردود (التذكيرات ورسائل الحجز والفواتير)</div>
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+              <Field label="من" htmlFor="ch-guard-from">
+                <input id="ch-guard-from" type="time" value={draft.guard.serviceFrom} onChange={e => set('guard.serviceFrom', e.target.value)} className="wa-input" dir="ltr" />
+              </Field>
+              <Field label="إلى" htmlFor="ch-guard-to">
+                <input id="ch-guard-to" type="time" value={draft.guard.serviceTo} onChange={e => set('guard.serviceTo', e.target.value)} className="wa-input" dir="ltr" />
+              </Field>
+              {fnum('ch-guard-replyonly', 'أيّام الردود فقط بعد كلّ ربط', 'guard.replyOnlyDays', draft.guard.replyOnlyDays, 0)}
+            </div>
+            <p className="muted" style={{ ...SMALL, margin: 0 }}>
+              ما يأتي بعد نهاية الساعات ينتظر الصباح (تذكير لعبةٍ فات موعدها لا يُرسل). رمز تأكيد الرقم يخرج في أيّ وقت.
+              {' '}الآن: {ob?.guard ? (ob.guard.serviceOpen ? 'داخل الساعات' : 'خارج الساعات — غير الردود ينتظر') : '—'}
+            </p>
+          </div>
+        </Card>
+      )}
 
       {/* ── الطابور والسقوف ── */}
       <Card title="طابور رقم الأعمال">

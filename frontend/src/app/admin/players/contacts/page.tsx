@@ -174,6 +174,12 @@ export default function ContactsSyncPage() {
           <h2 className="text-sm font-bold text-white">ما يظهر على الهاتف</h2>
           <label className="flex items-center gap-2 text-xs text-gray-300"><input type="checkbox" checked={cfg.enabled} onChange={e => setCfg({ ...cfg, enabled: e.target.checked })} /> المزامنة مفعّلة <span className="text-gray-500">(إطفاؤها يفرغ الدفتر على كلّ الهواتف)</span></label>
         </div>
+        <label className="flex items-start gap-2 text-xs text-gray-200 mt-2 bg-gray-950/60 border border-gray-800 rounded-lg px-3 py-2">
+          <input type="checkbox" className="mt-0.5" checked={cfg.freezeExisting !== false} onChange={e => setCfg({ ...cfg, freezeExisting: e.target.checked })} />
+          <span>🧊 جمّد البطاقات الموجودة: يُضاف الرقم الجديد فقط، ولا تُعاد كتابة بطاقةٍ على الهاتف حين تتغيّر ملاحظتها
+            <span className="block text-gray-500 mt-0.5">تبديل مئات البطاقات يوميّاً يجعل الهاتف يعيد مزامنتها، وواتساب الأعمال على الهاتف نفسه يعيد فحص جهاته. أطفئه مؤقّتاً واحفظ لتحديث كلّ البطاقات مرّةً واحدة (مثلاً بعد تغيير صيغة الاسم).</span>
+          </span>
+        </label>
         <div className="grid md:grid-cols-3 gap-4 mt-3 text-xs">
           <div className="flex flex-col gap-1.5">
             <b className="text-gray-400 text-[11px]">من</b>

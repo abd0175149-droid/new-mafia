@@ -24,7 +24,7 @@ import {
   suspendSending as _suspend, resumeSending as _resume, loadSendingSuspension as _load,
   sendingSuspendedReason as _reason,
 } from './wa-transport/locks.js';
-import { pickChannel, cloudWindowOpen, webConfigured, isWebReady } from './wa-transport/router.js';
+import { pickChannel, cloudWindowOpen, webConfigured, isWebReady, webLaneBlockedReason } from './wa-transport/router.js';
 import { transportSettings } from './wa-transport/settings.js';
 import type { Channel, Lane } from './wa-transport/types.js';
 export { isUnreachable } from './wa-transport/types.js';
@@ -183,7 +183,7 @@ export function isFreeWindowOpen(conv: any, lane: Lane = 'reply'): boolean {
   if (conv && conv.id !== undefined && conv.waPhone !== undefined) return pickChannel(conv, lane).channel !== null;
   // صفٌّ جزئيّ ({lastInboundAt}): نافذة ميتا كما كانت، أو رقم الأعمال إن كان الوضع يرسل منه
   if (cloudWindowOpen(conv || {})) return true;
-  return webConfigured() && transportSettings().mode !== 'cloud_only';
+  return webConfigured() && transportSettings().mode !== 'cloud_only' && !webLaneBlockedReason(lane);
 }
 
 // ══════════════════════════════════════════════════════
@@ -896,11 +896,15 @@ export async function sendMessage(input: SendMessageInput) {
   // ميتا: لا نراسل إلا مَن راسلنا خلال ٢٤ ساعة — قيدٌ تفرضه ميتا وشرطٌ في طبقة الإرسال.
   // رقم الأعمال (الجلسة): لا قيد ولا شرط (قرار المالك) — الضبط بالطابور وسقوفه.
   const lane = laneFor(input);
+  const otp = !!input.meta?.phoneOtp;
+  // 🛡️ حماية الرقم تسري على الإجبار أيضاً: «رقم الأعمال حصراً» لا يتجاوز منع الجماعيّ ولا أيّام الردود فقط
+  const forcedWebBlock = input.forceChannel === 'web' ? webLaneBlockedReason(lane, { otp }) : null;
   const pick: ReturnType<typeof pickChannel> = input.forceChannel === 'web'
-    ? (isWebReady() ? { channel: 'web' } : { channel: null, code: 'CHANNEL_UNAVAILABLE', reason: 'رقم الأعمال غير متّصل الآن' })
+    ? (forcedWebBlock ? { channel: null, code: 'CHANNEL_UNAVAILABLE', reason: forcedWebBlock }
+      : isWebReady() ? { channel: 'web' } : { channel: null, code: 'CHANNEL_UNAVAILABLE', reason: 'رقم الأعمال غير متّصل الآن' })
     : input.forceChannel === 'cloud'
       ? (cloudConfigured() && cloudWindowOpen(conv, 10 * 60e3) ? { channel: 'cloud' } : { channel: null, code: 'WINDOW_EXPIRED', reason: 'نافذة ميتا مغلقة مع هذا الرقم' })
-      : pickChannel(conv, lane);
+      : pickChannel(conv, lane, { otp });
   if (!pick.channel) throw codeErr(pick.code || 'WINDOW_EXPIRED', pick.reason || 'لا قناة متاحة');
   const channel: Channel = pick.channel;
 

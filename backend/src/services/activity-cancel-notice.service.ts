@@ -191,8 +191,9 @@ async function sendQueued(activityId: number, act: { name: string; date: Date },
     const text = renderCancelText(tpl, { name: b.name, activity: act.name, when: whenAr(act.date) });
     try {
       const cid = b.reach?.conversationId;
-      // جماعيّ بأولويّةٍ تسبق البثّ في طابور رقم الأعمال؛ بلا محادثة ⟵ برقمه (تُفتح محادثته)
-      const r: any = await sendMessage({ ...(cid ? { conversationId: cid } : { phone: b.phone }), text, source: 'system', lane: 'bulk', priority: 2, meta: { cancelNotice: activityId } });
+      // خدميّ لا ترويجيّ: مسار المقيّد بوقت (كان جماعيّاً — والجماعيّ من رقم الأعمال موقوف منذ 2026-12-05).
+      // بلا محادثة ⟵ برقمه (تُفتح محادثته)
+      const r: any = await sendMessage({ ...(cid ? { conversationId: cid } : { phone: b.phone }), text, source: 'system', lane: 'timely', priority: 2, meta: { cancelNotice: activityId } });
       viaWeb = r?.message?.channel === 'web';
       await db.execute(sql`UPDATE activity_cancel_recipients SET outcome = 'sent', wa_message_id = ${r?.message?.id ?? null}, sent_at = NOW(), error = NULL
         WHERE activity_id = ${activityId} AND phone = ${b.phone}`);

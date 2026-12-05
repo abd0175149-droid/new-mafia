@@ -15,8 +15,9 @@ export const CHANNELS: Channel[] = ['cloud', 'web'];
  *   reply  : ردّ على وارد (البوت، الموظّف، النظام)
  *   timely : مقيّد بوقت (تذكير، مقعد متحرّر، تنبيه أدمن، رسالة حجز)
  *   bulk   : جماعيّ (بثّ، متابعة، استبيان، عروض، فئات التحليلات)
- *   invoice: فواتير المنيو وأختام التحصيل وتحويل الحوالات للمكان (2026-10-30) — **بلا أيّ قيد**
- *            بقرار المالك: لا سقف ولا ساعات ولا فاصل، ولا تُحسب مع أيّ مسارٍ آخر
+ *   invoice: فواتير المنيو وأختام التحصيل وتحويل الحوالات للمكان (2026-10-30) — بلا سقفٍ ولا فاصل،
+ *            ولا تُحسب مع أيّ مسارٍ آخر. ⚠️ منذ 2026-12-05 تخضع لساعات الخدمة (guard) كالمقيّد بوقت —
+ *            ما بعد ٠٠:١٥ ينتظر الصباح — إلّا رمز تأكيد الرقم (phoneOtp)
  */
 export type Lane = 'reply' | 'timely' | 'bulk' | 'invoice';
 
@@ -57,6 +58,12 @@ export interface TransportSettings {
   /** 📊 خيارات الدون على رقم الأعمال: استفتاءٌ يُضغط (المعتمد 2026-11-21) أو قائمةٌ مرقّمة.
    *  الاستفتاء يُرسل فقط حين تقبل البوّابة الاشتراك في الأصوات — وإلّا أرقام (خطّة التوحيد م١ج). */
   menus: 'poll' | 'numbers';
+  /** 🛡️ حماية رقم الأعمال بعد مراجعة واتساب (قرار المالك 2026-12-05):
+   *  webBulk        — الجماعيّ من رقم الأعمال (بثّ، فئات، متابعة، استبيان، عروض). مطفأ = لا يخرج منه جماعيٌّ أبداً؛
+   *                   الترويج من قناة واتساب أو قوالب ميتا.
+   *  serviceFrom/To — ساعات غير الردود (المقيّد بوقت والفواتير). ما يأتي بعدها ينتظر الصباح؛ تعبر منتصف الليل (٠٩:٠٠–٠٠:١٥).
+   *  replyOnlyDays  — بعد كلّ ربطٍ جديد: أيّامٌ لا يخرج فيها من الرقم إلّا الردود (رمز تأكيد الرقم مستثنى). */
+  guard: { webBulk: boolean; serviceFrom: string; serviceTo: string; replyOnlyDays: number };
 }
 
 /** فلتر القرب من خطّ الأعمال — مشترَكٌ عبر كلّ الصفحات */
@@ -69,7 +76,7 @@ export const DEFAULT_TRANSPORT_SETTINGS: TransportSettings = {
   webBot: false,
   webBotKnown: false,
   // سقوفٌ متحفّظة بعد تقييد 2026-10-20: ٤٥–١٢٠ث بدل ١٥–٤٥، وسقفٌ بالساعة، وساعاتٌ أضيق
-  bulk: { dailyCap: 150, hourlyCap: 20, gapMinSec: 45, gapMaxSec: 120, from: '10:00', to: '22:00' },
+  bulk: { dailyCap: 150, hourlyCap: 20, gapMinSec: 45, gapMaxSec: 120, from: '11:00', to: '21:00' },
   timely: { gapMinSec: 5, gapMaxSec: 15, serviceDailyCap: 120, confirmDailyCap: 300 },
   cold: { dailyCap: 20, gapMinSec: 120, gapMaxSec: 300 },
   warmup: { enabled: true, schedule: [20, 30, 40, 60, 90, 120, 160, 200, 250], coldSchedule: [10, 15, 20, 25, 30, 40, 50], warmExempt: false },
@@ -79,6 +86,7 @@ export const DEFAULT_TRANSPORT_SETTINGS: TransportSettings = {
   followupMaxAgeHours: 48,
   lineDefault: 'all',   // يُبدَّل إلى warm من «القنوات» للفترة الحسّاسة
   menus: 'poll',
+  guard: { webBulk: false, serviceFrom: '09:00', serviceTo: '00:15', replyOnlyDays: 3 },
 };
 
 /** محتوى رسالة صادرة — نفس حقول SendMessageInput */

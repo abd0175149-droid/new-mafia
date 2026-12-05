@@ -9,9 +9,9 @@
 // (١) **الصمت هو المُشغِّل، لا الوقت.** المتابعة تنطلق بعد سكوتٍ متّصل لا بعد
 //     مدّةٍ من أوّل رسالة — فمن ما زال يكتب لا يُقاطَع أبداً.
 //
-// (٢) **متابعتان على الأكثر، ثمّ صمتٌ نهائيّ.** كلّ رسالةٍ لم يطلبها الزبون خطرٌ
-//     على تقييم الرقم: البلاغات هي ما يُهبطه، لا عدد الرسائل. من لم يردّ على
-//     اثنتين لن يردّ على ثالثة — وسيُبلّغ عنها.
+// (٢) **متابعةٌ واحدة افتراضاً (قرار المالك 2026-12-05 بعد التقييد)، ثمّ صمتٌ نهائيّ.**
+//     كلّ رسالةٍ لم يطلبها الزبون خطرٌ على تقييم الرقم: البلاغات هي ما يُهبطه. الثانية
+//     ممكنةٌ من الإعدادات (secondAfterHours > 0) لكنّها مطفأة.
 //
 // (٣) **الحالة في القاعدة لا في الذاكرة.** ماسحٌ كلّ ٦٠ ثانية يقرأ الصفوف،
 //     فإعادةُ التشغيل لا تُضيّع متابعةً ولا تُرسلها مرّتين.
@@ -21,7 +21,7 @@ import { sql } from 'drizzle-orm';
 import { getDB } from '../config/db.js';
 import { env } from '../config/env.js';
 import { notTestActivitySql } from './test-location.util.js';
-import { reachableSql, webConfigured } from './wa-transport/router.js';
+import { reachableSql, webConfigured, webLaneBlockedReason } from './wa-transport/router.js';
 import { transportSettings } from './wa-transport/settings.js';
 
 export interface FollowupConfig {
@@ -46,7 +46,7 @@ export interface FollowupConfig {
 export const DEFAULT_FOLLOWUP: FollowupConfig = {
   enabled: false,                 // يُنشر مطفأً — التفعيل قرارٌ واعٍ من الشاشة
   firstAfterMinutes: 10,
-  secondAfterHours: 12,
+  secondAfterHours: 0,            // متابعةٌ واحدة فقط (2026-12-05)
   maxSilenceHours: 6,
   quietFromHour: 23,
   quietToHour: 9,
@@ -139,15 +139,15 @@ export async function noteInboundForFollowup(convId: number, text: string): Prom
 // الماسح
 // ══════════════════════════════════════════════════════
 
-let sentToday = { day: '', n: 0 };
-function bumpDaily(): number {
-  const day = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
-  if (sentToday.day !== day) sentToday = { day, n: 0 };
-  return ++sentToday.n;
-}
-function dailyCount(): number {
-  const day = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
-  return sentToday.day === day ? sentToday.n : 0;
+/** متابعات اليوم (بتوقيت عمّان) — من القاعدة لا من الذاكرة: كان العدّاد يُصفَّر مع كلّ نشرٍ أو إعادة تشغيل
+ *  فيُسمح بسقف اليوم من جديد. يُعدّ آخر دورٍ حُجز اليوم (الفاشل يُعاد صفّه فلا يُحسب في الأولى). */
+async function dailyCount(): Promise<number> {
+  const db = getDB(); if (!db) return 0;
+  const jo = new Date(Date.now() + 3 * 3600e3);
+  const dayStart = new Date(Date.UTC(jo.getUTCFullYear(), jo.getUTCMonth(), jo.getUTCDate()) - 3 * 3600e3).toISOString();
+  const r = await db.execute(sql`SELECT COUNT(*)::int AS n FROM wa_conversations
+    WHERE COALESCE(followup_stage,0) >= 1 AND followup_last_at >= ${dayStart}::timestamptz`);
+  return Number(rowsOf(r)[0]?.n || 0);
 }
 
 export async function followupTick(): Promise<void> {
@@ -156,7 +156,10 @@ export async function followupTick(): Promise<void> {
   const cfg = await getFollowupConfig();
   if (!cfg.enabled) return;
   if (inQuietHours(cfg)) return;
-  if (cfg.maxPerDay > 0 && dailyCount() >= cfg.maxPerDay) return;
+  // 🛡️ المتابعة جماعيّة (يبادر بها النادي): الجماعيّ من رقم الأعمال موقوف ⟵ لا متابعات، ولا تُعلَّم المحادثات «متوقّفة»
+  if (transportSettings().mode === 'web_final' && webLaneBlockedReason('bulk')) return;
+  let today = cfg.maxPerDay > 0 ? await dailyCount() : 0;
+  if (cfg.maxPerDay > 0 && today >= cfg.maxPerDay) return;
 
   // الإرسال مقفل (إجراء ميتا أو مراقب الصحّة) ⟵ لا متابعات
   try {
@@ -212,7 +215,7 @@ export async function followupTick(): Promise<void> {
 
   const { runFollowUp } = await import('./whatsapp-bot.service.js');
   for (const row of rows) {
-    if (cfg.maxPerDay > 0 && dailyCount() >= cfg.maxPerDay) break;
+    if (cfg.maxPerDay > 0 && today >= cfg.maxPerDay) break;
     const stage = (Number(row.stage) === 0 ? 1 : 2) as 1 | 2;
 
     // 🔒 حجزُ الدور قبل الإرسال: تحديثٌ مشروط يمنع تكرار المتابعة لو تأخّر النداء
@@ -228,7 +231,7 @@ export async function followupTick(): Promise<void> {
     try {
       const out = await runFollowUp(Number(row.id), stage, instruction);
       if (out.sent) {
-        bumpDaily();
+        today++;
         console.log(`⏱️ WA follow-up #${stage} → conv ${row.id}`);
       } else {
         // لم تُرسل (نافذة/إيقاف/خلل): أعِد الحالة كما كانت ليُعاد النظر لاحقاً،
@@ -288,6 +291,6 @@ export async function getFollowupStats(days = 7): Promise<any> {
     ...(rowsOf(r)[0] || {}),
     replied: Number(rowsOf(rep)[0]?.replied || 0),
     booked: Number(rowsOf(bk)[0]?.booked || 0),
-    today: dailyCount(),
+    today: await dailyCount(),
   };
 }

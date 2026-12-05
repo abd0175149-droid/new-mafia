@@ -19,7 +19,7 @@ import { getDB } from '../config/db.js';
 import { env } from '../config/env.js';
 import { waBroadcasts, waMessageTemplates } from '../schemas/admin.schema.js';
 import { sendMessage, sendingSuspendedReason, uploadWaMedia, WA_CAPTION_MAX, isUnreachable } from './whatsapp-inbox.service.js';
-import { pickChannel, reachableSql, isWebReady } from './wa-transport/router.js';
+import { pickChannel, reachableSql, isWebReady, webLaneBlockedReason } from './wa-transport/router.js';
 import { transportSettings } from './wa-transport/settings.js';
 import type { Channel, LineFilter } from './wa-transport/types.js';
 import { lineFilterSql, lineSinceSql } from './wa-transport/line-roster.js';
@@ -188,11 +188,18 @@ export async function broadcastTestRecipients(): Promise<Array<{ staff: string; 
   return rowsOf(r).map((x: any) => ({ staff: x.username, name: x.name || x.username, phone: String(x.phone), rank: x.rank_tier ? (RANK_AR[x.rank_tier] || '') : '' })) as any;
 }
 
+/** 🛡️ البثّ يخرج من رقم الأعمال وحده في الوضع النهائيّ — والجماعيّ منه موقوف لحماية الرقم (قرار المالك 2026-12-05) */
+function bulkGuardReason(): string | null {
+  return transportSettings().mode === 'web_final' ? webLaneBlockedReason('bulk') : null;
+}
+
 export async function testBroadcast(input: ContentInput & { createdBy: string }): Promise<{ ok: boolean; error?: string; key?: string; at?: number; sentTo?: Array<{ name: string; phone: string; ok: boolean; error?: string }> }> {
   const db = getDB(); if (!db) return { ok: false, error: 'DB unavailable' };
   if (input.activityId && await isTestActivity(db, input.activityId)) return { ok: false, error: 'فعاليّة في موقع اختبار — لا بثّ عنها' };
   const prep = await prepareContent(db, input);
   if ('error' in prep) return { ok: false, error: prep.error };
+  // 🛡️ البثّ من رقم الأعمال موقوف (حماية الرقم 2026-12-05) ⟵ لا اختبار لبثٍّ لن يُعتمد
+  const guard = bulkGuardReason(); if (guard) return { ok: false, error: guard };
   if (!isWebReady()) return { ok: false, error: 'رقم الأعمال غير متّصل الآن — الاختبار يخرج منه' };
   const admins: any[] = await broadcastTestRecipients();
   if (!admins.length) return { ok: false, error: 'لا أرقام إداريّين: اربط حساب الأدمن بملفّ لاعبه (رقمه)' };
@@ -328,6 +335,7 @@ export async function startBroadcast(input: AudienceQuery & { body: string; crea
   if ('error' in prep) return { ok: false, error: prep.error };
   const { body, imgRel, vidRel, mediaRel, activityName, venueName, whenText, placeText } = prep;
   const blocked = sendingSuspendedReason(); if (blocked) return { ok: false, error: `الإرسال مقفل: ${blocked}` };
+  const guard = bulkGuardReason(); if (guard) return { ok: false, code: 'WEB_BULK_OFF', error: guard };
   if (running) return { ok: false, error: 'هناك بثّ جارٍ الآن' };
   // (حظر الـ12 ساعة بين البثوث أُلغي بقرار المالك 2026-09-20. الحماية من التكرار صارت بيده: خيار «استثنِ من وصلهم بثّ سابق».)
   // 🧪 الاختبار إلزاميّ قبل الاعتماد (قرار المالك 2026-10-24): هذا المحتوى نفسه وصل أرقامَ الإداريّين من
