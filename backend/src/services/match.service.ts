@@ -14,7 +14,7 @@ import { getProgressionConfig, DEFAULT_CONFIG } from '../routes/progression-sett
 import type { GameState } from '../game/state.js';
 import { neutralWinnerSeats, didPlayerWin } from '../game/win-attribution.js';
 import { assassinStateFor, allAssassinStates, assassinSeatsOf } from '../game/assassin-engine.js';
-import { abilityPointsFor, judgeDeal } from '../game/ability-judge.js';
+import { abilityPointsFor, judgeDeal, dealIsRight } from '../game/ability-judge.js';
 import { prophecySkillsFor, scrollMarksFor, prophecyLedgerLine } from '../game/prophecy-skills.js';
 
 // 🧪 هل الغرفة في موقع اختبار؟ — من مكان فعاليّتها، أو من مكانها الصريح (غرفة «بدون نشاط» بمكان)
@@ -293,7 +293,10 @@ export async function finalizeMatch(state: GameState): Promise<void> {
         eliminatedDuring: elimEntry ? (elimEntry.eliminatedBy === 'NIGHT_KILL' || elimEntry.eliminatedBy === 'SNIPER' ? 'NIGHT' : 'DAY') : null,
         roundsSurvived,
         dealInitiated: p.role === 'ASSASSIN' ? false : !!dealOutcome,
-        dealSuccess: dealOutcome ? dealVerdicts[0] === 'SUCCESS' : null,
+        // صحّةُ الصفقة المعروضة (حقيقةُ هدفها) لا نقاطُها — صفقةُ المستقلّ على مافيا صحيحةٌ بلا نقاط
+        dealSuccess: dealOutcome ? dealIsRight({
+          initiatorRole: playerDeals[0].initiatorRole ?? p.role, targetRole: playerDeals[0].targetRole, targetWon: seatWon(playerDeals[0].targetPhysicalId),
+        }) : null,
         confrontationInitiated: myConfrontations.length > 0,
         confrontationOutcome,
         pulseWins,

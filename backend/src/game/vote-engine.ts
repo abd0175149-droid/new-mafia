@@ -6,7 +6,7 @@
 import { type GameState, type Candidate, CandidateType, getAlivePlayers, type PlayerCandidate } from './state.js';
 import { getGameState, setGameState } from '../config/redis.js';
 import { checkWinCondition, WinResult } from './win-checker.js';
-import { isMafiaRole, isNeutralRole, teamOfRole } from './roles.js';
+import { isMafiaRole, teamOfRole } from './roles.js';
 import { stampConfrontationOutcome } from './confrontation-engine.js';
 import { checkPolicewomanTrigger } from './night-resolver.js';
 import { armAshCurse } from './phoenix-engine.js';
@@ -404,8 +404,10 @@ export async function resolveVoting(roomId: string): Promise<VoteResolution> {
       // إذا قام مافيا بعمل ديل على مافيا، فهو يعتبر ديل فاشل (لأنه أضر بفريقه) ولن يحصل على نقاط.
       // ⚖️ قرار المالك 2026-12-06: صفقةُ مواطنٍ على محايد ناجحة (السفّاح دائماً، والمهرّج والقارئة
       //    ما لم يفوزا بها — يُحسم ذلك عند الختم في ability-judge.judgeDeal، وهنا تقديرٌ للعرض).
-      const initiatorIsNeutral = !!initiator?.role && isNeutralRole(initiator.role as string);
-      const isSuccessfulDeal = !initiatorIsMafia && !initiatorIsNeutral && (targetIsMafia || teamOfRole(target.role) === 'NEUTRAL');
+      // 🟢 هذا العَلَمُ «صحّةُ الصفقة» (حقيقةُ هدفها) لا نقاطُها: صفقةُ المستقلّ على مافيا صحيحة
+      //    وإن لم تُكسبه نقاطاً (judgeDeal ⇒ NONE). كان يُعلَّم فاشلةً فيظهر للاعب «الهدف كان
+      //    مواطناً» وهدفُه حرباية (مباراة 998، 2026-12-06).
+      const isSuccessfulDeal = !initiatorIsMafia && (targetIsMafia || teamOfRole(target.role) === 'NEUTRAL');
       deal = { initiatorPhysicalId: winner.initiatorPhysicalId!, targetPhysicalId: winner.targetPhysicalId, success: isSuccessfulDeal };
 
       // ── تتبع نتيجة الاتفاقية ──

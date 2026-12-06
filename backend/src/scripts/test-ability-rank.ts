@@ -21,7 +21,7 @@ import { primeTestDefs } from './_game-fixtures.js';
 import { resolveNightDynamic, actionKey } from '../game/dynamic-night-resolver.js';
 import { initAssassinStates } from '../game/assassin-engine.js';
 import {
-  judgeNight, abilityPointsFor, judgeDeal, DEFAULT_ABILITY_RULES, abilityLineKey, recordAbility, ABILITY_RULE_DEFS,
+  judgeNight, abilityPointsFor, judgeDeal, dealIsRight, DEFAULT_ABILITY_RULES, abilityLineKey, recordAbility, ABILITY_RULE_DEFS,
 } from '../game/ability-judge.js';
 import { applyKafala, initGuarantorState, openKafalaWindow } from '../game/guarantor-engine.js';
 import { computeMatchReward, computeMatchBreakdown } from '../services/progression.service.js';
@@ -229,6 +229,15 @@ async function main() {
     check('مافيا على مافيا ⇒ غدر', judgeDeal({ initiatorRole: 'SILENCER', targetRole: 'GODFATHER', targetWon: false }) === 'MAFIA_ON_MAFIA');
     check('مافيا على مواطن ⇒ لا شيء (ليس غدراً)', judgeDeal({ initiatorRole: 'SILENCER', targetRole: 'CITIZEN', targetWon: false }) === 'NONE');
     check('محايد يعقد صفقة ⇒ لا شيء', judgeDeal({ initiatorRole: 'JESTER', targetRole: 'GODFATHER', targetWon: false }) === 'NONE');
+    // 🟢 صحّة الصفقة المعروضة ≠ نقاطها (مباراة 998: قارئة الفنجان على الحرباية ظهرت «فاشلة — الهدف مواطن»)
+    check('مستقلّة على حرباية ⇒ صحيحة (بلا نقاط)', dealIsRight({ initiatorRole: 'CUP_READER', targetRole: 'CHAMELEON', targetWon: false }) === true
+      && judgeDeal({ initiatorRole: 'CUP_READER', targetRole: 'CHAMELEON', targetWon: false }) === 'NONE');
+    check('مهرّج على سفّاح ⇒ صحيحة', dealIsRight({ initiatorRole: 'JESTER', targetRole: 'ASSASSIN', targetWon: false }) === true);
+    check('مستقلّ على مواطن ⇒ خاطئة', dealIsRight({ initiatorRole: 'ASSASSIN', targetRole: 'DOCTOR', targetWon: false }) === false);
+    check('مواطن على مهرّجٍ فاز ⇒ خاطئة', dealIsRight({ initiatorRole: 'CITIZEN', targetRole: 'JESTER', targetWon: true }) === false);
+    check('مواطن على مافيا ⇒ صحيحة', dealIsRight({ initiatorRole: 'DOCTOR', targetRole: 'GODFATHER', targetWon: false }) === true);
+    check('مافيا على مافيا ⇒ لا تُعرض صحيحة', dealIsRight({ initiatorRole: 'SILENCER', targetRole: 'GODFATHER', targetWon: false }) === false);
+    check('مافيا على مواطن ⇒ لا تُعرض صحيحة', dealIsRight({ initiatorRole: 'SILENCER', targetRole: 'CITIZEN', targetWon: false }) === false);
   }
 
   section('10) النقاط — المجموع = البنود، والقيم من الإعدادات');

@@ -289,3 +289,13 @@ export function judgeDeal(p: { initiatorRole: string | null | undefined; targetR
   }
   return 'FAILED';
 }
+
+/**
+ * هل كانت الصفقة **صحيحة** — ما يُعرض للاعب في سجلّ مبارياته (deal_success) — وهو غيرُ نقاطها:
+ *  • المستقلّ: صحيحةٌ بمعيار المدينة (على مافيا/سفّاح، أو مهرّجٍ/قارئةٍ لم يفوزا) ولا نقاط له (NONE).
+ *  • المواطن: كحكمه تماماً. • المافيا: لا تُعرض صحيحةً أبداً (غدرٌ أو لا شيء).
+ */
+export function dealIsRight(p: { initiatorRole: string | null | undefined; targetRole: string | null | undefined; targetWon: boolean }): boolean {
+  if (neutral(p.initiatorRole)) return judgeDeal({ initiatorRole: Role.CITIZEN, targetRole: p.targetRole, targetWon: p.targetWon }) === 'SUCCESS';
+  return judgeDeal(p) === 'SUCCESS';
+}
