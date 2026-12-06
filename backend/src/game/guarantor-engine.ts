@@ -23,6 +23,7 @@
 
 import type { GameState } from './state.js';
 import { Role, teamOfRole } from './roles.js';
+import { recordAbility } from './ability-judge.js';
 
 export interface KafalaWinner { type: 'PLAYER' | 'DEAL'; targetPhysicalId: number; id?: string; kind?: string; initiatorPhysicalId?: number | null }
 
@@ -103,6 +104,11 @@ export function applyKafala(state: GameState): { ok: true; outcome: 'SAVED' | 'F
     viaDeal: winner.type === 'DEAL', dealCancelled: outcome === 'SAVED' && winner.type === 'DEAL',
   };
   if (outcome === 'FAILED') g.pendingDeath = { targetPhysicalId: t.physicalId, round: state.round || 1 };
+  // ⚖️ قرار المالك 2026-12-06: كفالةٌ أنقذت مواطناً = قدرةٌ صحيحة (كاملة)، والفاشلة بلا أثر (يكفيه موتُه)
+  recordAbility(state, {
+    physicalId: g.guarantorPhysicalId, role: Role.GUARANTOR, ability: 'GUARANTEE',
+    grade: outcome === 'SAVED' ? 'FULL' : 'MISS', targetPhysicalId: t.physicalId, targetRole: t.role || null, round: state.round || 1,
+  });
   return { ok: true, outcome, winner };
 }
 

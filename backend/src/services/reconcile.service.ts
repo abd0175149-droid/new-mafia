@@ -328,46 +328,58 @@ export async function reconcileSeasonProgression(
   // المعرّفات المراد كتابتها: المستهدفون فقط (لكل لعبة) أو كل المحسوبين (مصالحة كاملة)
   const idsToWrite: number[] = onlyPlayerIds ? [...onlyPlayerIds] : [...playerIdsComputed];
 
-  // ── (أ) player_season_stats — صفٌّ لكلّ (لاعب، موسم، مدينة) ──
-  if (onlyPlayerIds) {
-    // مستهدفة: تصفير صفوف هؤلاء اللاعبين في الموسم (مدنٌ لم يبقَ لها مباريات تعود صفراً) ثمّ كتابة المحسوب
-    await db.update(playerSeasonStats).set({ ...ZERO, updatedAt: new Date() } as any)
-      .where(and(eq(playerSeasonStats.seasonId, targetSeasonId), inArray(playerSeasonStats.playerId, idsToWrite)));
-  } else {
-    // كاملة: تصفير كلّ صفوف الموسم ثمّ كتابة المحسوب (الحارس أعلاه يضمن أنّ هناك ما يُكتب)
-    await db.update(playerSeasonStats).set({ ...ZERO, updatedAt: new Date() } as any)
-      .where(eq(playerSeasonStats.seasonId, targetSeasonId));
-  }
-  let written = 0;
-  for (const acc of accs.values()) {
-    if (onlyPlayerIds && !onlyPlayerIds.has(acc.playerId)) continue;
-    const set = setFor(acc);
-    await db.insert(playerSeasonStats)
-      .values({ playerId: acc.playerId, seasonId: targetSeasonId, cityId: acc.cityId } as any)
-      .onConflictDoNothing();
-    await db.update(playerSeasonStats).set({ ...set, updatedAt: new Date() } as any).where(and(
-      eq(playerSeasonStats.playerId, acc.playerId),
-      eq(playerSeasonStats.seasonId, targetSeasonId),
-      acc.cityId == null ? sql`${playerSeasonStats.cityId} IS NULL` : eq(playerSeasonStats.cityId, acc.cityId),
-    ));
-    written++;
-  }
-  log(`✅ player_season_stats ${onlyPlayerIds ? 'targeted-reconciled' : 'rebuilt'} for season #${targetSeasonId} — ${written} (player,city) rows.`);
-
-  // ── (ب) players.* — مرآةُ (الموسم العادي النشط، المدينة الأساسيّة) ──
+  // 🏠 المدنُ الأساسيّة قبل المعاملة: استنتاجُها قد يكتب على players، والمعاملةُ تقفل صفوفَ players —
+  //    فلو استُدعي داخلها لانتظر كلٌّ منهما الآخر. يُحسب هنا ثمّ تُكتب المرآةُ من الذاكرة.
+  const homes = new Map<number, number | null>();
   if (isActiveRegular) {
-    if (!onlyPlayerIds) {
-      // المصالحة الكاملة تصفّر الجميع أولاً؛ المستهدفة تكتب اللاعبين المعنيين بقيَم مطلقة بلا تصفير
-      await db.update(players).set({ ...ZERO } as any);
-    }
-    const { syncPlayerMirror } = await import('./season.service.js');
-    for (const pid of idsToWrite) {
-      await syncPlayerMirror(pid, targetSeasonId).catch((e: any) => log(`⚠️ mirror #${pid}: ${e?.message || e}`));
-    }
-    log(`✅ players.* mirror ${onlyPlayerIds ? 'targeted-synced' : 'rebuilt (others reset to 0)'} — ${idsToWrite.length} players.`);
-  } else {
-    log(`ℹ️  Target season #${targetSeasonId} is NOT the active regular season → players.* left untouched.`);
+    const { getOrInferHomeCity } = await import('./season.service.js');
+    for (const pid of idsToWrite) homes.set(pid, await getOrInferHomeCity(pid, targetSeasonId).catch(() => null));
   }
+
+  // 🔒 الكتابةُ كلُّها في معاملةٍ واحدة (2026-12-06): كانت تصفّر الموسمَ كلَّه ثمّ تكتب صفّاً صفّاً —
+  //    فيرى القارئُ الجميعَ أصفاراً للحظات، وانقطاعٌ في المنتصف كان يترك الأصفار. الآن: كلُّها أو لا شيء.
+  let written = 0;
+  await db.transaction(async (tx: any) => {
+    // ── (أ) player_season_stats — صفٌّ لكلّ (لاعب، موسم، مدينة) ──
+    if (onlyPlayerIds) {
+      // مستهدفة: تصفير صفوف هؤلاء اللاعبين في الموسم (مدنٌ لم يبقَ لها مباريات تعود صفراً) ثمّ كتابة المحسوب
+      await tx.update(playerSeasonStats).set({ ...ZERO, updatedAt: new Date() } as any)
+        .where(and(eq(playerSeasonStats.seasonId, targetSeasonId), inArray(playerSeasonStats.playerId, idsToWrite)));
+    } else {
+      // كاملة: تصفير كلّ صفوف الموسم ثمّ كتابة المحسوب (الحارس أعلاه يضمن أنّ هناك ما يُكتب)
+      await tx.update(playerSeasonStats).set({ ...ZERO, updatedAt: new Date() } as any)
+        .where(eq(playerSeasonStats.seasonId, targetSeasonId));
+    }
+    for (const acc of accs.values()) {
+      if (onlyPlayerIds && !onlyPlayerIds.has(acc.playerId)) continue;
+      const set = setFor(acc);
+      await tx.insert(playerSeasonStats)
+        .values({ playerId: acc.playerId, seasonId: targetSeasonId, cityId: acc.cityId } as any)
+        .onConflictDoNothing();
+      await tx.update(playerSeasonStats).set({ ...set, updatedAt: new Date() } as any).where(and(
+        eq(playerSeasonStats.playerId, acc.playerId),
+        eq(playerSeasonStats.seasonId, targetSeasonId),
+        acc.cityId == null ? sql`${playerSeasonStats.cityId} IS NULL` : eq(playerSeasonStats.cityId, acc.cityId),
+      ));
+      written++;
+    }
+
+    // ── (ب) players.* — مرآةُ (الموسم العادي النشط، المدينة الأساسيّة) — نفسُ ما يكتبه syncPlayerMirror ──
+    if (isActiveRegular) {
+      if (!onlyPlayerIds) {
+        // المصالحة الكاملة تصفّر الجميع أولاً؛ المستهدفة تكتب اللاعبين المعنيين بقيَم مطلقة بلا تصفير
+        await tx.update(players).set({ ...ZERO } as any);
+      }
+      for (const pid of idsToWrite) {
+        const home = homes.get(pid) ?? null;
+        const acc = home != null ? accs.get(accKey(pid, home)) : undefined;
+        await tx.update(players).set(setFor(acc) as any).where(eq(players.id, pid));
+      }
+    }
+  });
+  log(`✅ player_season_stats ${onlyPlayerIds ? 'targeted-reconciled' : 'rebuilt'} for season #${targetSeasonId} — ${written} (player,city) rows.`);
+  if (isActiveRegular) log(`✅ players.* mirror ${onlyPlayerIds ? 'targeted-synced' : 'rebuilt (others reset to 0)'} — ${idsToWrite.length} players.`);
+  else log(`ℹ️  Target season #${targetSeasonId} is NOT the active regular season → players.* left untouched.`);
 
   return { counted: counted.length, skipped, noCity, players: idsToWrite.length, rows: written, mismatches, applied: true, isActiveRegular, targetSeasonId, perCity, reason: 'applied' };
 }

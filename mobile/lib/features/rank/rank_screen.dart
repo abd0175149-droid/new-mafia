@@ -88,6 +88,7 @@ class RankScreenState extends State<RankScreen>
   List<LeaderboardRow>? _seasonBoard;
   List<CoPlayer> _coPlayers = const [];
   ProgressionConfig? _config;
+  List<RankGuideSection> _guide = const [];
   ProfileResponse? _profile;
   PlayerProgression? _prog;
   ProfileStats? _myStats;
@@ -262,6 +263,7 @@ class RankScreenState extends State<RankScreen>
       _prog = profile?.progression;
       _myStats = profile?.stats;
       _config = cfg;
+      _guide = RankGuideSection.listFrom(results[3] is Map ? results[3]['guide'] : null);
       _cities = cities;
       _activeSeasonId = activeId;
       _activeSeasonName = activeName;
@@ -1181,9 +1183,8 @@ class RankScreenState extends State<RankScreen>
             const SizedBox(height: 6),
             _bullet('نقاط الخبرة (XP):', Tw.amber400,
                 ' ترفع مستواك (Level)، ولا يمكن أن تقل عن الصفر.'),
-            _bullet('نقاط الرانك (RR):', const Color(0xFF60A5FA),
-                ' تحدد رتبتك التنافسية، يمكن أن تكون بالسالب في حال الخسارة أو العقوبات'
-                ' (مثل ديل مافيا على مافيا).'),
+            _bullet('نقاط الرانك:', const Color(0xFF60A5FA),
+                ' تحدّد رتبتك وترتيبك. لا تنزل تحت الصفر في أوّل رتبة.'),
             if (_cities.length > 1) ...[
               const SizedBox(height: 6),
               _bullet('المدن:', CityService.blueText,
@@ -1192,16 +1193,74 @@ class RankScreenState extends State<RankScreen>
           ]),
         ),
         const SizedBox(height: 16),
-        for (final (title, actions) in scoringCategories) ...[
-          _categoryCard(title, actions, cfg),
-          const SizedBox(height: 16),
+        if (_guide.isNotEmpty)
+          for (final sec in _guide) ...[
+            _guideCard(sec),
+            const SizedBox(height: 16),
+          ]
+        else ...[
+          for (final (title, actions) in scoringCategories) ...[
+            _categoryCard(title, actions, cfg),
+            const SizedBox(height: 16),
+          ],
+          if (cfg.roleAbilities.isNotEmpty) ...[
+            _roleAbilitiesCard(cfg),
+            const SizedBox(height: 16),
+          ],
+          _ranksCard(cfg),
         ],
-        if (cfg.roleAbilities.isNotEmpty) ...[
-          _roleAbilitiesCard(cfg),
-          const SizedBox(height: 16),
-        ],
-        _ranksCard(cfg),
       ],
+    );
+  }
+
+  // 📖 قسمٌ من دليل الخادم — سطرٌ لكلّ بندٍ يُحسب بقيمته الحيّة، ثمّ الملاحظات
+  Widget _guideCard(RankGuideSection sec) {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        color: const Color(0x08FFFFFF),
+        border: Border.all(color: const Color(0x0FFFFFFF)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: const BoxDecoration(
+            color: Color(0x0DFFFFFF),
+            border: Border(bottom: BorderSide(color: Color(0x0DFFFFFF))),
+          ),
+          child: Text('${sec.icon} ${sec.title}',
+              style: ar(12, color: const Color(0xFFE5E7EB), weight: FontWeight.w700)),
+        ),
+        for (var i = 0; i < sec.lines.length; i++)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: i == 0
+                ? null
+                : const BoxDecoration(border: Border(top: BorderSide(color: Color(0x0DFFFFFF)))),
+            child: Row(children: [
+              Expanded(child: Text(sec.lines[i].label, style: ar(11, color: Tw.gray300))),
+              const SizedBox(width: 8),
+              if (sec.lines[i].value != null)
+                _valueChip(sec.lines[i].value!, '', const Color(0xFF60A5FA), const Color(0x1A3B82F6))
+              else if (sec.lines[i].text != null)
+                Text(sec.lines[i].text!,
+                    style: ar(11, color: const Color(0xFFC084FC), weight: FontWeight.w700)),
+            ]),
+          ),
+        if (sec.notes.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0x0DFFFFFF)))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              for (final n in sec.notes)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text('• $n', style: ar(10, color: Tw.gray500)),
+                ),
+            ]),
+          ),
+      ]),
     );
   }
 
@@ -1294,7 +1353,7 @@ class RankScreenState extends State<RankScreen>
             : (positive ? posBg : const Color(0x1AF43F5E)),
       ),
       child: ltrText(
-          '${positive ? '+' : ''}$v $unit',
+          '${positive ? '+' : ''}$v${unit.isEmpty ? '' : ' $unit'}',
           ar(10,
               color: zero ? Tw.gray500 : (positive ? posFg : Tw.rose400),
               weight: FontWeight.w700)),

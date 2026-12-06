@@ -12,7 +12,7 @@ import {
   type AbilityDef,
   type InteractionRuleDef,
 } from './definition-service.js';
-import { isNeutralRole, Role } from './roles.js';
+import { isNeutralRole, Role, teamOfRole } from './roles.js';
 import { processTwinBond, applySuicide, applyTransform, detectTwinDeaths } from './twin-engine.js';
 import { applySheriffRevenge } from './sheriff-revenge.js';
 import { applyPhoenix, isPhoenixDisabled, BURNING_ABILITIES, PHOENIX_SUPERSEDED, type PhoenixAttempt } from './phoenix-engine.js';
@@ -23,6 +23,7 @@ import { canSeatMask, placeMask, readThroughMask } from './deceiver-engine.js';
 import { openProphecyAtNightStart, settleProphecyAtNightEnd, expireProphecyIfUnresolved } from './oracle-engine.js';
 import { recordCupRead, applyCupSeal } from './cup-engine.js';
 import { settleDividedAtNightEnd } from './divided-engine.js';
+import { judgeNight, recordAbility, priorInvestigationsOf } from './ability-judge.js';
 
 // ── أنواع ────────────────────────────────────────────
 
@@ -31,6 +32,8 @@ export interface DynamicNightAction {
   performerPhysicalId: number;
   targetPhysicalId: number | null;
   skipped: boolean;
+  /** 🎲 هدفٌ عشوائيّ عند انتهاء الوقت (لم يختره اللاعب) — لا رانك له */
+  random?: boolean;
 }
 
 export interface DynamicNightState {
@@ -229,6 +232,15 @@ export async function resolveNightDynamic(
   // تتبع الإجراءات الملغاة
   const cancelledActions = new Set<string>();
 
+  // ⚖️ ما يلزم حكمَ القدرات بعد الحسم (game/ability-judge) — يُلتقط أثناء الحلقات ولا يغيّر شيئاً فيها.
+  //    الأدوارُ والأحياءُ كما كانوا عند بداية الليل: يُحكم على اللاعب بما كان حين اختار.
+  const roleAtStart = new Map<number, string>(state.players.map(p => [p.physicalId, (p.role as string) || 'UNKNOWN']));
+  const aliveAtStart = new Set<number>(state.players.filter(p => p.isAlive).map(p => p.physicalId));
+  const voidedActions = new Set<string>();
+  const lateImmuneActions = new Set<string>();
+  const blocks: Array<{ attackerKey: string; attackAbility: string; protectorSeat: number; targetSeat: number }> = [];
+  const priorInvestigations = priorInvestigationsOf(state);
+
   // ═══ 🧙‍♀️ معالجة التعطيل أولاً (قبل قواعد التفاعل) ═══
   // يجب تعطيل اللاعب وإلغاء إجراؤه قبل تقييم قواعد التفاعل — وإلا قد تُلغي حمايةٌ
   // مُعطَّلة اغتيالاً صحيحاً (مثال: الساحرة تُعطّل الطبيب، لكن قاعدة KILL+PROTECT كانت
@@ -270,6 +282,7 @@ export async function resolveNightDynamic(
     const performer = state.players.find(p => p.physicalId === action.performerPhysicalId);
     if (performer?.disabledUntilRound != null && performer.disabledUntilRound >= (state.round || 1)) {
       cancelledActions.add(actionKey(action));
+      voidedActions.add(actionKey(action));
       // 🔒 للموجّه وحده (2026-11-22): القنّاصُ المعطَّل يقنص على هاتفه ولا يحدث شيء —
       //    فيرى الموجّهُ في المراجعة قنصاً ثمّ لا يجده في الصباح. السطرُ يقول لماذا.
       //    لا يُعرض على الشاشة ولا يصل الهواتف (displayable:false في الواجهات).
@@ -319,6 +332,7 @@ export async function resolveNightDynamic(
         switch (rule.resolution) {
           case 'B_CANCELS_A': {
             cancelledActions.add(actionKey(actionA));
+            blocks.push({ attackerKey: actionKey(actionA), attackAbility: actionA.abilityId, protectorSeat: actionB.performerPhysicalId, targetSeat: actionA.targetPhysicalId as number });
             const targetA = state.players.find(p => p.physicalId === actionA.targetPhysicalId);
             if (targetA) {
               // 🛡️ مَن أُبطل فعلُه ومَن أبطله — بالشكل الذي يكتبه المحرّك القديم
@@ -378,6 +392,7 @@ export async function resolveNightDynamic(
     // 🚪 حصانة ليلة الدخول (القرار 21): الداخلُ المتأخّر لا يُقتل في ليلته الأولى
     if ((ability.effectType === 'ELIMINATE' || ability.effectType === 'CONDITIONAL_ELIMINATE')
         && (target as any).lateImmuneRound != null && Number((target as any).lateImmuneRound) === Number(state.round)) {
+      lateImmuneActions.add(actionKey(action));
       events.push({ type: 'ASSASSINATION_BLOCKED', targetPhysicalId: target.physicalId, targetName: target.name, revealed: false, extra: { lateImmune: true } } as any);
       continue;
     }
@@ -418,7 +433,7 @@ export async function resolveNightDynamic(
             : checkContractCompletion(state, target.physicalId, false, seat);
           let assassinWon = false;
           if (result.completed) {
-            completeContract(state, result.contractIndex, state.round || 1, seat);
+            completeContract(state, result.contractIndex, state.round || 1, seat, target.physicalId);
             if (checkAssassinWin(state, seat)) { myAssassin.won = true; assassinWon = true; }
           }
 
@@ -667,7 +682,73 @@ export async function resolveNightDynamic(
   // ═══ ⚖️ المنقسم: من لم يختر في ليلته بقي مع المدينة، وإعلانُ الجانب صباحاً بلا رقمه ═══
   settleDividedAtNightEnd(state, events);
 
+  // ═══ ⚖️ حكمُ القدرات + سجلُّ الليلة + وفياتُ الليل (2026-12-06) ═══
+  // 🔴 هذا المحرّك لم يكن يسجّل شيئاً منذ آب: لا قدرة ولا موتاً ليليّاً — فلم يأخذ
+  //    أحدٌ رانكاً على قدرته طوال الموسم. والحكمُ بعد استقرار كلّ شيء (العنقاء والتوأمان)
+  //    كي يُعرف مَن مات فعلاً. لا يمسّ نتيجةَ الليل: يقرأ فقط ويكتب في سجلّ الأداء.
+  try {
+    recordNightPerformance(state, {
+      actions, roleAtStart, aliveAtStart, voidedActions, cancelledActions, lateImmuneActions, blocks,
+      priorInvestigations, events,
+    });
+  } catch (e: any) {
+    console.warn(`⚠️ [night-judge] round ${state.round}:`, e?.message);
+  }
+
   return events;
+}
+
+function recordNightPerformance(state: GameState, c: {
+  actions: DynamicNightAction[]; roleAtStart: Map<number, string>; aliveAtStart: Set<number>;
+  voidedActions: Set<string>; cancelledActions: Set<string>; lateImmuneActions: Set<string>;
+  blocks: Array<{ attackerKey: string; attackAbility: string; protectorSeat: number; targetSeat: number }>;
+  priorInvestigations: Set<string>; events: MorningEvent[];
+}): void {
+  if (!state.performanceTracking) state.performanceTracking = { dealOutcomes: [], abilityResults: [], eliminationLog: [] };
+  const pt = state.performanceTracking;
+  const round = state.round || 1;
+  const isAliveAfter = (seat: number) => state.players.find(p => p.physicalId === seat)?.isAlive !== false;
+
+  const maskBurnedBySheriff = c.events
+    .filter(e => e.type === 'MASK_BURNED' && (e.extra as any)?.burnedBy === 'SHERIFF' && e.performerPhysicalId != null)
+    .map(e => e.performerPhysicalId as number);
+
+  for (const entry of judgeNight({
+    round, roleAtStart: c.roleAtStart, actions: c.actions, keyOf: actionKey,
+    voided: c.voidedActions, cancelled: c.cancelledActions, blocks: c.blocks, lateImmune: c.lateImmuneActions,
+    isAliveAfter, maskBurnedBySheriff, priorInvestigations: c.priorInvestigations,
+  })) recordAbility(state, entry);
+
+  // 💀 وفياتُ الليل — كانت غائبةً عن سجلّ الإقصاء: لا مكافأةَ إقصاءٍ للفريق، وخبرةُ نجاةٍ كاملة للمقتول
+  const sniped = new Set<number>();
+  for (const e of c.events) {
+    if (e.type === 'SNIPE_MAFIA' || e.type === 'SNIPE_CITIZEN') sniped.add(e.targetPhysicalId);
+    if (e.type === 'SNIPE_CITIZEN' && (e.extra as any)?.sniperPhysicalId != null) sniped.add((e.extra as any).sniperPhysicalId);
+  }
+  const deaths: number[] = [];
+  for (const seat of c.aliveAtStart) {
+    if (isAliveAfter(seat)) continue;
+    deaths.push(seat);
+    if (pt.eliminationLog.some(x => x.physicalId === seat)) continue;
+    pt.eliminationLog.push({
+      physicalId: seat, eliminatedBy: sniped.has(seat) ? 'SNIPER' : 'NIGHT_KILL', round,
+      team: teamOfRole(c.roleAtStart.get(seat)),
+    });
+  }
+
+  // 🌙 السجلّ الخام — يُحفظ مع المباراة فتُعاد القواعد عليه لاحقاً بلا تخمين
+  if (!pt.nightLog) pt.nightLog = [];
+  pt.nightLog.push({
+    round,
+    actions: c.actions.filter(a => a.targetPhysicalId != null).map(a => ({
+      seat: a.performerPhysicalId, role: c.roleAtStart.get(a.performerPhysicalId) || 'UNKNOWN', ability: a.abilityId,
+      target: a.targetPhysicalId, targetRole: a.targetPhysicalId != null ? (c.roleAtStart.get(a.targetPhysicalId) ?? null) : null,
+      ...(a.random ? { random: true } : {}),
+      ...(c.voidedActions.has(actionKey(a)) ? { voided: true } : c.cancelledActions.has(actionKey(a)) ? { cancelled: true } : {}),
+    })),
+    blocks: c.blocks.map(b => ({ attacker: Number(b.attackerKey.split(':')[0]), ability: b.attackAbility, protector: b.protectorSeat, target: b.targetSeat })),
+    deaths,
+  });
 }
 
 // ── إنشاء حالة ليل فارغة ────────────────────────────

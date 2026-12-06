@@ -30,6 +30,7 @@ import { processTwinBond, applySuicide, applyTransform, detectTwinDeaths } from 
 import { applySheriffRevenge } from './sheriff-revenge.js';
 import { applyPhoenix, isPhoenixDisabled, BURNING_ABILITIES, PHOENIX_SUPERSEDED, type PhoenixAttempt } from './phoenix-engine.js';
 import { bridgeLegacyNight } from './legacy-night-bridge.js';
+import { recordAbility, shotGrade, DISABLEABLE_ROLES, priorInvestigationsOf } from './ability-judge.js';
 
 export interface NightResolution {
   events: MorningEvent[];
@@ -57,6 +58,10 @@ export async function resolveNight(roomId: string): Promise<NightResolution> {
   // ── تهيئة التتبع ──
   if (!state.performanceTracking) state.performanceTracking = { dealOutcomes: [], abilityResults: [], eliminationLog: [] };
   const pt = state.performanceTracking;
+  // ⚖️ أحكامُ هذا المحرّك بقواعد ability-judge نفسها (2026-12-06) — لا قاعدتان باختلاف وضع الليل
+  const rnd = (role: string) => !!nightActions.randomSelections?.[role];
+  const judged = (e: Parameters<typeof recordAbility>[1]) => recordAbility(state, { round: state.round || 1, ...e });
+  const priorAsked = priorInvestigationsOf(state);
 
   // ═══ 🧙‍♀️ إلغاء أهداف اللاعبين المعطّلين قبل المعالجة ═══
   const isDisabled = (role: Role | string | null) => {
@@ -107,14 +112,15 @@ export async function resolveNight(roomId: string): Promise<NightResolution> {
       // 🛡️ القنص يخضع لحماية الطبيب/الممرضة — الحماية تبطل القنص (لا أحد يموت، حتى القنّاص ينجو)
       const protector = state.players.find(p => (p.role === Role.DOCTOR || p.role === Role.NURSE) && p.isAlive);
       events.push({ type: 'ASSASSINATION_BLOCKED', targetPhysicalId: sniperTarget.physicalId, targetName: sniperTarget.name, performerPhysicalId: protector?.physicalId, performerName: protector?.name, wasRandom: !!nightActions.randomSelections?.['SNIPER'], extra: { blockedAbility: 'SNIPER', sniperName: sniper.name }, revealed: false });
-      pt.abilityResults.push({ physicalId: sniper.physicalId, role: 'SNIPER', correct: false });
-      if (protector) pt.abilityResults.push({ physicalId: protector.physicalId, role: protector.role || 'DOCTOR', correct: true });
+      // القنّاصُ يُحكم على اختياره ولو صُدّ، والحمايةُ صحيحةٌ إن صدّت قنصاً كان سيصيب مواطناً
+      judged({ physicalId: sniper.physicalId, role: 'SNIPER', ability: 'SNIPE', grade: shotGrade(sniperTarget.role), targetPhysicalId: sniperTarget.physicalId, targetRole: sniperTarget.role || null, note: 'blocked' });
+      if (protector) judged({ physicalId: protector.physicalId, role: protector.role || 'DOCTOR', ability: 'PROTECT', grade: teamOfRole(sniperTarget.role) === 'CITIZEN' ? 'FULL' : 'MISS', targetPhysicalId: sniperTarget.physicalId, targetRole: sniperTarget.role || null, random: rnd(protector.role || 'DOCTOR') || undefined });
     } else if (sniperTarget && sniper) {
       if (sniperTarget.role && (isMafiaRole(sniperTarget.role) || isNeutralRole(sniperTarget.role))) {
         // قنص مافيا أو محايد → تموت الهدف فقط
         sniperTarget.isAlive = false;
         events.push({ type: 'SNIPE_MAFIA', targetPhysicalId: sniperTarget.physicalId, targetName: sniperTarget.name, performerPhysicalId: sniper.physicalId, performerName: sniper.name, wasRandom: !!nightActions.randomSelections?.['SNIPER'], extra: { sniperName: sniper.name, targetRole: sniperTarget.role }, revealed: false });
-        pt.abilityResults.push({ physicalId: sniper.physicalId, role: 'SNIPER', correct: true });
+        judged({ physicalId: sniper.physicalId, role: 'SNIPER', ability: 'SNIPE', grade: 'FULL', targetPhysicalId: sniperTarget.physicalId, targetRole: sniperTarget.role || null });
         pt.eliminationLog.push({ physicalId: sniperTarget.physicalId, eliminatedBy: 'SNIPER', round: state.round || 1, team: teamOfRole(sniperTarget.role) });
       } else if (phoenixLive && sniperTarget.physicalId === phoenixSeatNow) {
         // 🔥 العنقاء: يُخرَج مبدئيّاً ويُردّ في المرحلة ٥٫٣٥ إن كان له رصيد. ولا
@@ -126,7 +132,7 @@ export async function resolveNight(roomId: string): Promise<NightResolution> {
         sniperTarget.isAlive = false;
         sniper.isAlive = false;
         events.push({ type: 'SNIPE_CITIZEN', targetPhysicalId: sniperTarget.physicalId, targetName: sniperTarget.name, performerPhysicalId: sniper.physicalId, performerName: sniper.name, wasRandom: !!nightActions.randomSelections?.['SNIPER'], extra: { sniperPhysicalId: sniper.physicalId, sniperName: sniper.name, targetRole: sniperTarget.role }, revealed: false });
-        pt.abilityResults.push({ physicalId: sniper.physicalId, role: 'SNIPER', correct: false });
+        judged({ physicalId: sniper.physicalId, role: 'SNIPER', ability: 'SNIPE', grade: 'HARM', targetPhysicalId: sniperTarget.physicalId, targetRole: sniperTarget.role || null });
         pt.eliminationLog.push({ physicalId: sniperTarget.physicalId, eliminatedBy: 'SNIPER', round: state.round || 1, team: 'CITIZEN' });
         pt.eliminationLog.push({ physicalId: sniper.physicalId, eliminatedBy: 'SNIPER', round: state.round || 1, team: 'CITIZEN' });
       }
@@ -147,11 +153,11 @@ export async function resolveNight(roomId: string): Promise<NightResolution> {
         // الطبيب/الممرضة أصاب
         const doctorPlayer = state.players.find(p => (p.role === Role.DOCTOR || p.role === Role.NURSE) && p.isAlive && p.physicalId !== assassinTarget.physicalId);
         if (doctorPlayer) {
-          pt.abilityResults.push({ physicalId: doctorPlayer.physicalId, role: doctorPlayer.role || 'DOCTOR', correct: true });
+          judged({ physicalId: doctorPlayer.physicalId, role: doctorPlayer.role || 'DOCTOR', ability: 'PROTECT', grade: isMafiaRole(assassinTarget.role as Role) ? 'MISS' : 'FULL', targetPhysicalId: assassinTarget.physicalId, targetRole: assassinTarget.role || null, random: rnd(doctorPlayer.role || 'DOCTOR') || undefined });
         }
-        // 🎭 المُغتال أُبطل اغتياله (قدرة خاطئة)
+        // 🎭 اغتيالٌ أُبطل: بلا أثر (لا خصم — القدرةُ الخاطئة لا تخصم إلّا من أضرّ بفريقه)
         if (assassinatorBlocked) {
-          pt.abilityResults.push({ physicalId: assassinatorBlocked.physicalId, role: assassinatorBlocked.role || 'GODFATHER', correct: false });
+          judged({ physicalId: assassinatorBlocked.physicalId, role: assassinatorBlocked.role || 'GODFATHER', ability: 'KILL', grade: 'MISS', targetPhysicalId: assassinTarget.physicalId, targetRole: assassinTarget.role || null, note: 'blocked', random: rnd('GODFATHER') || undefined });
         }
       } else {
         // الاغتيال نجح
@@ -160,7 +166,7 @@ export async function resolveNight(roomId: string): Promise<NightResolution> {
         events.push({ type: 'ASSASSINATION', targetPhysicalId: assassinTarget.physicalId, targetName: assassinTarget.name, performerPhysicalId: assassinator?.physicalId, performerName: assassinator?.name, wasRandom: !!nightActions.randomSelections?.['GODFATHER'], extra: { targetRole: assassinTarget.role }, revealed: false });
         // 🎭 المُغتال نجح اغتياله (قدرة صحيحة)
         if (assassinator) {
-          pt.abilityResults.push({ physicalId: assassinator.physicalId, role: assassinator.role || 'GODFATHER', correct: true });
+          judged({ physicalId: assassinator.physicalId, role: assassinator.role || 'GODFATHER', ability: 'KILL', grade: 'FULL', targetPhysicalId: assassinTarget.physicalId, targetRole: assassinTarget.role || null, random: rnd('GODFATHER') || undefined });
         }
         pt.eliminationLog.push({
           physicalId: assassinTarget.physicalId,
@@ -177,7 +183,8 @@ export async function resolveNight(roomId: string): Promise<NightResolution> {
           // الطبيب/الممرضة أخطأ
           const doctorPlayer = state.players.find(p => (p.role === Role.DOCTOR || p.role === Role.NURSE) && p.isAlive && p.physicalId !== assassinTarget.physicalId);
           if (doctorPlayer) {
-            pt.abilityResults.push({ physicalId: doctorPlayer.physicalId, role: doctorPlayer.role || 'DOCTOR', correct: false });
+            // حمايةٌ لم تصدّ شيئاً: بلا أثر — لا يُعاقَب الطبيب لأنّ المافيا قتلت غيره
+            judged({ physicalId: doctorPlayer.physicalId, role: doctorPlayer.role || 'DOCTOR', ability: 'PROTECT', grade: 'MISS', targetPhysicalId: protectedId, random: rnd(doctorPlayer.role || 'DOCTOR') || undefined });
           }
         }
       }
@@ -193,8 +200,8 @@ export async function resolveNight(roomId: string): Promise<NightResolution> {
       events.push({ type: 'SILENCED', targetPhysicalId: silenced.physicalId, targetName: silenced.name, performerPhysicalId: silencer?.physicalId, performerName: silencer?.name, wasRandom: !!nightActions.randomSelections?.['SILENCER'], revealed: false });
       // 🎭 القص: إسكات غير مافيا = هدف صحيح (يكسب نقاط). إسكات حليف مافيا ليس هدفاً صحيحاً
       // → محايد: لا يكسب ولا يخسر (لا نسجّل أي نتيجة قدرة، فلا تُحتسب صحيحة ولا خاطئة).
-      if (silencer && !(silenced.role && isMafiaRole(silenced.role))) {
-        pt.abilityResults.push({ physicalId: silencer.physicalId, role: 'SILENCER', correct: true });
+      if (silencer) {
+        judged({ physicalId: silencer.physicalId, role: 'SILENCER', ability: 'SILENCE', grade: silenced.role && isMafiaRole(silenced.role) ? 'MISS' : 'FULL', targetPhysicalId: silenced.physicalId, targetRole: silenced.role || null, random: rnd('SILENCER') || undefined });
       }
     }
   }
@@ -222,9 +229,9 @@ export async function resolveNight(roomId: string): Promise<NightResolution> {
       const sheriff = state.players.find(p => p.role === Role.SHERIFF && p.isAlive);
       if (sheriff) {
         const actuallyMafia = investigated.role ? isMafiaRole(investigated.role) : false;
-        const reportedMafia = result === 'MAFIA';
-        // الشريف "أصاب" إذا حقق مع مافيا فعلية (بغض النظر عن خداع الحرباء)
-        pt.abilityResults.push({ physicalId: sheriff.physicalId, role: 'SHERIFF', correct: actuallyMafia });
+        // الشريف: مافيا فعليّة = كاملة (ولو خدعته الحرباء)، وغير المافيا = نصف، والمكرَّر بلا أثر
+        const repeat = priorAsked.has(`${sheriff.physicalId}:${investigated.physicalId}`);
+        judged({ physicalId: sheriff.physicalId, role: 'SHERIFF', ability: 'INVESTIGATE', grade: repeat ? 'MISS' : actuallyMafia ? 'FULL' : 'HALF', targetPhysicalId: investigated.physicalId, targetRole: investigated.role || null, random: rnd('SHERIFF') || undefined, ...(repeat ? { note: 'repeat' } : {}) });
       }
     }
   }
@@ -403,9 +410,9 @@ export async function resolveNight(roomId: string): Promise<NightResolution> {
         revealed: false
       });
       // 🎭 الساحرة: تعطيل دور صاحب قدرة فعّالة = صحيح؛ تعطيل دور بلا قدرة = خاطئ
-      const ABILITY_ROLES = ['SHERIFF', 'DOCTOR', 'SNIPER', 'NURSE', 'POLICEWOMAN', 'GODFATHER', 'SILENCER', 'CHAMELEON', 'ASSASSIN'];
       if (witchPlayer) {
-        pt.abilityResults.push({ physicalId: witchPlayer.physicalId, role: 'WITCH', correct: !!(witchTargetPlayer.role && ABILITY_ROLES.includes(witchTargetPlayer.role)) });
+        const r = witchTargetPlayer.role || null;
+        judged({ physicalId: witchPlayer.physicalId, role: 'WITCH', ability: 'DISABLE_ABILITY', grade: r && !isMafiaRole(r as Role) && DISABLEABLE_ROLES.has(r) ? 'FULL' : 'MISS', targetPhysicalId: witchTargetPlayer.physicalId, targetRole: r, random: rnd('WITCH') || undefined });
       }
       console.log(`🧙‍♀️ [resolveNight] Witch disabled ${witchTargetPlayer.name}`);
     }

@@ -6,7 +6,7 @@
 import { type GameState, type Candidate, CandidateType, getAlivePlayers, type PlayerCandidate } from './state.js';
 import { getGameState, setGameState } from '../config/redis.js';
 import { checkWinCondition, WinResult } from './win-checker.js';
-import { isMafiaRole, teamOfRole } from './roles.js';
+import { isMafiaRole, isNeutralRole, teamOfRole } from './roles.js';
 import { stampConfrontationOutcome } from './confrontation-engine.js';
 import { checkPolicewomanTrigger } from './night-resolver.js';
 import { armAshCurse } from './phoenix-engine.js';
@@ -402,7 +402,10 @@ export async function resolveVoting(roomId: string): Promise<VoteResolution> {
       
       // الديل يعتبر ناجحاً ومستحقاً للنقاط فقط إذا كان المبادر (مواطن) وأخرج (مافيا).
       // إذا قام مافيا بعمل ديل على مافيا، فهو يعتبر ديل فاشل (لأنه أضر بفريقه) ولن يحصل على نقاط.
-      const isSuccessfulDeal = !initiatorIsMafia && targetIsMafia;
+      // ⚖️ قرار المالك 2026-12-06: صفقةُ مواطنٍ على محايد ناجحة (السفّاح دائماً، والمهرّج والقارئة
+      //    ما لم يفوزا بها — يُحسم ذلك عند الختم في ability-judge.judgeDeal، وهنا تقديرٌ للعرض).
+      const initiatorIsNeutral = !!initiator?.role && isNeutralRole(initiator.role as string);
+      const isSuccessfulDeal = !initiatorIsMafia && !initiatorIsNeutral && (targetIsMafia || teamOfRole(target.role) === 'NEUTRAL');
       deal = { initiatorPhysicalId: winner.initiatorPhysicalId!, targetPhysicalId: winner.targetPhysicalId, success: isSuccessfulDeal };
 
       // ── تتبع نتيجة الاتفاقية ──
@@ -418,6 +421,7 @@ export async function resolveVoting(roomId: string): Promise<VoteResolution> {
         targetPhysicalId: winner.targetPhysicalId,
         targetRole: target.role || 'UNKNOWN',
         success: isSuccessfulDeal,
+        initiatorRole: initiator?.role ?? null,
       });
       state.performanceTracking.eliminationLog.push({
         physicalId: target.physicalId,
@@ -523,6 +527,15 @@ export async function resolveVoting(roomId: string): Promise<VoteResolution> {
       const nw = await checkNeutralVoteWin(state, elId, method);
       if (nw) { neutralWin = nw; break; }
     } catch { /* المحرك الديناميكي غير متاح — نتجاهل */ }
+  }
+
+  // ⚖️ صفقةٌ أخرجت محايداً ففاز بخروجه = فاشلة (قرار المالك 2026-12-06) — يطابق judgeDeal عند الختم
+  if (deal && neutralWin?.won && neutralWin.physicalId === deal.targetPhysicalId) {
+    deal.success = false;
+    const outs = state.performanceTracking?.dealOutcomes || [];
+    for (let i = outs.length - 1; i >= 0; i--) {
+      if (outs[i].targetPhysicalId === deal.targetPhysicalId && outs[i].initiatorPhysicalId === deal.initiatorPhysicalId) { outs[i].success = false; break; }
+    }
   }
 
   // 🤡🔪 فوز محايد = اللعبة تنتهي فوراً

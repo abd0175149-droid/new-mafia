@@ -45,15 +45,6 @@ const ACTION_CATEGORIES = [
     ]
   },
   {
-    id: 'roles', label: '🎯 قدرات الأدوار',
-    actions: [
-      { key: 'abilityCorrect', label: 'قدرة صحيحة', icon: '✅', type: 'BOTH', desc: 'إصابة صحيحة لشريف/قناص/طبيب' },
-      { key: 'abilityIncorrect', label: 'قدرة خاطئة', icon: '❌', type: 'BOTH', desc: 'إصابة خاطئة (عقوبة)' },
-      // مساحة مستقبلية:
-      // { key: 'sniperHitMafia', label: 'قناص أصاب مافيا', icon: '🔫', type: 'BOTH', desc: 'مخصصة للقناص فقط' }
-    ]
-  },
-  {
     id: 'penalties', label: '⚖️ نظام العقوبات',
     actions: [
       { key: 'penaltyDeduction', label: 'عقوبة عادية', icon: '⚠️', type: 'RR', desc: 'خصم نقاط رتبة عند تلقي عقوبة (سالب عادة)' },
@@ -104,20 +95,11 @@ const RANK_TIERS = RANK_KEYS.map(key => ({
 
 type Tab = 'xp' | 'rr' | 'roleAbilities' | 'ranks' | 'adjust';
 
-// 🎭 أدوار لها قدرة ليلية تُحتسب (صحيحة/خاطئة)
-const ABILITY_ROLE_DEFS = [
-  { key: 'GODFATHER', label: 'شيخ المافيا', icon: '🔪', correctHint: 'اغتيال نجح', wrongHint: 'أُبطل بالحماية' },
-  { key: 'SILENCER', label: 'قص المافيا', icon: '🤐', correctHint: 'أسكت غير مافيا', wrongHint: 'أسكت حليفاً' },
-  { key: 'WITCH', label: 'الساحرة', icon: '🧙‍♀️', correctHint: 'عطّل دوراً صاحب قدرة', wrongHint: 'عطّل دوراً بلا قدرة' },
-  { key: 'SHERIFF', label: 'الشريف', icon: '🔍', correctHint: 'حقّق مافيا فعلية', wrongHint: 'حقّق مواطناً' },
-  { key: 'DOCTOR', label: 'الطبيب', icon: '💉', correctHint: 'حماية أبطلت اغتيالاً', wrongHint: 'حماية فاشلة' },
-  { key: 'NURSE', label: 'الممرضة', icon: '⚕️', correctHint: 'حماية ناجحة', wrongHint: 'حماية فاشلة' },
-  { key: 'SNIPER', label: 'القنّاص', icon: '🎯', correctHint: 'أصاب مافيا/محايد', wrongHint: 'أصاب مواطناً' },
-  { key: 'POLICEWOMAN', label: 'الشرطية', icon: '👮‍♀️', correctHint: 'إعدام مافيا', wrongHint: 'إعدام مواطن' },
-];
 
 export default function ProgressionPage() {
   const [config, setConfig] = useState<any>(null);
+  // ⚖️ تعريفُ قواعد القدرات من الخادم (game/ability-judge) — الأسماءُ نفسُها في دليل اللاعب
+  const [abilityDefs, setAbilityDefs] = useState<{ id: string; who: string; icon: string; full: string; half?: string; harm?: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<Tab>('xp');
@@ -149,6 +131,7 @@ export default function ProgressionPage() {
     try {
       const data = await apiFetch('/api/progression-settings');
       setConfig(data.config);
+      setAbilityDefs(Array.isArray(data.abilityRuleDefs) ? data.abilityRuleDefs : []);
     } catch (err: any) { showToast(err.message, 'error'); }
     finally { setLoading(false); }
   }
@@ -359,38 +342,36 @@ export default function ProgressionPage() {
       {/* ─── Role Abilities Tab (تحكّم دقيق لكل دور) ─── */}
       {tab === 'roleAbilities' && (
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="bg-gray-800/40 border border-gray-700/50 rounded-3xl p-6 md:p-8 backdrop-blur-sm">
-          <h3 className="text-xl font-bold text-white mb-2">🎭 نقاط قدرة كل دور</h3>
-          <p className="text-gray-400 text-sm mb-6">تحكّم دقيق: نقاط XP وRR لكل دور عند استخدام قدرته بشكل صحيح أو خاطئ. (إن تُركت فارغة يسقط الدور على القيم العامة في تبويبَي XP/RR).</p>
+          <h3 className="text-xl font-bold text-white mb-2">🎭 نقاط القدرات</h3>
+          <p className="text-gray-400 text-sm mb-6">لكلّ قدرة: كاملة (أصابت) · نصف (للشريف على غير المافيا) · ضرر (أصاب فريقه). القدرةُ التي لم تُصب لا تخصم شيئاً، والهدفُ العشوائيّ عند انتهاء الوقت لا يُحسب. هذه القيم تظهر للاعبين في دليل الرانك كما هي.</p>
           <div className="space-y-3">
-            <div className="hidden md:grid grid-cols-12 gap-2 px-3 text-[11px] text-gray-500 font-bold">
-              <div className="col-span-4">الدور</div>
-              <div className="col-span-2 text-center text-emerald-400">✅ XP صحيحة</div>
-              <div className="col-span-2 text-center text-emerald-400">✅ RR صحيحة</div>
-              <div className="col-span-2 text-center text-rose-400">❌ XP خاطئة</div>
-              <div className="col-span-2 text-center text-rose-400">❌ RR خاطئة</div>
-            </div>
-            {ABILITY_ROLE_DEFS.map(r => {
-              const ra = config.roleAbilities?.[r.key] || {};
-              const setRA = (field: string, v: string) => setConfig((p: any) => ({
-                ...p, roleAbilities: { ...(p.roleAbilities || {}), [r.key]: { ...(p.roleAbilities?.[r.key] || {}), [field]: v === '' ? '' : Number(v) } },
+            {abilityDefs.map(d => {
+              const ar = config.abilityRules?.[d.id] || {};
+              const setAR = (field: string, v: string) => setConfig((p: any) => ({
+                ...p, abilityRules: { ...(p.abilityRules || {}), [d.id]: { ...(p.abilityRules?.[d.id] || {}), [field]: v === '' ? 0 : Number(v) } },
               }));
-              const cell = (field: string, val: any, positive: boolean) => (
-                <input type="number" value={val ?? 0} onChange={e => setRA(field, e.target.value)}
-                  className={`w-full px-2 py-1.5 rounded-lg text-center font-bold bg-gray-950 border focus:outline-none ${positive ? 'text-emerald-400 border-emerald-500/30' : 'text-rose-400 border-rose-500/30'}`} />
+              const cell = (field: string, label: string, positive: boolean) => (
+                <label className="flex flex-col gap-1 text-[10px] text-gray-500">
+                  {label}
+                  <input type="number" value={ar[field] ?? 0} onChange={e => setAR(field, e.target.value)}
+                    className={`w-full px-2 py-1.5 rounded-lg text-center font-bold bg-gray-950 border focus:outline-none ${positive ? 'text-emerald-400 border-emerald-500/30' : 'text-rose-400 border-rose-500/30'}`} />
+                </label>
               );
               return (
-                <div key={r.key} className="grid grid-cols-2 md:grid-cols-12 gap-2 items-center p-3 bg-gray-900/50 rounded-2xl border border-gray-700/30">
-                  <div className="col-span-2 md:col-span-4 flex items-center gap-2">
-                    <span className="text-xl">{r.icon}</span>
-                    <div>
-                      <div className="font-bold text-sm text-gray-200">{r.label}</div>
-                      <div className="text-[10px] text-gray-500">✓ {r.correctHint} · ✗ {r.wrongHint}</div>
-                    </div>
+                <div key={d.id} className="p-3 bg-gray-900/50 rounded-2xl border border-gray-700/30 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xl">{d.icon}</span>
+                    <div className="font-bold text-sm text-gray-200">{d.who}</div>
                   </div>
-                  <div className="md:col-span-2">{cell('correctXp', ra.correctXp, true)}</div>
-                  <div className="md:col-span-2">{cell('correctRr', ra.correctRr, true)}</div>
-                  <div className="md:col-span-2">{cell('wrongXp', ra.wrongXp, false)}</div>
-                  <div className="md:col-span-2">{cell('wrongRr', ra.wrongRr, false)}</div>
+                  <div className="text-[11px] text-gray-400">✅ {d.full}{d.half ? ` · ½ ${d.half}` : ''}{d.harm ? ` · ❌ ${d.harm}` : ''}</div>
+                  <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
+                    {cell('fullRr', 'كاملة — رانك', true)}
+                    {cell('fullXp', 'كاملة — خبرة', true)}
+                    {d.half && cell('halfRr', 'نصف — رانك', true)}
+                    {d.half && cell('halfXp', 'نصف — خبرة', true)}
+                    {d.harm && cell('harmRr', 'ضرر — رانك', false)}
+                    {d.harm && cell('harmXp', 'ضرر — خبرة', false)}
+                  </div>
                 </div>
               );
             })}

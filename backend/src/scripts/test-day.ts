@@ -184,7 +184,19 @@ async function main() {
     check('لا DEAL_BACKFIRE في السجلّ', !s.performanceTracking.eliminationLog.some((e: any) => e.eliminatedBy === 'DEAL_BACKFIRE'));
     check('إقصاء المهرّج مسجّل NEUTRAL', s.performanceTracking.eliminationLog.some((e: any) => e.physicalId === 6 && e.team === 'NEUTRAL'));
     check('المُقصَون = المهرّج وحده', r.eliminated.length === 1 && r.eliminated[0] === 6);
-    check('الصفقة لا تُحتسب ناجحة (محايد لا يكسِب)', s.performanceTracking.dealOutcomes.some((d: any) => d.initiatorPhysicalId === 5 && d.success === false));
+    check('المهرّج فاز بإقصائه', r.neutralWin?.won === true && r.neutralWin?.physicalId === 6);
+    check('⇒ الصفقة فاشلة (أخرجت مهرّجاً ففاز — قرار المالك 2026-12-06)', s.performanceTracking.dealOutcomes.some((d: any) => d.initiatorPhysicalId === 5 && d.success === false) && r.deal?.success === false);
+  }
+
+  section('11أ-٢) اتفاقية مواطن على مهرّج **قبل** أن يحقّ له الفوز → ناجحة');
+  {
+    const R = 'd11a2';
+    await setup(R, [P(1, Role.GODFATHER), P(5, Role.CITIZEN), P(6, Role.JESTER), P(12, Role.CITIZEN), P(13, Role.CITIZEN)],
+      [dc('j', 5, 6, 3)], { round: 1, deals: [{ id: 'j', initiatorPhysicalId: 5, targetPhysicalId: 6 }] });
+    const r = await resolveVoting(R);
+    const s = await getGameState(R);
+    check('المهرّج أُقصي ولم يفز', isAlive(s, 6) === false && !r.neutralWin?.won);
+    check('⇒ الصفقة ناجحة', s.performanceTracking.dealOutcomes.some((d: any) => d.initiatorPhysicalId === 5 && d.success === true) && r.deal?.success === true);
   }
 
   section('11ب) اتفاقية مواطن على **سفّاح** → المُبادر ينجو أيضاً');

@@ -47,6 +47,8 @@ export default function RankPage() {
   const [selectedProfile, setSelectedProfile] = useState<any>(null);
   const [glowing, setGlowing] = useState(true);
   const [progressionConfig, setProgressionConfig] = useState<any>(null);
+  // 📖 دليلُ الرانك من الخادم (services/rank-guide.ts) — أقسامٌ وسطورٌ بقيمها الحيّة
+  const [rankGuide, setRankGuide] = useState<{ sections: { id: string; icon: string; title: string; lines: { label: string; value?: number; text?: string }[]; notes?: string[] }[] } | null>(null);
   const [season, setSeason] = useState<any>(null);
   // 🏙️ المدن (من الموسم النشط، أو /api/cities/public احتياطًا) والمدينة المعروضة — الافتراضيّ مدينةُ اللاعب
   const [cities, setCities] = useState<{ id: number; name: string }[]>([]);
@@ -91,7 +93,7 @@ export default function RankPage() {
       }
       if (cpData.success) setCoPlayers(cpData.coPlayers || []);
       if (profData.success) setMyProfile(profData);
-      if (progCfg?.success) setProgressionConfig(progCfg.config);
+      if (progCfg?.success) { setProgressionConfig(progCfg.config); setRankGuide(progCfg.guide || null); }
       if (seasonData?.success) {
         setSeason(seasonData.season);
         // 🏙️ مدن الموسم النشط هي المصدر الأوّل لشرائح المدن
@@ -608,160 +610,42 @@ export default function RankPage() {
         {/* ── How To Earn Points ── */}
         {tab === 'howto' && (
           <motion.div key="howto" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-4 pb-4">
-            {progressionConfig ? (
+            {/* 📖 الدليلُ من الخادم — مبنيٌّ من الإعدادات نفسها التي يُحسب بها الرانك، فلا يقول غيرَ ما يُحسب */}
+            {rankGuide?.sections?.length ? (
               <>
                 <div className="bg-gray-900/50 rounded-2xl border border-gray-800/50 p-4 mb-4">
-                  <p className="text-gray-300 text-xs leading-relaxed mb-2">
-                    نظام التقدم مقسوم إلى قسمين:
-                  </p>
+                  <p className="text-gray-300 text-xs leading-relaxed mb-2">نظام التقدّم قسمان:</p>
                   <ul className="text-[10px] text-gray-500 list-disc list-inside space-y-1">
-                    <li><strong className="text-amber-400">نقاط الخبرة (XP):</strong> ترفع مستواك (Level)، ولا يمكن أن تقل عن الصفر.</li>
-                    <li><strong className="text-blue-400">نقاط الرانك (RR):</strong> تحدد رتبتك التنافسية، يمكن أن تكون بالسالب في حال الخسارة أو العقوبات (مثل ديل مافيا على مافيا).</li>
+                    <li><strong className="text-blue-400">نقاط الرانك:</strong> تحدّد رتبتك وترتيبك. كلّ ما يلي بنقاط الرانك.</li>
+                    <li><strong className="text-amber-400">نقاط الخبرة:</strong> ترفع مستواك فقط، ولا تغيّر رتبتك.</li>
                   </ul>
                 </div>
-
-                {([
-                  {
-                    id: 'basics', label: '🔰 أساسيات المباراة',
-                    actions: [
-                      { key: 'participation', label: 'مشاركة في مباراة', icon: '🎮', desc: 'نقطة دخول لكل لاعب' },
-                      { key: 'teamWin', label: 'فوز الفريق', icon: '🏆', desc: 'مكافأة الفوز لفريق اللاعب' },
-                      { key: 'teamLoss', label: 'خسارة الفريق', icon: '💀', desc: 'خصم الخسارة (سالب عادة)' },
-                      { key: 'survivalPerRound', label: 'نجاة لكل جولة', icon: '⏳', desc: 'لكل جولة يظل فيها حياً' },
-                      { key: 'survivedToEnd', label: 'نجاة حتى النهاية', icon: '🎖️', desc: 'نجا حتى نهاية المباراة' },
-                      { key: 'teamEliminationBonus', label: 'مكافأة إقصاء خصم', icon: '⚔️', desc: 'تمنح للفريق لكل خصم يُقصى' }
-                    ]
-                  },
-                  {
-                    id: 'deals', label: '🤝 الديلات والاتفاقات',
-                    actions: [
-                      { key: 'citizenDealOnMafia', label: 'ديل مواطن ناجح', icon: '✨', desc: 'مواطن أخرج عنصر مافيا' },
-                      { key: 'failedDeal', label: 'ديل فاشل (غلط)', icon: '💔', desc: 'مواطن أخرج مواطناً (عقوبة)' },
-                      { key: 'mafiaDealOnMafia', label: 'ديل مافيا على مافيا', icon: '🔴', desc: 'غدر بالزميل (عقوبة مغلظة)' },
-                    ]
-                  },
-                  {
-                    id: 'confrontations', label: '⚔️ مواجهات النهار',
-                    actions: [
-                      { key: 'confrontationOnMafia', label: 'مواجهة كشفت مافيا', icon: '⚔️', desc: 'واجهت لاعباً فأقصته القاعة بتصويت الجولة نفسها وكان مافيا' },
-                      { key: 'failedConfrontation', label: 'مواجهة على مواطن', icon: '🩹', desc: 'واجهت لاعباً فأقصته القاعة وكان مواطناً (عقوبة)' },
-                      { key: 'mafiaConfrontationOnMafia', label: 'مواجهة مافيا على مافيا', icon: '🔴', desc: 'غدر بالزميل (عقوبة)' },
-                    ]
-                  },
-                  {
-                    id: 'roles', label: '🎯 قدرات الأدوار',
-                    actions: [
-                      { key: 'abilityCorrect', label: 'استخدام قدرة صحيحة', icon: '✅', desc: 'إصابة صحيحة لشريف/قناص/طبيب' },
-                      { key: 'abilityIncorrect', label: 'استخدام قدرة خاطئة', icon: '❌', desc: 'إصابة خاطئة (عقوبة)' },
-                    ]
-                  },
-                  {
-                    id: 'neutrals', label: '🃏 الأدوار المحايدة',
-                    actions: [
-                      { key: 'jesterWin', label: 'فوز المهرج', icon: '🎭', desc: 'نجح بإقناع المدينة بإعدامه' },
-                      { key: 'jesterLoss', label: 'خسارة المهرج', icon: '🤡', desc: 'انتهت المباراة دون إعدامه' },
-                      { key: 'assassinWin', label: 'فوز السفّاح', icon: '🗡️', desc: 'أنجز عقوده وحقق شرط فوزه' },
-                      { key: 'assassinLoss', label: 'خسارة السفّاح', icon: '⚰️', desc: 'أُقصي أو لم يُكمل عقوده' },
-                      { key: 'assassinContractComplete', label: 'عقد سفّاح مُنجز', icon: '📜', desc: 'لكل عقد اغتيال يكتمل' },
-                    ]
-                  },
-                  {
-                    id: 'penalties', label: '⚖️ عقوبات الليدر',
-                    actions: [
-                      { key: 'penaltyDeduction', label: 'عقوبة من الليدر', icon: '🟨', desc: 'خصم يفرضه الليدر لمخالفة' },
-                      { key: 'penaltyKickDeduction', label: 'طرد من المباراة', icon: '🟥', desc: 'عقوبة الطرد (مغلظة)' },
-                    ]
-                  },
-                  {
-                    id: 'bomb', label: '💣 القنبلة',
-                    note: 'إذا أصابت القنبلة دوراً محايداً (المهرج/السفّاح) فلا نقاط — 0 RR.',
-                    actions: [
-                      { key: 'bombHitCitizen', label: 'قنبلة أصابت مواطناً', icon: '💥', desc: 'القنبلة أخرجت مواطناً' },
-                      { key: 'bombHitMafia', label: 'قنبلة أصابت مافيا', icon: '🧨', desc: 'القنبلة أخرجت عنصر مافيا (عقوبة)' },
-                    ]
-                  }
-                ] as { id: string; label: string; note?: string; actions: { key: string; label: string; icon: string; desc: string }[] }[]).map(category => (
-                  <div key={category.id} className="rounded-xl overflow-hidden" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
+                {rankGuide.sections.map(sec => (
+                  <div key={sec.id} className="rounded-xl overflow-hidden" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
                     <div className="bg-white/5 px-3 py-2 border-b border-white/5">
-                      <h4 className="text-xs font-bold text-gray-200">{category.label}</h4>
+                      <h4 className="text-xs font-bold text-gray-200">{sec.icon} {sec.title}</h4>
                     </div>
                     <div className="divide-y divide-white/5">
-                      {category.actions.map(action => {
-                        const xpVal = progressionConfig.xp?.[action.key];
-                        const rrVal = progressionConfig.rr?.[action.key];
-                        if (xpVal === undefined && rrVal === undefined) return null;
-                        
-                        return (
-                          <div key={action.key} className="p-3 flex items-center justify-between">
-                            <div className="flex-1">
-                              <div className="flex items-center gap-2">
-                                <span>{action.icon}</span>
-                                <span className="text-[11px] font-bold text-gray-300">{action.label}</span>
-                              </div>
-                              <p className="text-[9px] text-gray-500 mt-0.5">{action.desc}</p>
-                            </div>
-                            <div className="flex flex-col items-end gap-1">
-                              {xpVal !== undefined && xpVal !== 0 && (
-                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${xpVal > 0 ? 'bg-amber-500/10 text-amber-400' : 'bg-rose-500/10 text-rose-400'}`}>
-                                  {xpVal > 0 ? '+' : ''}{xpVal} XP
-                                </span>
-                              )}
-                              {rrVal !== undefined && rrVal !== 0 && (
-                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${rrVal > 0 ? 'bg-blue-500/10 text-blue-400' : 'bg-rose-500/10 text-rose-400'}`}>
-                                  {rrVal > 0 ? '+' : ''}{rrVal} RR
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {category.note && (
-                      <p className="text-[9px] text-gray-500 px-3 py-2 border-t border-white/5">💡 {category.note}</p>
-                    )}
-                  </div>
-                ))}
-
-                {/* ── تخصيصات القدرات لكل دور (تتجاوز القيم العامة أعلاه) ── */}
-                {progressionConfig.roleAbilities && Object.keys(progressionConfig.roleAbilities).length > 0 && (
-                  <div className="rounded-xl overflow-hidden" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div className="bg-white/5 px-3 py-2 border-b border-white/5">
-                      <h4 className="text-xs font-bold text-gray-200">🎭 قيم القدرات حسب الدور</h4>
-                      <p className="text-[9px] text-gray-500 mt-0.5">بعض الأدوار لها قيم خاصة تختلف عن القيم العامة (✅ إصابة صحيحة • ❌ إصابة خاطئة)</p>
-                    </div>
-                    <div className="divide-y divide-white/5">
-                      {Object.entries(progressionConfig.roleAbilities as Record<string, any>).map(([role, v]) => (
-                        <div key={role} className="p-3 flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-bold text-gray-300 shrink-0">{(ROLE_NAMES as Record<string, string>)[role] || role}</span>
-                          <div className="flex flex-wrap justify-end gap-1">
-                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400">✅ {v.correctXp > 0 ? '+' : ''}{v.correctXp} XP</span>
-                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400">✅ {v.correctRr > 0 ? '+' : ''}{v.correctRr} RR</span>
-                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${v.wrongXp < 0 ? 'bg-rose-500/10 text-rose-400' : 'bg-white/5 text-gray-400'}`}>❌ {v.wrongXp > 0 ? '+' : ''}{v.wrongXp} XP</span>
-                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${v.wrongRr < 0 ? 'bg-rose-500/10 text-rose-400' : 'bg-white/5 text-gray-400'}`}>❌ {v.wrongRr > 0 ? '+' : ''}{v.wrongRr} RR</span>
-                          </div>
+                      {sec.lines.map((ln, i) => (
+                        <div key={i} className="p-3 flex items-center justify-between gap-3">
+                          <span className="text-[11px] text-gray-300 leading-relaxed">{ln.label}</span>
+                          {typeof ln.value === 'number' ? (
+                            <span className={`shrink-0 text-[11px] font-bold px-1.5 py-0.5 rounded ${ln.value > 0 ? 'bg-blue-500/10 text-blue-400' : ln.value < 0 ? 'bg-rose-500/10 text-rose-400' : 'bg-white/5 text-gray-400'}`} dir="ltr">
+                              {ln.value > 0 ? '+' : ''}{ln.value}
+                            </span>
+                          ) : ln.text ? (
+                            <span className="shrink-0 text-[11px] font-bold text-purple-400">{ln.text}</span>
+                          ) : null}
                         </div>
                       ))}
                     </div>
+                    {sec.notes?.length ? (
+                      <ul className="text-[10px] text-gray-500 px-3 py-2 border-t border-white/5 space-y-1">
+                        {sec.notes.map((n, i) => <li key={i}>• {n}</li>)}
+                      </ul>
+                    ) : null}
                   </div>
-                )}
-
-                <div className="rounded-xl p-3" style={{ background: 'rgba(168,85,247,0.05)', border: '1px solid rgba(168,85,247,0.15)' }}>
-                  <p className="text-purple-400 text-xs font-bold mb-2">👑 الرتب — RR المطلوب للترقية</p>
-                  {[
-                    { tier: 'INFORMANT', label: 'المُخبر', badge: '⭐' },
-                    { tier: 'SOLDIER', label: 'الجندي', badge: '⭐⭐' },
-                    { tier: 'CAPO', label: 'الكابو', badge: '🌟' },
-                    { tier: 'UNDERBOSS', label: 'الأندربوس', badge: '🌟🌟' },
-                    { tier: 'GODFATHER', label: 'الأب الروحي', badge: '👑' },
-                  ].map((r, i) => (
-                    <div key={i} className="flex items-center justify-between py-1.5 border-b border-white/5 last:border-0">
-                      <span className="text-gray-300 text-[11px]">{r.badge} {r.label}</span>
-                      <span className="text-purple-400 text-xs font-bold">
-                        {progressionConfig.ranks?.[r.tier]?.rrRequired ?? '?'} RR
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                ))}
               </>
             ) : (
               <p className="text-gray-600 text-sm text-center py-8">جاري تحميل البيانات...</p>

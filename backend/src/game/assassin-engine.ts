@@ -161,6 +161,13 @@ export function checkContractCompletion(
   const target = state.players.find(p => p.physicalId === killedPhysicalId);
   if (!target) return { completed: false, contractId: -1, contractIndex: -1 };
 
+  // 🔴 موتٌ واحدٌ لا يُغلق عقدين: شريكان يقتلان الهدفَ نفسَه في الليلة نفسها وفي العقود
+  //    كرتان مكرّران (قنّاصان مثلاً) — كان الثاني يجد العقدَ الآخر فيُغلقه بالجثّة نفسها.
+  //    العقدُ يُحسب مرّةً واحدة، وللشريكين معاً (العدّادُ مشترك).
+  if (a.contracts.some(c => c.completed && c.completedTargetSeat === killedPhysicalId)) {
+    return { completed: false, contractId: -1, contractIndex: -1 };
+  }
+
   // 🆕 البحث في كل العقود غير المكتملة (بدون ترتيب)
   for (let i = 0; i < a.contracts.length; i++) {
     const contract = a.contracts[i];
@@ -182,7 +189,7 @@ export function checkContractCompletion(
 /**
  * 🆕 v2: يكمل عقد بأي index (مش بس الحالي)
  */
-export function completeContract(state: GameState, contractIndex: number, round: number, performerSeat?: number | null): void {
+export function completeContract(state: GameState, contractIndex: number, round: number, performerSeat?: number | null, targetSeat?: number | null): void {
   const a = pick(state, performerSeat);
   if (!a) return;
   const contract = a.contracts[contractIndex];
@@ -190,6 +197,9 @@ export function completeContract(state: GameState, contractIndex: number, round:
 
   contract.completed = true;
   contract.completedAtRound = round;
+  // 🔪 مَن نفّذ وعلى مَن — للسجلّ وللعرض (الرانكُ مشتركٌ بين الشريكين بالعدّاد)
+  if (performerSeat != null) contract.completedBySeat = performerSeat;
+  if (targetSeat != null) contract.completedTargetSeat = targetSeat;
   a.completedCount++;
   a.lastKillRound = round;
 
@@ -331,7 +341,7 @@ export function evaluateAssassinKill(
   const result = checkContractCompletion(state, targetPhysicalId, killedByMafia, performerSeat);
 
   if (result.completed) {
-    completeContract(state, result.contractIndex, state.round || 1, performerSeat);
+    completeContract(state, result.contractIndex, state.round || 1, performerSeat, targetPhysicalId);
 
     if (checkAssassinWin(state, performerSeat)) {
       a.won = true;

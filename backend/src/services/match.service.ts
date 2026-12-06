@@ -13,7 +13,8 @@ import { computeMatchReward, computeMatchBreakdown, applyProgressionConfig, buil
 import { getProgressionConfig, DEFAULT_CONFIG } from '../routes/progression-settings.routes.js';
 import type { GameState } from '../game/state.js';
 import { neutralWinnerSeats, didPlayerWin } from '../game/win-attribution.js';
-import { assassinStateFor } from '../game/assassin-engine.js';
+import { assassinStateFor, allAssassinStates, assassinSeatsOf } from '../game/assassin-engine.js';
+import { abilityPointsFor, judgeDeal } from '../game/ability-judge.js';
 import { prophecySkillsFor, scrollMarksFor, prophecyLedgerLine } from '../game/prophecy-skills.js';
 
 // 🧪 هل الغرفة في موقع اختبار؟ — من مكان فعاليّتها، أو من مكانها الصريح (غرفة «بدون نشاط» بمكان)
@@ -143,6 +144,15 @@ export async function finalizeMatch(state: GameState): Promise<void> {
       }
     } catch (e: any) { console.warn(`⚠️ [finalizeMatch] vote_log #${state.matchId}:`, e?.message); }
 
+    // 🌙 سجلُّ الليالي والقدرات والصفقات — مصدرُ إعادة الحساب لاحقاً (كانت أفعالُ الليل تضيع مع الغرفة)
+    try {
+      const pt0: any = state.performanceTracking || {};
+      const contracts = allAssassinStates(state).map(a => ({ seats: assassinSeatsOf(a), completed: a.contracts.filter(c => c.completed)
+        .map(c => ({ id: c.id, role: c.targetRole, round: c.completedAtRound ?? null, by: c.completedBySeat ?? null, target: c.completedTargetSeat ?? null })) }));
+      const nightLog = { v: 1, nights: pt0.nightLog || [], abilities: pt0.abilityResults || [], deals: pt0.dealOutcomes || [], contracts };
+      await db.execute(sql`UPDATE matches SET night_log = ${JSON.stringify(nightLog)}::jsonb WHERE id = ${state.matchId}`);
+    } catch (e: any) { console.warn(`⚠️ [finalizeMatch] night_log #${state.matchId}:`, e?.message); }
+
 
     const tracking = state.performanceTracking || { dealOutcomes: [], abilityResults: [], eliminationLog: [] };
     const totalRounds = state.round || 1;
@@ -170,6 +180,12 @@ export async function finalizeMatch(state: GameState): Promise<void> {
       neutralSeats = neutralWinnerSeats(state, await getRoleDefs());
     } catch (e: any) { console.warn(`⚠️ [finalizeMatch] neutral winners #${state.matchId}:`, e?.message); }
 
+    // ⚖️ فوزُ كلّ مقعد — حكمُ صفقةٍ على مهرّجٍ أو قارئة يتوقّف على فوز المُستهدَف نفسِه
+    const seatWon = (seat: number) => {
+      const t = state.players.find(x => x.physicalId === seat);
+      return !!t && didPlayerWin(state, { physicalId: t.physicalId, role: t.role as string }, neutralSeats);
+    };
+
     const playerRows = state.players.map(p => {
       const won = didPlayerWin(state, { physicalId: p.physicalId, role: p.role as string }, neutralSeats);
       const isNeutralRole = p.role === 'JESTER' || p.role === 'ASSASSIN' || p.role === 'CUP_READER';
@@ -192,10 +208,16 @@ export async function finalizeMatch(state: GameState): Promise<void> {
 
       const abilityCorrectCount = abilityResults.filter(a => a.correct).length;
       const abilityIncorrectCount = abilityResults.filter(a => !a.correct).length;
+      // ⚖️ نقاطُ القدرات بالحكم الموحّد (درجةٌ لكلّ فعل × قيمةٌ من الإعدادات) — ability-judge
+      const abilityPoints = abilityPointsFor(abilityResults, cfg);
+      // ⚖️ حكمُ الصفقات عند الختم (حين يُعرف مَن فاز) — قرار المالك 2026-12-06
       const playerDeals = tracking.dealOutcomes.filter(d => d.initiatorPhysicalId === p.physicalId);
-      const successfulDealsCount = playerDeals.filter(d => d.success).length;
-      const failedDealsCount = playerDeals.filter(d => !d.success && !playerIsMafia).length;
-      const mafiaDealOnMafiaCount = playerDeals.filter(d => !d.success && playerIsMafia).length;
+      const dealVerdicts = playerDeals.map(d => judgeDeal({
+        initiatorRole: d.initiatorRole ?? p.role, targetRole: d.targetRole, targetWon: seatWon(d.targetPhysicalId),
+      }));
+      const successfulDealsCount = dealVerdicts.filter(v => v === 'SUCCESS').length;
+      const failedDealsCount = dealVerdicts.filter(v => v === 'FAILED').length;
+      const mafiaDealOnMafiaCount = dealVerdicts.filter(v => v === 'MAFIA_ON_MAFIA').length;
       // ⚔️ مواجهات النهار التي نفّذها كطالب — أثرها مختومٌ من تصويت الجولة نفسها فقط
       const myConfrontations = (tracking.confrontations || []).filter(c => c.requesterPhysicalId === p.physicalId);
       const successfulConfrontationsCount = myConfrontations.filter(c => c.outcome === 'MAFIA_EXPOSED').length;
@@ -231,6 +253,7 @@ export async function finalizeMatch(state: GameState): Promise<void> {
         assassinContractsCompleted: assassinStateFor(state, p.physicalId)?.completedCount
           ?? (p.role === 'ASSASSIN' ? state.assassinState?.completedCount || 0 : 0),
         neutralWon: isNeutralRole ? won : null,
+        abilityPoints,
         // 🔮 مهارات موسم النبوءة — أصفارٌ في مباراةٍ بلا كروته
         ...(() => { const s = prophecySkillsFor(state, p.physicalId); return { prophecyTrueCount: s.prophecyTrue, prophecyVoteRightCount: s.prophecyVoteRight, frameLandedCount: s.frameLanded }; })(),
       };
@@ -270,7 +293,7 @@ export async function finalizeMatch(state: GameState): Promise<void> {
         eliminatedDuring: elimEntry ? (elimEntry.eliminatedBy === 'NIGHT_KILL' || elimEntry.eliminatedBy === 'SNIPER' ? 'NIGHT' : 'DAY') : null,
         roundsSurvived,
         dealInitiated: p.role === 'ASSASSIN' ? false : !!dealOutcome,
-        dealSuccess: dealOutcome ? dealOutcome.success : null,
+        dealSuccess: dealOutcome ? dealVerdicts[0] === 'SUCCESS' : null,
         confrontationInitiated: myConfrontations.length > 0,
         confrontationOutcome,
         pulseWins,

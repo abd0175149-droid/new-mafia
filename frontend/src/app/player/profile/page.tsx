@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { RANK_NAMES_AR as RANK_NAME_OF } from '@/lib/ranks';
 import { motion, AnimatePresence } from 'framer-motion';
 import Link from 'next/link';
 import { ImageCropper } from '@/components/ImageCropper';
@@ -219,6 +220,8 @@ export default function PlayerProfilePage(){
   const [settingsOpen,setSettingsOpen]=useState(false);
   const [leaderboard,setLeaderboard]=useState<any[]>([]);
   const [progCfg,setProgCfg]=useState<any>(null); // ⚙️ إعدادات التقدم الحيّة من الخادم (أرقام الدليل)
+  // 📖 دليلُ الرانك من الخادم — يحلّ محلّ النصوص المكتوبة هنا (كانت تقول «يُقصى هو أيضاً» ولا تذكر الغياب)
+  const [rankGuide,setRankGuide]=useState<{sections:{id:string;icon:string;title:string;lines:{label:string;value?:number;text?:string}[];notes?:string[]}[]}|null>(null);
   const fileInputRef=useRef<HTMLInputElement>(null);
   const nameInputRef=useRef<HTMLInputElement>(null);
   const settingsRef=useRef<HTMLDivElement>(null);
@@ -274,7 +277,7 @@ export default function PlayerProfilePage(){
       .catch(()=>setError('خطأ في الاتصال'))
       .finally(()=>setLoading(false));
     fetch('/api/player-app/leaderboard',{headers:getAuthHeaders()}).then(r=>r.json()).then(d=>{if(Array.isArray(d))setLeaderboard(d.slice(0,5));}).catch(()=>{});
-    fetch('/api/progression-settings/public').then(r=>r.json()).then(d=>{if(d?.success)setProgCfg(d.config);}).catch(()=>{});
+    fetch('/api/progression-settings/public').then(r=>r.json()).then(d=>{if(d?.success){setProgCfg(d.config);setRankGuide(d.guide||null);}}).catch(()=>{});
     // 🏙️ المدن النشطة — لإعداد «مدينتي الأساسيّة»
     fetch('/api/cities/public').then(r=>r.json()).then(d=>{if(d?.success&&Array.isArray(d.cities))setCities(d.cities.map((c:any)=>({id:c.id,name:c.name})));}).catch(()=>{});
   },[getAuthHeaders]);
@@ -372,7 +375,6 @@ export default function PlayerProfilePage(){
   // ⚙️ أرقام دليل التقدم من إعدادات الخادم — القيم بعد ?? احتياط فقط ريثما يصل الكونفج
   const cfgXp=progCfg?.xp||{};
   const cfgRr=progCfg?.rr||{};
-  const cfgRanks=progCfg?.ranks||{};
   const fmtPts=(v:number)=>`${v>0?'+':''}${v}`;
   // XP المستوى التالي: قيمة الخادم أولاً، وإلا حسبة معادلة المستوى من الكونفج
   const nextLevelXP=progression?.nextLevelXP||Math.floor((progCfg?.level?.baseXP??500)*Math.pow(progression?.level||1,progCfg?.level?.exponent??1.2));
@@ -896,7 +898,6 @@ export default function PlayerProfilePage(){
                     {l:'المشاركة في مباراة',v:fmtPts(cfgXp.participation??20)},
                     {l:'فوز الفريق',v:fmtPts(cfgXp.teamWin??50)},
                     {l:'النجاة كل جولة',v:fmtPts(cfgXp.survivalPerRound??5)},
-                    {l:'استخدام القدرة بشكل صحيح',v:fmtPts(cfgXp.abilityCorrect??10)},
                     {l:'اتفاقية ناجحة (هدف مافيا)',v:fmtPts(cfgXp.citizenDealOnMafia??50)},
                     {l:'إقصاء خصم (فريقي)',v:fmtPts(cfgXp.teamEliminationBonus??15)},
                   ].map((s,i)=>(
@@ -909,7 +910,6 @@ export default function PlayerProfilePage(){
                 <div className="mt-2 bg-red-500/5 border border-red-500/10 rounded-lg p-2 space-y-1">
                   <p className="text-[10px] text-red-400 font-bold">⬇ عقوبات XP:</p>
                   {[
-                    {l:'قدرة خاصة خاطئة',v:fmtPts(cfgXp.abilityIncorrect??-5)},
                     {l:'اتفاقية فاشلة (هدف مواطن)',v:fmtPts(cfgXp.failedDeal??-10)},
                   ].map((s,i)=>(
                     <div key={i} className="flex justify-between text-[10px]">
@@ -926,75 +926,32 @@ export default function PlayerProfilePage(){
                 <p className="text-[11px] text-gray-400">عند جمع XP كافي ترتفع مستوى تلقائياً. كل مستوى يحتاج XP أكثر من السابق.</p>
               </div>
 
-              {/* RR Section */}
-              <div className="bg-purple-500/5 border border-purple-500/10 rounded-xl p-3">
-                <h3 className="text-sm font-bold text-purple-400 mb-2">🏆 تقييم الرتبة (RR)</h3>
-                <p className="text-[11px] text-gray-400 mb-2">يحدد رتبتك ومكانتك التنافسية:</p>
-                <div className="space-y-1">
-                  <p className="text-[10px] text-green-400 font-bold mb-1">⬆ مصادر الزيادة:</p>
-                  {[
-                    {l:'فوز الفريق',v:fmtPts(cfgRr.teamWin??20),c:'text-green-400'},
-                    {l:'اتفاقية ناجحة (هدف مافيا)',v:fmtPts(cfgRr.citizenDealOnMafia??20),c:'text-green-400'},
-                    {l:'النجاة حتى النهاية',v:fmtPts(cfgRr.survivedToEnd??5),c:'text-green-400'},
-                    {l:'قدرة خاصة صحيحة',v:fmtPts(cfgRr.abilityCorrect??5),c:'text-green-400'},
-                  ].map((s,i)=>(
-                    <div key={i} className="flex justify-between text-[10px]">
-                      <span className="text-gray-300">{s.l}</span>
-                      <span className={`font-bold font-mono ${s.c}`}>{s.v} RR</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-2 space-y-1">
-                  <p className="text-[10px] text-red-400 font-bold mb-1">⬇ مصادر النقصان:</p>
-                  {[
-                    {l:'خسارة الفريق',v:fmtPts(cfgRr.teamLoss??-20),c:'text-red-400'},
-                    {l:'اتفاقية فاشلة (هدف مواطن)',v:fmtPts(cfgRr.failedDeal??-30),c:'text-red-400'},
-                    {l:'قدرة خاصة خاطئة',v:fmtPts(cfgRr.abilityIncorrect??-5),c:'text-red-400'},
-                  ].map((s,i)=>(
-                    <div key={i} className="flex justify-between text-[10px]">
-                      <span className="text-gray-300">{s.l}</span>
-                      <span className={`font-bold font-mono ${s.c}`}>{s.v} RR</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Ranks Section */}
-              <div className="bg-red-500/5 border border-red-500/10 rounded-xl p-3">
-                <h3 className="text-sm font-bold text-red-400 mb-2">🎖️ الرتب</h3>
-                <p className="text-[11px] text-gray-400 mb-2">عند اكتمال RR المطلوب تترقى للرتبة التالية:</p>
-                <div className="space-y-1.5">
-                  {[
-                    {icon:'🕵️',name:'مُخبر',rr:String(cfgRanks.INFORMANT?.rrRequired??100),tier:'INFORMANT'},
-                    {icon:'⚔️',name:'جندي',rr:String(cfgRanks.SOLDIER?.rrRequired??200),tier:'SOLDIER'},
-                    {icon:'🎖️',name:'كابو',rr:String(cfgRanks.CAPO?.rrRequired??300),tier:'CAPO'},
-                    {icon:'💎',name:'أندربوس',rr:String(cfgRanks.UNDERBOSS?.rrRequired??400),tier:'UNDERBOSS'},
-                    {icon:'👑',name:'الأب الروحي',rr:'—',tier:'GODFATHER'},
-                  ].map((r,i)=>(
-                    <div key={i} className={`flex items-center gap-2 text-[11px] px-2 py-1.5 rounded-lg ${r.tier===(progression?.rankTier||'INFORMANT')?'bg-white/5 border border-white/10':''}`}>
-                      <span className="text-lg">{r.icon}</span>
-                      <span className="flex-1 text-gray-300">{r.name}</span>
-                      {r.rr!=='—'&&<span className="text-gray-500 text-[10px]">{r.rr} RR للترقية</span>}
-                      {r.tier===(progression?.rankTier||'INFORMANT')&&<span className="text-amber-400 text-[9px]">أنت هنا</span>}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Deal Explanation */}
-              <div className="bg-orange-500/5 border border-orange-500/10 rounded-xl p-3 space-y-2">
-                <h3 className="text-sm font-bold text-orange-400">🤝 متى تنجح الاتفاقية؟</h3>
-                <div className="space-y-1.5 text-[11px]">
-                  <div className="flex items-start gap-2">
-                    <span className="text-green-400 mt-0.5">✅</span>
-                    <p className="text-gray-300"><strong className="text-green-400">ناجحة:</strong> صوّت عليها الأغلبية <strong>و</strong> كان الهدف مافيا فعلاً</p>
+              {/* 📖 الرانك — من دليل الخادم (services/rank-guide.ts): الإعداداتُ نفسها التي يُحسب بها */}
+              {rankGuide?.sections?.length ? rankGuide.sections.map(sec => (
+                <div key={sec.id} className="bg-purple-500/5 border border-purple-500/10 rounded-xl p-3">
+                  <h3 className="text-sm font-bold text-purple-400 mb-2">{sec.icon} {sec.title}</h3>
+                  <div className="space-y-1">
+                    {sec.lines.map((ln, i) => (
+                      <div key={i} className="flex justify-between gap-3 text-[10px]">
+                        <span className="text-gray-300">{ln.label}</span>
+                        {typeof ln.value === 'number'
+                          ? <span className={`shrink-0 font-bold font-mono ${ln.value < 0 ? 'text-red-400' : 'text-green-400'}`} dir="ltr">{ln.value > 0 ? '+' : ''}{ln.value}</span>
+                          : <span className="shrink-0 font-bold text-purple-300">{ln.text}</span>}
+                      </div>
+                    ))}
                   </div>
-                  <div className="flex items-start gap-2">
-                    <span className="text-red-400 mt-0.5">❌</span>
-                    <p className="text-gray-300"><strong className="text-red-400">فاشلة:</strong> الهدف كان مواطناً — المبادر يُعاقب بـ <strong className="text-red-400">{fmtPts(cfgRr.failedDeal??-30)} RR</strong> و <strong className="text-red-400">{fmtPts(cfgXp.failedDeal??-10)} XP</strong> ويُقصى هو أيضاً!</p>
-                  </div>
+                  {sec.id === 'tiers' && (
+                    <p className="text-[10px] text-amber-400 mt-2">رتبتك الآن: {RANK_NAME_OF[progression?.rankTier || 'INFORMANT'] || progression?.rankTier}</p>
+                  )}
+                  {sec.notes?.length ? (
+                    <ul className="mt-2 space-y-0.5 text-[10px] text-gray-500">
+                      {sec.notes.map((n, i) => <li key={i}>• {n}</li>)}
+                    </ul>
+                  ) : null}
                 </div>
-              </div>
+              )) : (
+                <p className="text-[11px] text-gray-500 text-center py-2">جاري تحميل دليل الرانك…</p>
+              )}
 
               <button onClick={()=>setGuideOpen(false)}
                 className="w-full py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 text-sm font-bold hover:bg-amber-500/20 transition">

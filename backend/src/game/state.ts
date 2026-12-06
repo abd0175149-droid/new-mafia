@@ -272,6 +272,8 @@ export interface AssassinContract {
   descriptionAr?: string;         // وصف المهمة بالعربي (نسخة جديدة)
   completed: boolean;
   completedAtRound?: number;
+  completedBySeat?: number;       // 🔪 مَن نفّذه (للسجلّ — الرانكُ مشتركٌ بين الشريكين)
+  completedTargetSeat?: number;   // 🔪 على مَن — موتٌ واحدٌ لا يُغلق عقدين
 }
 
 export interface AssassinState {
@@ -432,8 +434,16 @@ export interface GameState {
   counted?: boolean;             // false ⇒ غرفةٌ غير محتسبة (بلا مكان ولا موسم)
   // ── تتبع الأداء للتقدم ──
   performanceTracking: {
-    dealOutcomes: Array<{ initiatorPhysicalId: number; targetPhysicalId: number; targetRole: string; success: boolean }>;
-    abilityResults: Array<{ physicalId: number; role: string; correct: boolean }>;
+    dealOutcomes: Array<{ initiatorPhysicalId: number; targetPhysicalId: number; targetRole: string; success: boolean; initiatorRole?: string | null }>;
+    // ⚖️ حكمُ كلّ قدرة (game/ability-judge) — الدرجةُ هنا والنقاطُ من الإعدادات عند الختم
+    abilityResults: Array<import('./ability-judge.js').AbilityResultEntry>;
+    // 🌙 سجلُّ الليالي الخام (مَن فعل ماذا بمن) — يُحفظ في matches.night_log ليُعاد الحساب منه لاحقاً
+    nightLog?: Array<{
+      round: number;
+      actions: Array<{ seat: number; role: string; ability: string; target: number | null; targetRole: string | null; random?: boolean; voided?: boolean; cancelled?: boolean }>;
+      blocks: Array<{ attacker: number; ability: string; protector: number; target: number }>;
+      deaths: number[];
+    }>;
     eliminationLog: Array<{ physicalId: number; eliminatedBy: string; round: number; team: 'MAFIA' | 'CITIZEN' | 'NEUTRAL' }>;
     // ⚖️ عقوبات الليدر أثناء المباراة — تُدمج في صفوف match_players عند finalizeMatch
     // (الدفتر = مصدر الحقيقة؛ الكتابة المباشرة أثناء اللعب كانت تصيب صفوفاً غير موجودة فتضيع)
@@ -502,6 +512,8 @@ export interface GameState {
     idle: Record<string, number | null>;
     /** مقعد → أرسل. */
     submitted: Record<string, boolean>;
+    /** ⚖️ `مقعد:قدرة` اختاره اللاعب بنفسه — غيرُه ملأه الخادم عشوائيّاً عند انتهاء الوقت (لا رانك له). */
+    picked?: Record<string, boolean>;
     /** موعدُ انتهاء المهلة — لحساب المتبقّي عند إعادة الاتصال. */
     deadline: number | null;
     /** الموجّه في شاشة المراجعة. */

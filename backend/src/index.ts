@@ -1045,6 +1045,14 @@ async function main() {
       await db.execute(sql`ALTER TABLE activities ADD COLUMN IF NOT EXISTS no_show_judged_at TIMESTAMP`);
       // 🗳️ سجلّ التصويت مع المباراة (يُقرأ بـSQL خام — لا عمود في مخطّط Drizzle كي لا يسبق الترحيل)
       await db.execute(sql`ALTER TABLE matches ADD COLUMN IF NOT EXISTS vote_log JSONB`);
+      // 🌙 سجلُّ الليالي والقدرات (2026-12-06) — أفعالُ الليل كانت تضيع مع الغرفة فلا يُعاد حسابُها
+      await db.execute(sql`ALTER TABLE matches ADD COLUMN IF NOT EXISTS night_log JSONB`);
+      // 💾 إعداداتُ التقدّم كاملةً في القاعدة (لا مفاتيح تُقرأ من الكود بصمت)
+      try {
+        const { persistFullConfig } = await import('./routes/progression-settings.routes.js');
+        const r = await persistFullConfig();
+        if (r.written) console.log(`💾 [progression] config persisted — added: ${r.added.join(', ') || '(none)'}`);
+      } catch (e: any) { console.warn('⚠️ [progression] persist config:', e?.message); }
       // 📉 خصم الغياب: إعفاءُ فعاليّة (مناسبةٌ خاصّة) + وسمُ الحكم مرّةً واحدة
       await db.execute(sql`ALTER TABLE activities ADD COLUMN IF NOT EXISTS absence_exempt BOOLEAN NOT NULL DEFAULT false`);
       await db.execute(sql`ALTER TABLE activities ADD COLUMN IF NOT EXISTS absence_judged_at TIMESTAMP`);

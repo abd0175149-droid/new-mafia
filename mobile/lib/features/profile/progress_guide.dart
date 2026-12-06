@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/api_client.dart';
 import '../../models/profile.dart';
-import '../../models/rank.dart' show ProgressionConfig, RankScale;
+import '../../models/rank.dart' show ProgressionConfig, RankScale, RankGuideSection;
 import 'profile_palette.dart';
 
 // ══════════════════════════════════════════════════════
@@ -33,6 +33,9 @@ class _GuideDialogState extends State<_GuideDialog> {
   /// null ريثما تصل الإعدادات — الافتراضيات تُعرض ثم تُستبدل بصمت.
   ProgressionConfig? _cfg;
 
+  /// 📖 دليلُ الخادم (services/rank-guide.ts) — حاضرٌ ⇒ يحلّ محلّ صناديق الرانك الحرفيّة
+  List<RankGuideSection> _guide = const [];
+
   @override
   void initState() {
     super.initState();
@@ -45,8 +48,10 @@ class _GuideDialogState extends State<_GuideDialog> {
         .get('/api/progression-settings/public')
         .catchError((_) => null);
     if (!mounted || r is! Map || r['config'] is! Map) return;
-    setState(() => _cfg = ProgressionConfig.fromJson(
-        Map<String, dynamic>.from(r['config'] as Map)));
+    setState(() {
+      _cfg = ProgressionConfig.fromJson(Map<String, dynamic>.from(r['config'] as Map));
+      _guide = RankGuideSection.listFrom(r['guide']);
+    });
   }
 
   // ── القيم: الإعدادات أوّلاً والحرفيّ احتياط ──
@@ -97,11 +102,18 @@ class _GuideDialogState extends State<_GuideDialog> {
                       const SizedBox(height: 16),
                       _levelBox(),
                       const SizedBox(height: 16),
-                      _rrBox(),
-                      const SizedBox(height: 16),
-                      _ranksBox(),
-                      const SizedBox(height: 16),
-                      _dealBox(),
+                      if (_guide.isNotEmpty)
+                        for (final sec in _guide) ...[
+                          _guideBox(sec),
+                          const SizedBox(height: 12),
+                        ]
+                      else ...[
+                        _rrBox(),
+                        const SizedBox(height: 16),
+                        _ranksBox(),
+                        const SizedBox(height: 16),
+                        _dealBox(),
+                      ],
                     ],
                   ),
                 ),
@@ -162,7 +174,6 @@ class _GuideDialogState extends State<_GuideDialog> {
         _row('المشاركة في مباراة', _signed(_xp('participation', 20), 'XP'), Tw.amber400),
         _row('فوز الفريق', _signed(_xp('teamWin', 50), 'XP'), Tw.amber400),
         _row('النجاة كل جولة', _signed(_xp('survivalPerRound', 5), 'XP'), Tw.amber400),
-        _row('استخدام القدرة بشكل صحيح', _signed(_xp('abilityCorrect', 10), 'XP'), Tw.amber400),
         _row('اتفاقية ناجحة (هدف مافيا)', _signed(_xp('citizenDealOnMafia', 50), 'XP'), Tw.amber400),
         _row('إقصاء خصم (فريقي)', _signed(_xp('teamEliminationBonus', 15), 'XP'), Tw.amber400),
         const SizedBox(height: 10),
@@ -175,10 +186,24 @@ class _GuideDialogState extends State<_GuideDialog> {
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('⬇ عقوبات XP:', style: ar(10, color: Tw.red400, weight: FontWeight.w700)),
-            _row('قدرة خاصة خاطئة', _signed(_xp('abilityIncorrect', -5), 'XP'), Tw.red400),
             _row('اتفاقية فاشلة (هدف مواطن)', _signed(_xp('failedDeal', -10), 'XP'), Tw.red400),
           ]),
         ),
+      ]);
+
+  // 📖 قسمٌ من دليل الخادم — قيمُ الرانك الحيّة بإشارتها
+  Widget _guideBox(RankGuideSection sec) => _box(Tw.purple500, [
+        Text('${sec.icon} ${sec.title}',
+            style: ar(13, color: Tw.purple400, weight: FontWeight.w700)),
+        for (final l in sec.lines)
+          _row(l.label, l.value != null ? _signed(l.value!, '').trim() : (l.text ?? ''),
+              (l.value ?? 0) < 0 ? Tw.red400 : Tw.green400),
+        if (sec.notes.isNotEmpty) const SizedBox(height: 6),
+        for (final n in sec.notes)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text('• $n', style: ar(10, color: Tw.gray500)),
+          ),
       ]);
 
   Widget _levelBox() => _box(Tw.cyan500, [
@@ -198,12 +223,10 @@ class _GuideDialogState extends State<_GuideDialog> {
         _row('فوز الفريق', _signed(_rr('teamWin', 20), 'RR'), Tw.green400),
         _row('اتفاقية ناجحة (هدف مافيا)', _signed(_rr('citizenDealOnMafia', 20), 'RR'), Tw.green400),
         _row('النجاة حتى النهاية', _signed(_rr('survivedToEnd', 5), 'RR'), Tw.green400),
-        _row('قدرة خاصة صحيحة', _signed(_rr('abilityCorrect', 5), 'RR'), Tw.green400),
         const SizedBox(height: 8),
         Text('⬇ مصادر النقصان:', style: ar(10, color: Tw.red400, weight: FontWeight.w700)),
         _row('خسارة الفريق', _signed(_rr('teamLoss', -20), 'RR'), Tw.red400),
         _row('اتفاقية فاشلة (هدف مواطن)', _signed(_rr('failedDeal', -30), 'RR'), Tw.red400),
-        _row('قدرة خاصة خاطئة', _signed(_rr('abilityIncorrect', -5), 'RR'), Tw.red400),
       ]);
 
   Widget _ranksBox() {
@@ -276,7 +299,7 @@ class _GuideDialogState extends State<_GuideDialog> {
               TextSpan(
                   text: ltrRun(_signed(_xp('failedDeal', -10), 'XP')),
                   style: ar(11, color: Tw.red400, weight: FontWeight.w700)),
-              TextSpan(text: ' ويُقصى هو أيضاً!', style: ar(11, color: Tw.gray300)),
+              TextSpan(text: ' ويخرج معه إن كان الهدف مواطناً صالحاً.', style: ar(11, color: Tw.gray300)),
             ])),
           ),
         ]),

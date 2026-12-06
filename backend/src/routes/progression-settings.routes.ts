@@ -10,6 +10,8 @@ import { progressionConfig } from '../schemas/admin.schema.js';
 import { players } from '../schemas/player.schema.js';
 import { matchPlayers, matches } from '../schemas/game.schema.js';
 import { authenticate, adminOnly } from '../middleware/auth.js';
+import { DEFAULT_ABILITY_RULES, ABILITY_RULE_DEFS, abilityRulesOf, type AbilityRuleId } from '../game/ability-judge.js';
+import { buildRankGuide } from '../services/rank-guide.js';
 
 const router = Router();
 
@@ -94,6 +96,10 @@ const DEFAULT_CONFIG = {
     SILENCER:    { correctXp: 10, correctRr: 5, wrongXp: -5, wrongRr: -5 }, // أسكت غير مافيا (مفيد) ✓
     WITCH:       { correctXp: 10, correctRr: 5, wrongXp: -5, wrongRr: -5 }, // عطّل دوراً صاحب قدرة ✓
   },
+  // ⚖️ نقاطُ القدرات بالحكم الموحّد (game/ability-judge — قرارات المالك 2026-12-06).
+  //    مفتاحٌ لكلّ قدرة: كاملة/نصف/ضرر × خبرة/رانك. هذه هي المستعمَلة في كلّ مباراةٍ جديدة؛
+  //    roleAbilities أعلاه بقيت لعرض المباريات القديمة فقط.
+  abilityRules: DEFAULT_ABILITY_RULES,
   level: {
     baseXP: 500,
     exponent: 1.2,
@@ -118,6 +124,8 @@ function mergeWithDefaults(dbConfig: any) {
     ranks: { ...DEFAULT_CONFIG.ranks, ...(dbConfig.ranks || {}) },
     level: { ...DEFAULT_CONFIG.level, ...(dbConfig.level || {}) },
     roleAbilities: { ...DEFAULT_CONFIG.roleAbilities, ...(dbConfig.roleAbilities || {}) },
+    abilityRules: Object.fromEntries(Object.entries(DEFAULT_CONFIG.abilityRules).map(([k, v]) =>
+      [k, { ...v, ...((dbConfig.abilityRules || {})[k] || {}) }])) as typeof DEFAULT_CONFIG.abilityRules,
   };
 }
 
@@ -146,11 +154,33 @@ async function getConfig() {
   return configCache;
 }
 
+/**
+ * 📱 ما تعرضه نسخُ التطبيق القديمة (قبل دليل الخادم): كانت تقرأ roleAbilities والقيمَ العامّة
+ * للقدرة وتعرضها كما هي. الحسابُ صار بالقدرة لا بالدور (abilityRules)، فتُعرض لها القيمُ
+ * الجديدة مُسقطةً على الأدوار — كي لا تُظهر أرقاماً لم تعد تُحسب. لا يمسّ الحساب.
+ */
+function legacyClientView(config: any) {
+  const rules = abilityRulesOf(config);
+  const byRole: Record<string, AbilityRuleId> = {
+    SHERIFF: 'INVESTIGATE', DOCTOR: 'PROTECT', NURSE: 'PROTECT', SNIPER: 'SNIPE', POLICEWOMAN: 'POLICE_SHOT',
+    WITCH: 'DISABLE_ABILITY', GODFATHER: 'KILL', SILENCER: 'SILENCE', DECEIVER: 'MASK', GUARANTOR: 'GUARANTEE',
+  };
+  const roleAbilities = Object.fromEntries(Object.entries(byRole).map(([role, id]) => [role, {
+    correctXp: rules[id].fullXp, correctRr: rules[id].fullRr, wrongXp: rules[id].harmXp ?? 0, wrongRr: rules[id].harmRr ?? 0,
+  }]));
+  return {
+    ...config,
+    xp: { ...config.xp, abilityCorrect: rules.PROTECT.fullXp, abilityIncorrect: 0 },
+    rr: { ...config.rr, abilityCorrect: rules.PROTECT.fullRr, abilityIncorrect: 0 },
+    roleAbilities,
+  };
+}
+
 // ── GET /api/progression-settings (Admin) ──────────
 router.get('/', authenticate, async (_req: Request, res: Response) => {
   try {
     const config = await getConfig();
-    res.json({ success: true, config });
+    res.json({ success: true, config, abilityRuleDefs: ABILITY_RULE_DEFS });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -160,7 +190,11 @@ router.get('/', authenticate, async (_req: Request, res: Response) => {
 router.get('/public', async (_req: Request, res: Response) => {
   try {
     const config = await getConfig();
-    res.json({ success: true, config });
+    // 📖 دليلُ الرانك مبنيٌّ من الإعدادات نفسها التي يُحسب بها — فلا يقول الدليلُ غيرَ ما يُحسب
+    // (استيرادٌ متأخّر: خدمةُ التقدّم تستورد هذا الملفّ — دائرةٌ لو استوردناها في الأعلى)
+    const { RANK_NAMES_AR } = await import('../services/progression.service.js');
+    const { ABSENCE_RR } = await import('../services/absence-penalty.service.js');
+    res.json({ success: true, config: legacyClientView(config), guide: buildRankGuide(config, { rankNames: RANK_NAMES_AR, absenceRr: ABSENCE_RR }) });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -351,6 +385,40 @@ router.post('/player/:playerId/adjust', authenticate, adminOnly, async (req: Req
 });
 
 // ── دالة مُصدّرة لاستخدامها في progression.service ──
-export { getConfig as getProgressionConfig, DEFAULT_CONFIG };
+/**
+ * 💾 يكتب الإعداداتِ كاملةً في القاعدة (المخزَّن + كلُّ مفتاحٍ ناقصٍ بقيمته الافتراضيّة).
+ * 🔴 كانت مفاتيحُ المواجهات والنبض والنبوءة والقارئة غائبةً عن المخزَّن فتُقرأ من الكود —
+ *    فتعديلُ رقمٍ في الكود كان يغيّر الحسابَ الحيّ بصمت. بعد هذا: القاعدةُ هي المرجع،
+ *    والمفتاحُ الجديد يُكتب مرّةً عند أوّل تشغيلٍ بعد إضافته. لا يكتب شيئاً إن لم يتغيّر.
+ */
+async function persistFullConfig(): Promise<{ written: boolean; added: string[] }> {
+  const db = getDB();
+  if (!db) return { written: false, added: [] };
+  const rows = await db.select().from(progressionConfig).where(eq(progressionConfig.key, 'progression')).limit(1);
+  const stored: any = rows[0]?.value || null;
+  const merged = mergeWithDefaults(stored);
+  // (jsonb يعيد ترتيب المفاتيح — المقارنةُ بترتيبٍ ثابت لا بالنصّ كما هو)
+  const canon = (v: any): any => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v;
+  if (stored && JSON.stringify(canon(stored)) === JSON.stringify(canon(merged))) return { written: false, added: [] };
+  const added: string[] = [];
+  const walk = (a: any, b: any, path: string) => {
+    for (const k of Object.keys(b || {})) {
+      const pth = path ? `${path}.${k}` : k;
+      if (a == null || !(k in a)) added.push(pth);
+      else if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k])) walk(a[k], b[k], pth);
+    }
+  };
+  walk(stored, merged, '');
+  if (rows.length === 0) {
+    await db.insert(progressionConfig).values({ key: 'progression', value: merged } as any).onConflictDoNothing();
+  } else {
+    await db.update(progressionConfig).set({ value: merged, updatedAt: new Date() } as any).where(eq(progressionConfig.key, 'progression'));
+  }
+  configCache = null;
+  return { written: true, added };
+}
+
+export { getConfig as getProgressionConfig, DEFAULT_CONFIG, persistFullConfig };
 
 export default router;

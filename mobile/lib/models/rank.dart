@@ -273,8 +273,41 @@ class ProgressionConfig {
   }
 }
 
+/// 📖 دليلُ الرانك كما يبنيه الخادم (`services/rank-guide.ts`) من الإعدادات
+/// نفسها التي يُحسب بها — أقسامٌ وسطورٌ بقيمها الحيّة. حاضرٌ ⇒ يُعرض وحده،
+/// فلا يقول التطبيقُ غيرَ ما يُحسب (كان يقول «الرانك يمكن أن يكون بالسالب»).
+class RankGuideLine {
+  const RankGuideLine(this.label, this.value, this.text);
+  final String label;
+  final int? value;
+  final String? text;
+}
+
+class RankGuideSection {
+  const RankGuideSection(this.id, this.icon, this.title, this.lines, this.notes);
+  final String id, icon, title;
+  final List<RankGuideLine> lines;
+  final List<String> notes;
+
+  static List<RankGuideSection> listFrom(dynamic guide) {
+    final out = <RankGuideSection>[];
+    final secs = guide is Map ? guide['sections'] : null;
+    if (secs is! List) return out;
+    for (final s in secs.whereType<Map>()) {
+      final lines = <RankGuideLine>[];
+      for (final l in (s['lines'] as List? ?? const []).whereType<Map>()) {
+        final v = l['value'];
+        lines.add(RankGuideLine('${l['label'] ?? ''}', v is num ? v.toInt() : null, l['text'] as String?));
+      }
+      out.add(RankGuideSection('${s['id'] ?? ''}', '${s['icon'] ?? ''}', '${s['title'] ?? ''}', lines,
+          (s['notes'] as List? ?? const []).map((e) => '$e').toList()));
+    }
+    return out;
+  }
+}
+
 /// صفّ فعلٍ في تبويب «النقاط» — البنية والأيقونة والوصف ثابتة، والقيم
-/// من الخادم.
+/// من الخادم. (احتياطٌ فقط حين لا يصل الدليل من الخادم.)
 class ScoringAction {
   const ScoringAction(this.key, this.label, this.icon, this.desc);
   final String key, label, icon, desc;

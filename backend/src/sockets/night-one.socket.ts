@@ -298,6 +298,7 @@ export function registerOneNightEvents(io: Server, socket: Socket) {
           const valid = await getAvailableTargets(state, s.abilityId, seat, dyn);
           if (!valid.some(v => v.physicalId === t)) continue;
           on.choices[slotKey(seat, s.abilityId)] = t;
+          (on.picked ||= {})[slotKey(seat, s.abilityId)] = true;   // ⚖️ اختارَه اللاعب بنفسه
         }
       }
       on.submitted[String(seat)] = true;
@@ -384,10 +385,13 @@ export function registerOneNightEvents(io: Server, socket: Socket) {
       const on = state.oneNight;
 
       // 🌐 في الغرف البعيدة لا يُقبل تعديلُ المضيف — اختياراتُ اللاعبين نهائيّة (مكافحة غش).
+      // ⚖️ ما عدّله الموجّه بيده اختيارٌ مقصود (يُدخل ما قاله اللاعب) — لا عشوائيّ
+      const overridden = new Set<string>();
       if (Array.isArray(data.overrides) && !state.config?.isRemote) {
         for (const o of data.overrides) {
           if (!on.plan.some(s => s.seat === o.seat && s.abilityId === o.abilityId)) continue;
           on.choices[slotKey(o.seat, o.abilityId)] = o.targetPhysicalId ?? null;
+          overridden.add(slotKey(o.seat, o.abilityId));
         }
       }
 
@@ -396,7 +400,9 @@ export function registerOneNightEvents(io: Server, socket: Socket) {
       state.dynamicNightState.actions = {};
       for (const s of on.plan) {
         const t = on.choices[slotKey(s.seat, s.abilityId)] ?? null;
-        const action = { abilityId: s.abilityId, performerPhysicalId: s.seat, targetPhysicalId: t, skipped: t == null };
+        // 🎲 لم يختره اللاعب ولم يعدّله الموجّه ⇒ الهدفُ من fillMissing عند انتهاء الوقت — لا رانك له
+        const random = t != null && !on.picked?.[slotKey(s.seat, s.abilityId)] && !overridden.has(slotKey(s.seat, s.abilityId));
+        const action = { abilityId: s.abilityId, performerPhysicalId: s.seat, targetPhysicalId: t, skipped: t == null, ...(random ? { random: true } : {}) };
         state.dynamicNightState.actions[actionKey(action)] = action;
       }
       on.review = false;

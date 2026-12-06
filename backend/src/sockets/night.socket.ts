@@ -10,6 +10,7 @@ import { clearOneNightTimer } from './night-one.socket.js';
 import { getGameState, setGameState } from '../config/redis.js';
 import { resolveNight, resetNightActions, getAvailableTargets, checkPolicewomanTrigger } from '../game/night-resolver.js';
 import { Role, NIGHT_ACTIVE_ROLES, isMafiaRole, teamOfRole, getTeamCounts, MAFIA_KILL_PRIORITY } from '../game/roles.js';
+import { recordAbility, shotGrade } from '../game/ability-judge.js';
 import { WinResult, checkWinCondition } from '../game/win-checker.js';
 import { checkWinConditionDynamic } from '../game/dynamic-win-checker.js';
 import {
@@ -1812,20 +1813,16 @@ export function registerNightEvents(io: Server, socket: Socket) {
         team: teamOfRole(target.role), // المحايد NEUTRAL — لا مكافأة إقصاء لأحد
       });
 
-      // نقاط رانك
-      if (targetIsMafia) {
-        state.performanceTracking.abilityResults.push({
-          physicalId: state.policewomanState.policewomanPhysicalId,
-          role: 'POLICEWOMAN',
-          correct: true,
-        });
-      } else {
-        state.performanceTracking.abilityResults.push({
-          physicalId: state.policewomanState.policewomanPhysicalId,
-          role: 'POLICEWOMAN',
-          correct: false,
-        });
-      }
+      // ⚖️ نقاط رانك — كالقنّاص (قرار المالك 2026-12-06): مافيا أو محايد = صحيحة، مواطن = ضررٌ بالفريق
+      recordAbility(state, {
+        physicalId: state.policewomanState.policewomanPhysicalId,
+        role: 'POLICEWOMAN',
+        ability: 'POLICE_SHOT',
+        grade: shotGrade(target.role),
+        targetPhysicalId: target.physicalId,
+        targetRole: target.role || null,
+        round: state.round || 1,
+      });
 
       // فحص الفوز بعد الإقصاء
       let pendingWinner: string | null = null;

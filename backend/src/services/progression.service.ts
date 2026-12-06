@@ -4,6 +4,7 @@
 // ══════════════════════════════════════════════════════
 
 import { isMafiaRole } from '../game/roles.js';
+import { abilityLineMeta } from '../game/ability-judge.js';
 import { DEFAULT_CONFIG } from '../routes/progression-settings.routes.js';
 
 // ── أسماء الرتب (مستوحاة من عالم المافيا) ──────────
@@ -94,6 +95,7 @@ export function calculateMatchXP(params: {
   pulseWins?: number;                        // 🗳️ فوز بنبض القاعة
   pulseVindicatedCount?: number;             // 🗳️ القاعة مع الحقيقة
   pulseCorrectVotes?: number;                // 🗳️ حدس صائب (مقيّد بـ٣)
+  abilityXpTotal?: number;                   // ⚖️ خبرةُ القدرات المحكومة (ability-judge) — تحلّ محلّ العدّين
 }, cfg?: any, abilityRates?: { correctXp?: number; wrongXp?: number }): number {
   const c = cfg?.xp || DEFAULT_CONFIG.xp;
   let xp = 0;
@@ -117,6 +119,7 @@ export function calculateMatchXP(params: {
   xp += (params.pulseVindicatedCount || 0) * (c.pulseVindicated ?? 10);
   xp += Math.min(3, params.pulseCorrectVotes || 0) * (c.pulseCorrectVote ?? 3);
   xp += params.teamEliminationBonus;
+  xp += params.abilityXpTotal || 0;
 
   return Math.max(0, xp);
 }
@@ -134,6 +137,7 @@ export function calculateMatchRR(params: {
   survivedToEnd: boolean;
   abilityCorrectCount: number;
   abilityIncorrectCount: number;
+  abilityRrTotal?: number;   // ⚖️ رانكُ القدرات المحكومة (ability-judge)
 }, cfg?: any, abilityRates?: { correctRr?: number; wrongRr?: number }): number {
   const c = cfg?.rr || DEFAULT_CONFIG.rr;
   let rr = 0;
@@ -152,6 +156,7 @@ export function calculateMatchRR(params: {
   if (params.survivedToEnd) rr += c.survivedToEnd;
   rr += params.abilityCorrectCount * abCorrect;
   rr += params.abilityIncorrectCount * abWrong;
+  rr += params.abilityRrTotal || 0;
 
   return rr;
 }
@@ -185,6 +190,8 @@ export function computeMatchReward(opts: {
   prophecyTrueCount?: number;
   prophecyVoteRightCount?: number;
   frameLandedCount?: number;
+  /** ⚖️ نقاطُ القدرات بالحكم الجديد (ability-judge.abilityPointsFor). حاضرةٌ ⇒ تحلّ محلّ عدّي الصحيحة/الخاطئة */
+  abilityPoints?: { xp: Record<string, number>; rr: Record<string, number>; xpTotal: number; rrTotal: number } | null;
 }, cfg?: any): { xpEarned: number; rrChange: number; won: boolean } {
   const c = cfg || DEFAULT_CONFIG;
   const role = opts.role;
@@ -226,13 +233,15 @@ export function computeMatchReward(opts: {
 
   // 🎭 معدّلات القدرة الخاصة بهذا الدور (إن وُجدت في الإعدادات، وإلا تسقط على العام)
   const roleAb = c?.roleAbilities?.[role];
+  const ap = opts.abilityPoints || null;
 
   const xpEarned = calculateMatchXP({
     participated: true,
     teamWon: won,
     roundsSurvived: opts.roundsSurvived,
-    abilityCorrectCount: opts.abilityCorrectCount,
-    abilityIncorrectCount: opts.abilityIncorrectCount,
+    abilityCorrectCount: ap ? 0 : opts.abilityCorrectCount,
+    abilityIncorrectCount: ap ? 0 : opts.abilityIncorrectCount,
+    abilityXpTotal: ap ? ap.xpTotal : 0,
     successfulDealsCount: opts.successfulDealsCount,
     failedDealsCount: opts.failedDealsCount,
     mafiaDealOnMafiaCount: opts.mafiaDealOnMafiaCount,
@@ -255,8 +264,9 @@ export function computeMatchReward(opts: {
     mafiaConfrontationOnMafiaCount: opts.mafiaConfrontationOnMafiaCount || 0,
     pulseVindicatedCount: opts.pulseVindicatedCount || 0,
     survivedToEnd: opts.survivedToEnd,
-    abilityCorrectCount: opts.abilityCorrectCount,
-    abilityIncorrectCount: opts.abilityIncorrectCount,
+    abilityCorrectCount: ap ? 0 : opts.abilityCorrectCount,
+    abilityIncorrectCount: ap ? 0 : opts.abilityIncorrectCount,
+    abilityRrTotal: ap ? ap.rrTotal : 0,
   }, c, roleAb ? { correctRr: roleAb.correctRr, wrongRr: roleAb.wrongRr } : undefined);
 
   const ps = prophecySkillPoints(opts, c);
@@ -285,6 +295,7 @@ export function computeMatchBreakdown(opts: {
   assassinContractsCompleted: number;
   neutralWon?: boolean | null;
   prophecyTrueCount?: number; prophecyVoteRightCount?: number; frameLandedCount?: number;
+  abilityPoints?: { xp: Record<string, number>; rr: Record<string, number>; xpTotal: number; rrTotal: number } | null;
 }, cfg?: any): { won: boolean; team: 'MAFIA' | 'CITIZEN' | 'NEUTRAL'; xp: Record<string, number>; rr: Record<string, number> } {
   const c = cfg || DEFAULT_CONFIG;
   const cx = c.xp || DEFAULT_CONFIG.xp;
@@ -317,6 +328,10 @@ export function computeMatchBreakdown(opts: {
   const roleAb = c?.roleAbilities?.[role];
   const abCorrXp = roleAb?.correctXp ?? cx.abilityCorrect, abWrongXp = roleAb?.wrongXp ?? cx.abilityIncorrect;
   const abCorrRr = roleAb?.correctRr ?? cr.abilityCorrect, abWrongRr = roleAb?.wrongRr ?? cr.abilityIncorrect;
+  // ⚖️ بنودُ القدرات بالحكم الجديد — بندٌ لكلّ (قدرة × درجة) بدل «صحيحة/خاطئة» العامّين
+  const ap = opts.abilityPoints || null;
+  const abXp = ap ? ap.xp : { abilityCorrect: opts.abilityCorrectCount * abCorrXp, abilityIncorrect: opts.abilityIncorrectCount * abWrongXp };
+  const abRr = ap ? ap.rr : { abilityCorrect: opts.abilityCorrectCount * abCorrRr, abilityIncorrect: opts.abilityIncorrectCount * abWrongRr };
 
   // 🔮 بنود النبوءة تُضاف وحدها إن كان لها قيمة — مباراةٌ بلا الموسم تفصيلُها كما كان حرفيّاً
   const ps = prophecySkillPoints(opts, c);
@@ -329,8 +344,7 @@ export function computeMatchBreakdown(opts: {
       participation: cx.participation,
       teamWin: won ? cx.teamWin : 0,
       survival: opts.roundsSurvived * cx.survivalPerRound,
-      abilityCorrect: opts.abilityCorrectCount * abCorrXp,
-      abilityIncorrect: opts.abilityIncorrectCount * abWrongXp,
+      ...abXp,
       dealSuccess: opts.successfulDealsCount * cx.citizenDealOnMafia,
       dealFailed: opts.failedDealsCount * cx.failedDeal,
       mafiaDealOnMafia: opts.mafiaDealOnMafiaCount * (cx.mafiaDealOnMafia ?? cx.failedDeal),
@@ -353,8 +367,7 @@ export function computeMatchBreakdown(opts: {
       mafiaConfrontationOnMafia: (opts.mafiaConfrontationOnMafiaCount || 0) * (cr.mafiaConfrontationOnMafia ?? -15),
       pulseVindicated: (opts.pulseVindicatedCount || 0) * (cr.pulseVindicated ?? 5),
       survivedToEnd: opts.survivedToEnd ? cr.survivedToEnd : 0,
-      abilityCorrect: opts.abilityCorrectCount * abCorrRr,
-      abilityIncorrect: opts.abilityIncorrectCount * abWrongRr,
+      ...abRr,
     },
   };
 }
@@ -384,6 +397,12 @@ const BREAKDOWN_META: Record<string, { label: string; icon: string }> = {
   bomb: { label: 'قدرة القنبلة', icon: '💣' },
   chipsBoost: { label: 'معزّز الخبرة ×2', icon: '⚡' },
   reconcile: { label: 'تسوية/أخرى', icon: '🧮' },
+  recruitBonus: { label: 'تعويض المُجنَّد (فاز)', icon: '🎖️' },
+  prophecyTrue: { label: 'نبوءةٌ صادقة', icon: '📜' },
+  prophecyVoteRight: { label: 'صوتٌ مع الحقيقة', icon: '🗳️' },
+  frameLanded: { label: 'تلفيقٌ نافذ', icon: '🎭' },
+  // ⚖️ بنودُ القدرات (ab_<القدرة>_<الدرجة>) — أسماؤها من ability-judge نفسه
+  ...abilityLineMeta(),
 };
 
 export interface BreakdownLine { key: string; label: string; icon: string; value: number; }
