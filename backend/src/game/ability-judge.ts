@@ -15,6 +15,8 @@
 //   • الهدفُ العشوائيّ عند انتهاء الوقت لا يأخذ ولا يخسر (لم يختره اللاعب).
 //   • صفقةُ مواطنٍ على محايد: ناجحةٌ على السفّاح، وعلى المهرّج وقارئة الفنجان ما لم يفز
 //     المُستهدَف — فإن فاز بها فهي صفقةٌ فاشلة. وصفقةُ المافيا لا تُحسب «غدراً» إلّا على مافيا.
+//   • صفقةُ المحايد (المهرّج، السفّاح، قارئة الفنجان) تُحسب كصفقة أيّ لاعب — على مافيا يأخذ،
+//     وعلى مواطنٍ يخسر (قرار المالك 2026-12-06 مساءً؛ كانت قبلها «لا شيء»).
 //
 // 🔴 الحكمُ هنا والقيمُ في الإعدادات (abilityRules): المحرّكُ يسجّل «ماذا حدث» بدرجةٍ
 //    (كاملة/نصف/ضرر/لا شيء)، والنقاطُ تُحسب عند ختم المباراة من الإعدادات وحدها.
@@ -280,8 +282,8 @@ export type DealVerdict = 'SUCCESS' | 'FAILED' | 'MAFIA_ON_MAFIA' | 'NONE';
  */
 export function judgeDeal(p: { initiatorRole: string | null | undefined; targetRole: string | null | undefined; targetWon: boolean }): DealVerdict {
   const ir = p.initiatorRole, tr = p.targetRole;
-  if (neutral(ir)) return 'NONE';
   if (mafia(ir)) return mafia(tr) ? 'MAFIA_ON_MAFIA' : 'NONE';
+  // المواطنُ والمحايدُ سواء من هنا: صفقةُ المحايد تُحسب كصفقة أيّ لاعب (قرار المالك 2026-12-06 مساءً)
   if (mafia(tr)) return 'SUCCESS';
   if (neutral(tr)) {
     if (tr === Role.ASSASSIN) return 'SUCCESS';
@@ -291,11 +293,10 @@ export function judgeDeal(p: { initiatorRole: string | null | undefined; targetR
 }
 
 /**
- * هل كانت الصفقة **صحيحة** — ما يُعرض للاعب في سجلّ مبارياته (deal_success) — وهو غيرُ نقاطها:
- *  • المستقلّ: صحيحةٌ بمعيار المدينة (على مافيا/سفّاح، أو مهرّجٍ/قارئةٍ لم يفوزا) ولا نقاط له (NONE).
- *  • المواطن: كحكمه تماماً. • المافيا: لا تُعرض صحيحةً أبداً (غدرٌ أو لا شيء).
+ * هل كانت الصفقة **صحيحة** — ما يُعرض للاعب في سجلّ مبارياته (deal_success).
+ * منذ أن صارت صفقةُ المحايد تُحسب كصفقة أيّ لاعب، الصحّةُ = النجاح بالنقاط تماماً.
+ * المافيا: لا تُعرض صحيحةً أبداً (غدرٌ أو لا شيء).
  */
 export function dealIsRight(p: { initiatorRole: string | null | undefined; targetRole: string | null | undefined; targetWon: boolean }): boolean {
-  if (neutral(p.initiatorRole)) return judgeDeal({ initiatorRole: Role.CITIZEN, targetRole: p.targetRole, targetWon: p.targetWon }) === 'SUCCESS';
   return judgeDeal(p) === 'SUCCESS';
 }

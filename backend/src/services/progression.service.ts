@@ -161,6 +161,16 @@ export function calculateMatchRR(params: {
   return rr;
 }
 
+/** 🤝 صفقاتُ المحايد — تُحسب كصفقة أيّ لاعب: ناجحةٌ تأخذ وفاشلةٌ تخسر (قرار المالك 2026-12-06 مساءً).
+ *  مصدرٌ واحد للمجموع (computeMatchReward) والتفصيل (computeMatchBreakdown). */
+function neutralDealPoints(opts: { successfulDealsCount?: number; failedDealsCount?: number }, c: any) {
+  const cx = c?.xp || DEFAULT_CONFIG.xp, cr = c?.rr || DEFAULT_CONFIG.rr;
+  const s = opts.successfulDealsCount || 0, f = opts.failedDealsCount || 0;
+  const xpParts = { dealSuccess: s * (cx.citizenDealOnMafia ?? 0), dealFailed: f * (cx.failedDeal ?? 0) };
+  const rrParts = { dealSuccess: s * (cr.citizenDealOnMafia ?? 0), dealFailed: f * (cr.failedDeal ?? 0) };
+  return { xpParts, rrParts, xp: xpParts.dealSuccess + xpParts.dealFailed, rr: rrParts.dealSuccess + rrParts.dealFailed };
+}
+
 // ══════════════════════════════════════════════════════
 // 🎯 المصدر الموحّد لحساب نقاط مباراة لاعب واحد (كل الأدوار)
 // يُستخدم في: حفظ سجل المباراة (match.service) + تطبيق الإجمالي (processMatchRewards)
@@ -199,10 +209,11 @@ export function computeMatchReward(opts: {
   // 🤡 المهرّج
   if (role === 'JESTER') {
     const won = opts.neutralWon ?? (opts.winner === 'JESTER');
+    const d = neutralDealPoints(opts, c);
     return {
       won,
-      xpEarned: Math.max(0, won ? (c.xp?.jesterWin ?? 50) : (c.xp?.jesterLoss ?? 0)),
-      rrChange: won ? (c.rr?.jesterWin ?? 30) : (c.rr?.jesterLoss ?? -10),
+      xpEarned: Math.max(0, (won ? (c.xp?.jesterWin ?? 50) : (c.xp?.jesterLoss ?? 0)) + d.xp),
+      rrChange: (won ? (c.rr?.jesterWin ?? 30) : (c.rr?.jesterLoss ?? -10)) + d.rr,
     };
   }
 
@@ -210,10 +221,11 @@ export function computeMatchReward(opts: {
   //    تُضاف مفاتيحها في مرحلة الرانك (قرار المالك ٢٣).
   if (role === 'CUP_READER') {
     const won = opts.neutralWon === true;
+    const d = neutralDealPoints(opts, c);
     return {
       won,
-      xpEarned: Math.max(0, won ? (c.xp?.cupReaderWin ?? c.xp?.jesterWin ?? 50) : (c.xp?.cupReaderLoss ?? c.xp?.jesterLoss ?? 0)),
-      rrChange: won ? (c.rr?.cupReaderWin ?? c.rr?.jesterWin ?? 30) : (c.rr?.cupReaderLoss ?? c.rr?.jesterLoss ?? -10),
+      xpEarned: Math.max(0, (won ? (c.xp?.cupReaderWin ?? c.xp?.jesterWin ?? 50) : (c.xp?.cupReaderLoss ?? c.xp?.jesterLoss ?? 0)) + d.xp),
+      rrChange: (won ? (c.rr?.cupReaderWin ?? c.rr?.jesterWin ?? 30) : (c.rr?.cupReaderLoss ?? c.rr?.jesterLoss ?? -10)) + d.rr,
     };
   }
 
@@ -221,8 +233,9 @@ export function computeMatchReward(opts: {
   if (role === 'ASSASSIN') {
     const won = opts.neutralWon ?? (opts.winner === 'ASSASSIN');
     const contracts = opts.assassinContractsCompleted || 0;
-    const xp = Math.max(0, (won ? (c.xp?.assassinWin ?? 80) : (c.xp?.assassinLoss ?? 10)) + contracts * (c.xp?.assassinContractComplete ?? 15));
-    const rr = (won ? (c.rr?.assassinWin ?? 30) : (c.rr?.assassinLoss ?? -15)) + contracts * (c.rr?.assassinContractComplete ?? 10);
+    const d = neutralDealPoints(opts, c);
+    const xp = Math.max(0, (won ? (c.xp?.assassinWin ?? 80) : (c.xp?.assassinLoss ?? 10)) + contracts * (c.xp?.assassinContractComplete ?? 15) + d.xp);
+    const rr = (won ? (c.rr?.assassinWin ?? 30) : (c.rr?.assassinLoss ?? -15)) + contracts * (c.rr?.assassinContractComplete ?? 10) + d.rr;
     return { won, xpEarned: xp, rrChange: rr };
   }
 
@@ -305,21 +318,21 @@ export function computeMatchBreakdown(opts: {
   if (role === 'JESTER') {
     const won = opts.neutralWon ?? (opts.winner === 'JESTER');
     return { won, team: 'NEUTRAL',
-      xp: { neutralResult: Math.max(0, won ? (cx.jesterWin ?? 50) : (cx.jesterLoss ?? 0)) },
-      rr: { neutralResult: won ? (cr.jesterWin ?? 30) : (cr.jesterLoss ?? -10) } };
+      xp: { neutralResult: Math.max(0, won ? (cx.jesterWin ?? 50) : (cx.jesterLoss ?? 0)), ...neutralDealPoints(opts, c).xpParts },
+      rr: { neutralResult: won ? (cr.jesterWin ?? 30) : (cr.jesterLoss ?? -10), ...neutralDealPoints(opts, c).rrParts } };
   }
   if (role === 'CUP_READER') {
     const won = opts.neutralWon === true;
     return { won, team: 'NEUTRAL',
-      xp: { neutralResult: Math.max(0, won ? (cx.cupReaderWin ?? cx.jesterWin ?? 50) : (cx.cupReaderLoss ?? cx.jesterLoss ?? 0)) },
-      rr: { neutralResult: won ? (cr.cupReaderWin ?? cr.jesterWin ?? 30) : (cr.cupReaderLoss ?? cr.jesterLoss ?? -10) } };
+      xp: { neutralResult: Math.max(0, won ? (cx.cupReaderWin ?? cx.jesterWin ?? 50) : (cx.cupReaderLoss ?? cx.jesterLoss ?? 0)), ...neutralDealPoints(opts, c).xpParts },
+      rr: { neutralResult: won ? (cr.cupReaderWin ?? cr.jesterWin ?? 30) : (cr.cupReaderLoss ?? cr.jesterLoss ?? -10), ...neutralDealPoints(opts, c).rrParts } };
   }
   if (role === 'ASSASSIN') {
     const won = opts.neutralWon ?? (opts.winner === 'ASSASSIN');
     const k = opts.assassinContractsCompleted || 0;
     return { won, team: 'NEUTRAL',
-      xp: { neutralResult: Math.max(0, won ? (cx.assassinWin ?? 80) : (cx.assassinLoss ?? 10)), contracts: k * (cx.assassinContractComplete ?? 15) },
-      rr: { neutralResult: won ? (cr.assassinWin ?? 30) : (cr.assassinLoss ?? -15), contracts: k * (cr.assassinContractComplete ?? 10) } };
+      xp: { neutralResult: Math.max(0, won ? (cx.assassinWin ?? 80) : (cx.assassinLoss ?? 10)), contracts: k * (cx.assassinContractComplete ?? 15), ...neutralDealPoints(opts, c).xpParts },
+      rr: { neutralResult: won ? (cr.assassinWin ?? 30) : (cr.assassinLoss ?? -15), contracts: k * (cr.assassinContractComplete ?? 10), ...neutralDealPoints(opts, c).rrParts } };
   }
 
   const isMafia = isMafiaRole(role as any);

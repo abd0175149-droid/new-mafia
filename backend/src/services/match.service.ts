@@ -292,8 +292,8 @@ export async function finalizeMatch(state: GameState): Promise<void> {
         eliminatedAtRound: elimEntry ? elimEntry.round : null,
         eliminatedDuring: elimEntry ? (elimEntry.eliminatedBy === 'NIGHT_KILL' || elimEntry.eliminatedBy === 'SNIPER' ? 'NIGHT' : 'DAY') : null,
         roundsSurvived,
-        dealInitiated: p.role === 'ASSASSIN' ? false : !!dealOutcome,
-        // صحّةُ الصفقة المعروضة (حقيقةُ هدفها) لا نقاطُها — صفقةُ المستقلّ على مافيا صحيحةٌ بلا نقاط
+        // 🤝 صفقةُ المحايد (السفّاح أيضاً) تُحسب كصفقة أيّ لاعب — كان السفّاح يُسجَّل «بلا صفقة» دائماً
+        dealInitiated: !!dealOutcome,
         dealSuccess: dealOutcome ? dealIsRight({
           initiatorRole: playerDeals[0].initiatorRole ?? p.role, targetRole: playerDeals[0].targetRole, targetWon: seatWon(playerDeals[0].targetPhysicalId),
         }) : null,

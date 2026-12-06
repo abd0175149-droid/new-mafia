@@ -228,10 +228,13 @@ async function main() {
     check('مواطن على مواطن ⇒ فاشلة', judgeDeal({ initiatorRole: 'DOCTOR', targetRole: 'CITIZEN', targetWon: false }) === 'FAILED');
     check('مافيا على مافيا ⇒ غدر', judgeDeal({ initiatorRole: 'SILENCER', targetRole: 'GODFATHER', targetWon: false }) === 'MAFIA_ON_MAFIA');
     check('مافيا على مواطن ⇒ لا شيء (ليس غدراً)', judgeDeal({ initiatorRole: 'SILENCER', targetRole: 'CITIZEN', targetWon: false }) === 'NONE');
-    check('محايد يعقد صفقة ⇒ لا شيء', judgeDeal({ initiatorRole: 'JESTER', targetRole: 'GODFATHER', targetWon: false }) === 'NONE');
+    // قرار المالك 2026-12-06 مساءً: صفقةُ المحايد تُحسب كصفقة أيّ لاعب
+    check('محايد على مافيا ⇒ ناجحة (كأيّ لاعب)', judgeDeal({ initiatorRole: 'JESTER', targetRole: 'GODFATHER', targetWon: false }) === 'SUCCESS');
+    check('محايد على مواطن ⇒ فاشلة (كأيّ لاعب)', judgeDeal({ initiatorRole: 'ASSASSIN', targetRole: 'DOCTOR', targetWon: false }) === 'FAILED');
+    check('محايد على مهرّجٍ فاز بها ⇒ فاشلة', judgeDeal({ initiatorRole: 'CUP_READER', targetRole: 'JESTER', targetWon: true }) === 'FAILED');
     // 🟢 صحّة الصفقة المعروضة ≠ نقاطها (مباراة 998: قارئة الفنجان على الحرباية ظهرت «فاشلة — الهدف مواطن»)
-    check('مستقلّة على حرباية ⇒ صحيحة (بلا نقاط)', dealIsRight({ initiatorRole: 'CUP_READER', targetRole: 'CHAMELEON', targetWon: false }) === true
-      && judgeDeal({ initiatorRole: 'CUP_READER', targetRole: 'CHAMELEON', targetWon: false }) === 'NONE');
+    check('مستقلّة على حرباية ⇒ صحيحة وناجحة (مباراة 998)', dealIsRight({ initiatorRole: 'CUP_READER', targetRole: 'CHAMELEON', targetWon: false }) === true
+      && judgeDeal({ initiatorRole: 'CUP_READER', targetRole: 'CHAMELEON', targetWon: false }) === 'SUCCESS');
     check('مهرّج على سفّاح ⇒ صحيحة', dealIsRight({ initiatorRole: 'JESTER', targetRole: 'ASSASSIN', targetWon: false }) === true);
     check('مستقلّ على مواطن ⇒ خاطئة', dealIsRight({ initiatorRole: 'ASSASSIN', targetRole: 'DOCTOR', targetWon: false }) === false);
     check('مواطن على مهرّجٍ فاز ⇒ خاطئة', dealIsRight({ initiatorRole: 'CITIZEN', targetRole: 'JESTER', targetWon: true }) === false);
@@ -260,6 +263,25 @@ async function main() {
     check('تعديلُ القيمة في الإعدادات يغيّر الحساب', abilityPointsFor(entries, cfg2).rrTotal === 30);
     const legacy = abilityPointsFor([{ physicalId: 1, role: 'DOCTOR', correct: true } as any], DEFAULT_CONFIG);
     check('حكمٌ قديمٌ بلا درجة يُقرأ بقدرة دوره', legacy.rrTotal === DEFAULT_ABILITY_RULES.PROTECT.fullRr);
+
+    // 🤝 نقاطُ صفقة المحايد = نقاطُ صفقة أيّ لاعب، فوق نتيجته (قرار المالك 2026-12-06 مساءً)
+    const cr: any = DEFAULT_CONFIG.rr;
+    const nOpts = (role: string, ok: number, bad: number, won: boolean): any => ({ role, winner: null, survivedToEnd: false, roundsSurvived: 1,
+      successfulDealsCount: ok, failedDealsCount: bad, mafiaDealOnMafiaCount: 0, abilityCorrectCount: 0, abilityIncorrectCount: 0,
+      teamEliminationBonus: 0, assassinContractsCompleted: 0, neutralWon: won });
+    const both = (o: any) => { const r = computeMatchReward(o, DEFAULT_CONFIG), b = computeMatchBreakdown(o, DEFAULT_CONFIG);
+      return { rr: r.rrChange, sum: Object.values(b.rr).reduce((x, y) => x + y, 0) }; };
+    const cup = both(nOpts('CUP_READER', 1, 0, false));
+    const cupLoss = cr.cupReaderLoss ?? cr.jesterLoss ?? -10;
+    check('قارئةٌ خسرت وصفقتها على مافيا = خسارتها + صفقةٌ ناجحة', cup.rr === cupLoss + cr.citizenDealOnMafia, `got ${cup.rr}`);
+    check('…وبنودُ تفصيلها = مجموعها', cup.sum === cup.rr, `${cup.sum} vs ${cup.rr}`);
+    const jes = both(nOpts('JESTER', 0, 1, false));
+    check('مهرّجٌ خسر وصفقته على مواطن = خسارته + صفقةٌ فاشلة', jes.rr === (cr.jesterLoss ?? -10) + cr.failedDeal, `got ${jes.rr}`);
+    check('…وبنودُ تفصيله = مجموعه', jes.sum === jes.rr);
+    const asn = both(nOpts('ASSASSIN', 1, 0, true));
+    check('سفّاحٌ فاز وصفقته على مافيا = فوزه + صفقةٌ ناجحة', asn.rr === (cr.assassinWin ?? 30) + cr.citizenDealOnMafia, `got ${asn.rr}`);
+    check('…وبنودُ تفصيله = مجموعه', asn.sum === asn.rr);
+    check('محايدٌ بلا صفقة ⇒ نتيجته كما كانت', both(nOpts('JESTER', 0, 0, true)).rr === (cr.jesterWin ?? 30));
   }
 
   section('11) دليلُ الرانك يطابق الإعدادات');

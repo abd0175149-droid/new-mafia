@@ -404,9 +404,8 @@ export async function resolveVoting(roomId: string): Promise<VoteResolution> {
       // إذا قام مافيا بعمل ديل على مافيا، فهو يعتبر ديل فاشل (لأنه أضر بفريقه) ولن يحصل على نقاط.
       // ⚖️ قرار المالك 2026-12-06: صفقةُ مواطنٍ على محايد ناجحة (السفّاح دائماً، والمهرّج والقارئة
       //    ما لم يفوزا بها — يُحسم ذلك عند الختم في ability-judge.judgeDeal، وهنا تقديرٌ للعرض).
-      // 🟢 هذا العَلَمُ «صحّةُ الصفقة» (حقيقةُ هدفها) لا نقاطُها: صفقةُ المستقلّ على مافيا صحيحة
-      //    وإن لم تُكسبه نقاطاً (judgeDeal ⇒ NONE). كان يُعلَّم فاشلةً فيظهر للاعب «الهدف كان
-      //    مواطناً» وهدفُه حرباية (مباراة 998، 2026-12-06).
+      // 🟢 صفقةُ المحايد تُحسب كصفقة أيّ لاعب (قرار المالك 2026-12-06 مساءً) — على مافيا ناجحة.
+      //    كانت تُعلَّم فاشلةً فيظهر للاعب «الهدف كان مواطناً» وهدفُه حرباية (مباراة 998).
       const isSuccessfulDeal = !initiatorIsMafia && (targetIsMafia || teamOfRole(target.role) === 'NEUTRAL');
       deal = { initiatorPhysicalId: winner.initiatorPhysicalId!, targetPhysicalId: winner.targetPhysicalId, success: isSuccessfulDeal };
 
