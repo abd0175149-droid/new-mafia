@@ -101,7 +101,7 @@ export async function buildNightQueue(state: GameState): Promise<{abilityId: str
           if (!state.nurseActivated) continue;
         }
 
-        // 🔪 السفّاح: ممنوع القتل أول ليلة
+        // 🔪 السفّاح: يقتل من أوّل ليلة (قرار المالك 2026-12-08) — مَن أكمل عقودَه لا يقتل
         // 🔪 بالمقعد — لكلّ سفّاحٍ حالتُه (أوّلَ ليلةٍ لا قتل، ومَن أكمل عقودَه لا يقتل)
         if (roleId === 'ASSASSIN' && ability.id === 'ASSASSINATE' && !canSeatAssassinate(state, player.physicalId)) continue;
         // 🎭 القناعُ ما دام له قناعٌ باقٍ (مرّةً، أو مرّتين من ٢٤)

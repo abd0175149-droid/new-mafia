@@ -133,7 +133,7 @@ async function main() {
     check('كلُّ مقعدٍ يجد حالتَه', assassinStateFor(s, 3) === s.assassinState && assassinStateFor(s, 4) === s.assassinRivals[0]);
     check('العقودُ تصل الهاتفين كلاهما', assassinRecipients(s).map(r => r.seat).sort().join() === '3,4');
 
-    check('أوّلَ ليلةٍ لا قتل لأيٍّ منهما', !canSeatAssassinate(s, 3) && !canSeatAssassinate(s, 4));
+    check('من أوّل ليلةٍ يقتل الاثنان (قرار المالك 2026-12-08)', canSeatAssassinate(s, 3) && canSeatAssassinate(s, 4));
     markAssassinFirstNightPassed(s);
     check('بعد الأولى: الاثنان يقتلان', canSeatAssassinate(s, 3) && canSeatAssassinate(s, 4));
     const plan = await buildNightPlan(s);

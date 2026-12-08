@@ -670,9 +670,10 @@ export function registerNightEvents(io: Server, socket: Socket) {
         });
 
         // ── تجهيز أول خطوة (تنتظر الليدر) ──
-        // 🔪 تهيئة حالة السفّاح (أول ليلة → تهيئة جديدة دائماً، حتى لو فيه بقايا من لعبة سابقة)
+        // 🔪 عقودُ السفّاح تُهيَّأ عند بدء اللعبة (setup:binding-complete) فتظهر له من النهار الأول
+        //    (قرار المالك 2026-12-08). هنا احتياطٌ فقط: لعبةٌ بلا حالة سفّاح — فلا تتبدّل عقودٌ رآها.
         const isFirstNight = state.round <= 1;
-        if (!state.assassinState || isFirstNight) {
+        if (!state.assassinState) {
           const inited = initAssassinStates(state);
           if (inited.length) {
             await setGameState(data.roomId, state);
@@ -719,9 +720,9 @@ export function registerNightEvents(io: Server, socket: Socket) {
           const dynamicNight = createDynamicNightState(state.dynamicNightState || undefined);
           state.dynamicNightState = dynamicNight;
 
-          // 🔪 تهيئة حالة السفّاح (أول ليلة → تهيئة جديدة دائماً)
+          // 🔪 العقودُ هُيّئت عند بدء اللعبة وظهرت للسفّاح نهاراً — لا تُعاد هنا (احتياطٌ لحالةٍ غائبة فقط)
           const isFirstNightDyn = state.round <= 1;
-          if (!state.assassinState || isFirstNightDyn) {
+          if (!state.assassinState) {
             const inited = initAssassinStates(state);
             if (inited.length) {
               console.log(`🔪 Assassin initialized: ${inited.length} state(s) (${state.config.assassinMode || 'RIVALS'}), ${inited[0].totalRequired} contracts`);
@@ -850,7 +851,7 @@ export function registerNightEvents(io: Server, socket: Socket) {
       //    اختيارَ لاعبٍ بلا دور. (لعبة 965: الطبيب خرج بالقنبلة نهارَ الجولة الأولى.)
       //    الجولةُ زِيدت في night:start قبل العودة ⇒ «أوّلُ ليلة» هنا = الجولة ≤ 2.
       const firstNight = (state.round || 1) <= 2;
-      if (!state.assassinState || firstNight) {
+      if (!state.assassinState) {   // 🔪 العقودُ من بدء اللعبة — لا تُعاد (قرار المالك 2026-12-08)
         const inited = initAssassinStates(state);
         if (inited.length) console.log(`🔪 [nurse] Assassin initialized: ${inited.length} state(s), ${inited[0].totalRequired} contracts`);
       }
@@ -2403,10 +2404,8 @@ function getNextQueueStep(state: any, currentIndex: number): QueueStep | null {
 
     if (!performer) continue;
 
-    // 🔪 السفّاح: تخطي أول ليلة + تخطي إذا فاز
+    // 🔪 السفّاح: يقتل من أوّل ليلة (قرار المالك 2026-12-08) — يُتخطّى فقط إذا فاز
     if (actionRole === ('ASSASSIN' as Role)) {
-      console.log(`🔪 getNextQueueStep: ASSASSIN check — firstNightPassed=${state.assassinState?.firstNightPassed}, won=${state.assassinState?.won}`);
-      if (!state.assassinState?.firstNightPassed) continue;
       if (state.assassinState?.won) continue;
     }
 

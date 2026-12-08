@@ -203,7 +203,7 @@ async function main() {
 
     s = mkState([P(1, Role.GODFATHER), P(10, 'ASSASSIN')], { assassinState: { assassinPhysicalId: 10, contracts: [], won: false, firstNightPassed: false } });
     plan = await buildNightPlan(s);
-    check('السفّاحُ بلا فعلٍ في الليلة الأولى', slotsOfSeat(plan, 10).length === 0);
+    check('السفّاحُ يغتال من الليلة الأولى (قرار المالك 2026-12-08)', slotsOfSeat(plan, 10)[0]?.abilityId === 'ASSASSINATE');
 
     s = mkState([P(1, Role.GODFATHER), P(10, 'ASSASSIN')], { assassinState: { assassinPhysicalId: 10, contracts: [], won: false, firstNightPassed: true } });
     plan = await buildNightPlan(s);

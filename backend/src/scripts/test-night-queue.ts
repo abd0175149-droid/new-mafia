@@ -47,10 +47,10 @@ async function main() {
     check('ممرضة مفعّلة (بعد موت الطبيب): PROTECT تظهر', q.some((x: any) => x.abilityId === 'PROTECT' && x.performerPhysicalId === 11));
   }
 
-  section('3) بوابة السفّاح (ASSASSINATE تتطلّب مرور أول ليلة وعدم الفوز)');
+  section('3) بوابة السفّاح (يقتل من أوّل ليلة — قرار المالك 2026-12-08 — ويكتفي بالفوز)');
   {
     let s = st([P(15, Role.ASSASSIN)], { assassinState: { assassinPhysicalId: 15, firstNightPassed: false, won: false } });
-    check('أول ليلة (firstNightPassed=false): لا ASSASSINATE', !(await buildNightQueue(s)).some((x: any) => x.abilityId === 'ASSASSINATE'));
+    check('أول ليلة (firstNightPassed=false): ASSASSINATE تظهر', (await buildNightQueue(s)).some((x: any) => x.abilityId === 'ASSASSINATE'));
 
     s = st([P(15, Role.ASSASSIN)], { assassinState: { assassinPhysicalId: 15, firstNightPassed: true, won: false } });
     check('بعد أول ليلة: ASSASSINATE تظهر', (await buildNightQueue(s)).some((x: any) => x.abilityId === 'ASSASSINATE'));

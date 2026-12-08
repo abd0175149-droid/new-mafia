@@ -506,7 +506,7 @@ export default function LeaderRoleConfigurator({ gameState, emit, setError, hide
               className="mt-4 p-4 bg-red-500/5 border border-red-500/10 rounded-lg space-y-3"
             >
               <p className="text-red-400/80 text-xs font-mono leading-relaxed" dir="rtl">
-                🔪 السفّاح: قاتل محترف بنظام عقود اغتيال ذكية. يقتل كل ليلة (ما عدا الأولى). إذا قتل نفس هدف المافيا لا يُحسب. يظهر كمواطن عند التحقيق.
+                🔪 السفّاح: قاتل محترف بنظام عقود اغتيال ذكية. يقتل كل ليلة من الليلة الأولى، وعقوده تظهر له من النهار الأول. إذا قتل نفس هدف المافيا لا يُحسب. يظهر كمواطن عند التحقيق.
               </p>
               <div className="flex items-center justify-between">
                 <span className="text-red-400/60 text-xs font-mono" dir="rtl">عدد العقود المطلوبة:</span>

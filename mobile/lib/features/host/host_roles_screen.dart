@@ -193,7 +193,7 @@ class _HostRolesScreenState extends State<HostRolesScreen> {
         if (roles.contains('ASSASSIN'))
           _Tuner(
             title: '🔪 السفّاح',
-            note: 'قاتل محترف بنظام عقود اغتيال ذكية. يقتل كل ليلة (ما عدا الأولى). '
+            note: 'قاتل محترف بنظام عقود اغتيال ذكية. يقتل كل ليلة من الليلة الأولى، وعقوده تظهر له من النهار الأول. '
                 'إذا قتل نفس هدف المافيا لا يُحسب. يظهر كمواطن عند التحقيق.',
             label: 'عدد العقود المطلوبة:',
             value: _c.tuning.assassinContractCount,

@@ -41,7 +41,7 @@ import { initCupState } from '../game/cup-engine.js';
 import { initDividedState, dividedNoticeFor } from '../game/divided-engine.js';
 import { initGuarantorState } from '../game/guarantor-engine.js';
 import { oneNightResumeFor } from './night-one.socket.js';
-import { assassinStateFor, assassinContractsPayload } from '../game/assassin-engine.js';
+import { assassinStateFor, assassinContractsPayload, initAssassinStates, assassinRecipients } from '../game/assassin-engine.js';
 import { analyzeDuplicates, isAssassinMode } from '../game/role-duplicates.js';
 import { bindingDiff, sendableIssues, exactIssues, canBindRole, bumpBindingRev, bindingSnapshot } from '../game/role-binding.js';
 import { getProgressionConfig } from '../routes/progression-settings.routes.js';
@@ -6597,6 +6597,11 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
       state.dividedState = initDividedState(state);
       // ── 🤝 الكفيل (اختياريّ) — null إن لم يضفه الموجّه، وحينها لا أثر له في أيّ مسار ──
       state.guarantorState = initGuarantorState(state);
+      // ── 🔪 عقودُ السفّاح من بدء اللعبة: تظهر له من النهار الأول ويقتل من أوّل ليلة (قرار المالك
+      //    2026-12-08). كانت تُهيَّأ عند أوّل ليل فلا يرى مهامّه نهاراً. تُعاد دائماً كالتوأمين —
+      //    وتُمسح لقطةُ العرض الليليّة من لعبةٍ سابقة كي لا تُعرض عقودٌ قديمة.
+      initAssassinStates(state);
+      delete (state as any).assassinShownContracts;
 
       // ── حفظ وقت البداية + إنشاء سجل المباراة في PostgreSQL ──
       state.startedAt = new Date().toISOString();
@@ -6652,6 +6657,14 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
         teamCounts: publicTeamCounts(state),
         gameTimer: state.gameTimer,
       });
+      // 🔪 العقودُ إلى هاتف كلّ سفّاح فور البدء (بعد game:started الذي يصفّرها عند الهاتف)
+      if (state.assassinState) {
+        const seatsOf = new Map(assassinRecipients(state).map(r => [r.seat, r.state]));
+        for (const sk of await io.in(data.roomId).fetchSockets()) {
+          const a = sk.data?.role === 'player' ? seatsOf.get(Number(sk.data.physicalId)) : undefined;
+          if (a) { const { currentIndex: _ci, ...payload } = assassinContractsPayload(a); sk.emit('assassin:contracts-update', payload); }
+        }
+      }
 
       callback({ success: true });
       console.log(`🎮 Game started in room ${data.roomId}!`);

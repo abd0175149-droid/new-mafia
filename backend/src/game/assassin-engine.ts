@@ -70,11 +70,12 @@ export function assassinWinnerSeats(state: GameState): number[] {
   return allAssassinStates(state).filter(a => a.won).flatMap(assassinSeatsOf);
 }
 
-/** هل يقتل سفّاحُ هذا المقعد الليلة؟ (ممنوعٌ أوّلَ ليلة، ومَن أكمل عقودَه لا يقتل) */
+/** هل يقتل سفّاحُ هذا المقعد الليلة؟ يقتل من أوّل ليلة (قرار المالك 2026-12-08 — كان ممنوعاً
+ *  أوّلَ ليلة)، ومَن أكمل عقودَه لا يقتل. `firstNightPassed` يبقى في الحالة للقرّاء القدامى ولا يمنع شيئاً. */
 export function canSeatAssassinate(state: GameState, seat: number): boolean {
   const a = assassinStateFor(state, seat);
   if (!a) return false;
-  return !!a.firstNightPassed && !a.won;
+  return !a.won;
 }
 
 /** الحالةُ المقصودة: سفّاحُ المقعد إن عُرف، وإلّا الأوّل (مسارٌ قديم بسفّاحٍ واحد). */
@@ -371,7 +372,7 @@ export function checkAssassinWin(state: GameState, performerSeat?: number | null
 export function canAssassinateTonight(state: GameState, seat?: number | null): boolean {
   if (seat != null) return canSeatAssassinate(state, seat);
   if (!state.assassinState) return false;
-  if (!state.assassinState.firstNightPassed) return false; // أول ليلة ممنوع
+  // 🔪 يقتل من أوّل ليلة (قرار المالك 2026-12-08)
   if (state.assassinState.won) return false; // أكمل العقود
   return true;
 }

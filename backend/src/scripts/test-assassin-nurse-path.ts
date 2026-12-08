@@ -18,6 +18,7 @@ import { registerOneNightEvents } from '../sockets/night-one.socket.js';
 import { createRoom, getRoom } from '../game/state.js';
 import { setGameState } from '../config/redis.js';
 import { primeTestDefs } from './_game-fixtures.js';
+import { setEntryGateForTests, GATE_PASS } from '../services/entry-gate.service.js';
 
 let pass = 0, fail = 0; const failures: string[] = [];
 const check = (name: string, cond: boolean, detail = '') => {
@@ -86,6 +87,9 @@ async function play(label: string, withGate: boolean, doctorOut = false) {
   const witch = st.players.find((p: any) => p.role === 'WITCH').physicalId;
   const snipers = st.players.filter((p: any) => p.role === 'SNIPER').map((p: any) => p.physicalId);
   console.log(`  السفّاح ${aSeat} · الساحرة ${witch} · القنّاصان ${snipers} · round ${st.round} · assassinState ${JSON.stringify(st.assassinState)}`);
+  // 🔪 العقودُ من بدء اللعبة: تظهر للسفّاح نهاراً ولا تتبدّل عند أوّل ليل (قرار المالك 2026-12-08)
+  check('عقودُ السفّاح جاهزةٌ من النهار الأول', (st.assassinState?.contracts || []).length > 0, JSON.stringify(st.assassinState)?.slice(0, 120));
+  const dayContracts = JSON.stringify((st.assassinState?.contracts || []).map((c: any) => c.targetRole));
 
   if (doctorOut) {
     // كلعبة 965: الطبيب يخرج نهار الجولة الأولى ⇒ كلّ ليلةٍ تمرّ بمسار «الممرّضة تصحو»
@@ -113,12 +117,14 @@ async function play(label: string, withGate: boolean, doctorOut = false) {
     st = await getRoom(roomId);
     const a0 = st.assassinState;
     console.log(`  🌙 ليل ${night}: night:start ${ns?.success} round=${st.round} phase=${st.phase} assassin={seat:${a0?.assassinPhysicalId}, fnp:${a0?.firstNightPassed}, won:${a0?.won}, done:${a0?.completedCount}}`);
+    if (night === 1 && !doctorOut) check('عقودُ أوّل ليلٍ هي عقودُ النهار الأول نفسها', JSON.stringify((a0?.contracts || []).map((c: any) => c.targetRole)) === dayContracts);
     const os = await leader.call('night:one-start', { roomId, durationSeconds: 10 });
     st = await getRoom(roomId);
     const plan = st.oneNight?.plan || [];
     const aSlot = plan.find((s: any) => s.seat === aSeat && s.abilityId === 'ASSASSINATE');
     console.log(`     الخطّة: ${plan.map((s: any) => `${s.seat}:${s.abilityId}${s.disabled ? '(معطّل)' : ''}`).join(' · ')}`);
-    check(`ليل ${night}: ${night === 1 ? 'لا اغتيال للسفّاح (أوّل ليلة)' : 'للسفّاح خطوةُ اغتيال'}`, night === 1 ? !aSlot : !!aSlot, `fnp=${a0?.firstNightPassed}`);
+    // 🔪 يقتل من أوّل ليلة (قرار المالك 2026-12-08)
+    check(`ليل ${night}: للسفّاح خطوةُ اغتيال`, !!aSlot, `fnp=${a0?.firstNightPassed}`);
     // الساحرة تعطّل قنّاصاً في الليلة الأولى؛ والقنّاصان يقنصان؛ والسفّاح يغتال مواطناً
     const target = st.players.find((p: any) => p.isAlive && p.role === 'CITIZEN' && !p.lateImmuneRound)?.physicalId;
     const overrides: any[] = [];
@@ -133,7 +139,7 @@ async function play(label: string, withGate: boolean, doctorOut = false) {
     const rs = await leader.call('night:resolve', { roomId });
     st = await getRoom(roomId);
     console.log(`     apply ${ap?.success} resolve ${rs?.success} · الأحداث: ${(st.morningEvents || []).map((e: any) => `${e.type}→${e.targetPhysicalId}`).join(' · ')}`);
-    if (night >= 2) check(`ليل ${night}: حدث «السفّاح اغتال» في الصباح`, (st.morningEvents || []).some((e: any) => e.type === 'ASSASSIN_KILL'));
+    if (night >= 1) check(`ليل ${night}: حدث «السفّاح اغتال» في الصباح`, (st.morningEvents || []).some((e: any) => e.type === 'ASSASSIN_KILL'));
     if (night === 2) {
       const v = (st.morningEvents || []).find((e: any) => e.type === 'ABILITY_VOIDED');
       check('ليل 2: القنّاص المعطَّل ⇒ سطرٌ للموجّه «لم يُنفَّذ»', !!v && v.performerPhysicalId === snipers[0] && v.extra?.abilityId === 'SNIPE', JSON.stringify(v));
@@ -148,6 +154,8 @@ async function play(label: string, withGate: boolean, doctorOut = false) {
 
 async function main() {
   primeTestDefs();
+  // 🎟️ بوّابة «الحجز تذكرة» (df48fe20) تحتاج DB — هنا كلّ لاعبٍ حاجز
+  setEntryGateForTests({ activity: async () => GATE_PASS, phone: async () => GATE_PASS });
   await play('أ) بلا دخول متأخّر', false);
   await play('ب) مع بوّابة الليل الأوّل', true);
   await play('ج) الطبيب خارج قبل الليل الأوّل (مسار الممرّضة) + البوّابة — لعبة 965', true, true);
