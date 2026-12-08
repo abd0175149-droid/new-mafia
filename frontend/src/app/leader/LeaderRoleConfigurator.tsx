@@ -21,7 +21,8 @@ export default function LeaderRoleConfigurator({ gameState, emit, setError, hide
   const [assassinContractCount, setAssassinContractCount] = useState<number>(cfg0.assassinContractCount ?? 4);  // 🔪 عدد عقود السفّاح
   const [mayorVoteWeight, setMayorVoteWeight] = useState<number>(cfg0.mayorVoteWeight ?? 2);              // 🎩 وزن صوت العمدة بعد كشفه
   const [jesterSurviveRounds, setJesterSurviveRounds] = useState<number>(cfg0.jesterSurviveRounds ?? 2);      // 🤡 عدد جولات نجاة المهرج
-  const [witchDisableRounds, setWitchDisableRounds] = useState<number>(cfg0.witchDisableRounds ?? 3);        // 🧙‍♀️ عدد راوندات تعطيل الساحرة
+  // 🧙‍♀️ تعطيل الساحرة ثابتٌ جولتين في الخادم (قرار المالك 2026-12-08) — لا عدّاد
+  const witchDisableRounds = 2;
   const [phoenixRebirths, setPhoenixRebirths] = useState<number>(cfg0.phoenixRebirths ?? 1);             // 🔥 رصيد نهوض العنقاء
   // 🃏 الكروت المكرّرة: نمطُ السفّاحين حين يتعدّدون + سؤالُ التأكيد قبل الاعتماد
   const [assassinMode, setAssassinMode] = useState<AssassinMode>(gameState?.config?.assassinMode === 'PARTNERS' ? 'PARTNERS' : 'RIVALS');
@@ -308,22 +309,8 @@ export default function LeaderRoleConfigurator({ gameState, emit, setError, hide
               className="mt-4 p-4 bg-purple-500/5 border border-purple-500/10 rounded-lg space-y-3"
             >
               <p className="text-purple-400/80 text-xs font-mono leading-relaxed" dir="rtl">
-                🧙‍♀️ الساحرة: تعطّل قدرة لاعب من المواطنين أو المستقلين لعدة راوندات. لاعب مختلف كل مرة. تكشف الحرباية إذا معطّلة.
+                🧙‍♀️ الساحرة: تعطّل قدرة لاعب من المواطنين أو المستقلين جولتين: جولة التعطيل والجولة التي تليها. لاعب مختلف كل مرة. تكشف الحرباية إذا معطّلة.
               </p>
-              <div className="flex items-center justify-between">
-                <span className="text-purple-400/60 text-xs font-mono" dir="rtl">راوندات التعطيل:</span>
-                <div className="flex items-center gap-2">
-                  <button 
-                    onClick={() => setWitchDisableRounds(Math.max(1, witchDisableRounds - 1))}
-                    className="w-7 h-7 rounded bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 text-sm font-bold transition-colors"
-                  >−</button>
-                  <span className="text-purple-300 font-mono font-bold w-6 text-center">{witchDisableRounds}</span>
-                  <button 
-                    onClick={() => setWitchDisableRounds(Math.min(6, witchDisableRounds + 1))}
-                    className="w-7 h-7 rounded bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 text-sm font-bold transition-colors"
-                  >+</button>
-                </div>
-              </div>
             </motion.div>
           )}
 

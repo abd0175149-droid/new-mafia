@@ -20,7 +20,7 @@ import { resolveManualSeat, freeSeatsFor, exitDisposition, isSeatFail } from '..
 import * as SeatLocks from '../game/seating/seat-locks.js';
 import { isManualSeatActivity, stampManualSeats } from '../services/manual-seat.service.js';
 import type { SeatConstraints } from '../game/seat-allocator.js';
-import { generateRoles, validateRoleDistribution, Role, getTeamCounts, isMafiaRole, MAFIA_ROLES, ROLE_NAMES_AR, isProphecyRole } from '../game/roles.js';
+import { generateRoles, validateRoleDistribution, Role, getTeamCounts, isMafiaRole, MAFIA_ROLES, ROLE_NAMES_AR, isProphecyRole, WITCH_DISABLE_ROUNDS } from '../game/roles.js';
 import { generateRolesDynamic } from '../game/dynamic-role-generator.js';
 import { getGameState, setGameState, deleteGameState, getAux, setAux } from '../config/redis.js';
 import { createMatch, finalizeIfDecided } from '../services/match.service.js';
@@ -5603,7 +5603,8 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
       if (data.nightMode === 'manual' || data.nightMode === 'auto') c.nightMode = c.isRemote ? 'auto' : data.nightMode;
       // 🎩🧙🤡 معاملات الأدوار — تُقرأ لحظة الاستعمال فتسري على ما بعد التغيير
       if (typeof data.mayorVoteWeight === 'number') c.mayorVoteWeight = Math.min(4, Math.max(1, Math.floor(data.mayorVoteWeight)));
-      if (typeof data.witchDisableRounds === 'number') c.witchDisableRounds = Math.min(6, Math.max(1, Math.floor(data.witchDisableRounds)));
+      // 🧙‍♀️ ثابتٌ جولتين (roles.ts) — قيمة العميل تُتجاهَل
+      if (typeof data.witchDisableRounds === 'number') c.witchDisableRounds = WITCH_DISABLE_ROUNDS;
       if (typeof data.jesterSurviveRounds === 'number') c.jesterSurviveRounds = Math.min(5, Math.max(1, Math.floor(data.jesterSurviveRounds)));
       if (typeof data.allowMafiaReveal === 'boolean') c.allowMafiaReveal = data.allowMafiaReveal;
       // 🕵️ تنبيهاتُ المراقبة — تسري فوراً في أيّ طور (الحرسُ وسجلُّ العمليّات يبقيان يعملان)
@@ -5874,7 +5875,7 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
       }
       // 🧙‍♀️ حفظ إعدادات الساحرة
       if (data.witchDisableRounds !== undefined) {
-        state.config.witchDisableRounds = Math.min(6, Math.max(1, data.witchDisableRounds));
+        state.config.witchDisableRounds = WITCH_DISABLE_ROUNDS; // 🧙‍♀️ ثابتٌ جولتين — قيمة العميل تُتجاهَل
       }
       // 🎩 وزن صوت العمدة بعد كشفه (نمط عقود السفّاح)
       if (data.mayorVoteWeight !== undefined) {

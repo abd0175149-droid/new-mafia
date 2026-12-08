@@ -98,12 +98,13 @@ class _HostRolesScreenState extends State<HostRolesScreen> {
         if (roles.contains('WITCH'))
           _Tuner(
             title: '🧙‍♀️ الساحرة',
-            note: 'تعطّل قدرة لاعب من المواطنين أو المستقلين لعدة راوندات. '
+            note: 'تعطّل قدرة لاعب من المواطنين أو المستقلين جولتين: جولة التعطيل والجولة التي تليها. '
                 'لاعب مختلف كل مرة. تكشف الحرباية إذا معطّلة.',
-            label: 'راوندات التعطيل:',
-            value: _c.tuning.witchDisableRounds,
-            min: 1,
-            max: 6,
+            label: 'جولات التعطيل (ثابتة):',
+            // ثابتٌ جولتين في الخادم (قرار المالك 2026-12-08) — العدّاد مقفل
+            value: 2,
+            min: 2,
+            max: 2,
             onChanged: (v) => _c.setTuning(_c.tuning.copyWith(witchDisableRounds: v)),
           ),
 

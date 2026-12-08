@@ -9,7 +9,7 @@ import { setPhase, Phase, withRoomLock } from '../game/state.js';
 import { clearOneNightTimer } from './night-one.socket.js';
 import { getGameState, setGameState } from '../config/redis.js';
 import { resolveNight, resetNightActions, getAvailableTargets, checkPolicewomanTrigger } from '../game/night-resolver.js';
-import { Role, NIGHT_ACTIVE_ROLES, isMafiaRole, teamOfRole, getTeamCounts, MAFIA_KILL_PRIORITY } from '../game/roles.js';
+import { Role, NIGHT_ACTIVE_ROLES, isMafiaRole, teamOfRole, getTeamCounts, MAFIA_KILL_PRIORITY, witchDisabledUntil } from '../game/roles.js';
 import { recordAbility, shotGrade } from '../game/ability-judge.js';
 import { WinResult, checkWinCondition } from '../game/win-checker.js';
 import { checkWinConditionDynamic } from '../game/dynamic-win-checker.js';
@@ -137,8 +137,8 @@ function applyWitchDisable(state: any, targetPhysicalId: number | null) {
   state.nightActions.witchTarget = targetPhysicalId;
   const target = state.players.find((p: any) => p.physicalId === targetPhysicalId);
   if (target) {
-    const disableRounds = state.config.witchDisableRounds || 3;
-    target.disabledUntilRound = (state.round || 1) + disableRounds - 1;
+    // جولتان بالضبط (جولة التعطيل والتي تليها) — ثابتٌ لا يقرأ إعداد الطاولة
+    target.disabledUntilRound = witchDisabledUntil(state.round || 1);
     target.disabledRoleName = target.role || undefined;
   }
   if (!state.witchPreviousTargets) state.witchPreviousTargets = [];

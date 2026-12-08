@@ -241,7 +241,7 @@ export function dealPayload(roomId: string, plan: SetupPlan, roles: Role[], cfg:
     assassinContractCount: assassins ? plan.contracts : undefined,
     mayorVoteWeight: roles.includes(Role.MAYOR) ? plan.mayor : undefined,
     jesterSurviveRounds: roles.includes(Role.JESTER) ? plan.jesterRound : undefined,
-    witchDisableRounds: roles.includes(Role.WITCH) ? (cfg?.witchDisableRounds ?? 3) : undefined,
+    witchDisableRounds: roles.includes(Role.WITCH) ? 2 : undefined, // ثابتٌ في الخادم — جولة التعطيل والتي تليها
     phoenixRebirths: roles.includes(Role.PHOENIX) ? plan.phoenix : undefined,
     supportsDuplicatePrompt: true,
     // الكروت المكرّرة تُرى بصورها وعددها في الصفحة نفسها، والاعتماد الختاميّ يعرضها مع شروطها

@@ -12,7 +12,7 @@ import {
   type AbilityDef,
   type InteractionRuleDef,
 } from './definition-service.js';
-import { isNeutralRole, Role, teamOfRole } from './roles.js';
+import { isNeutralRole, Role, teamOfRole, witchDisabledUntil } from './roles.js';
 import { processTwinBond, applySuicide, applyTransform, detectTwinDeaths } from './twin-engine.js';
 import { applySheriffRevenge } from './sheriff-revenge.js';
 import { applyPhoenix, isPhoenixDisabled, BURNING_ABILITIES, PHOENIX_SUPERSEDED, type PhoenixAttempt } from './phoenix-engine.js';
@@ -252,8 +252,8 @@ export async function resolveNightDynamic(
     const target = state.players.find(p => p.physicalId === action.targetPhysicalId);
     if (!target) continue;
 
-    const disableRounds = state.config.witchDisableRounds || 3;
-    target.disabledUntilRound = (state.round || 1) + disableRounds - 1;
+    // جولتان بالضبط (جولة التعطيل والتي تليها) — ثابتٌ لا يقرأ إعداد الطاولة
+    target.disabledUntilRound = witchDisabledUntil(state.round || 1);
     target.disabledRoleName = target.role || 'UNKNOWN';
 
     // تسجيل الهدف لمنع التكرار

@@ -363,7 +363,7 @@ export interface GameConfig {
   setupPlan?: Record<string, unknown>;
   /** 🚪 خطّة الدخول المتأخّر (late-entry.ts) */
   lateEntry?: import('./late-entry.js').LateEntryState;
-  witchDisableRounds?: number;     // 🧙‍♀️ عدد راوندات تعطيل الساحرة (الافتراضي 3)
+  witchDisableRounds?: number;     // 🧙‍♀️ لا يُقرأ: التعطيل ثابتٌ جولتين (WITCH_DISABLE_ROUNDS في roles.ts) — يبقى للتوافق
   mayorVoteWeight?: number;        // 🎩 وزن صوت العمدة بعد كشفه — يحدّده الليدر (الافتراضي 2، المدى 1-4)
   autoNightTime?: number;          // ⏱️ مهلة إجراء اللاعب في الليل الأوتوماتيكي بالثواني (الافتراضي 15)
   mafiaChatEnabled?: boolean;      // 🗣️ غرفة تشاور المافيا السرّية (يحددها الليدر كل جولة؛ الافتراضي false)

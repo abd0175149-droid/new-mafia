@@ -9,7 +9,7 @@
 // الدوالّ هنا تعدّل كائن الحالة في الذاكرة ولا تحفظ — المستدعي يحفظ تحت withRoomLock.
 // ══════════════════════════════════════════════════════
 
-import { Role, isMafiaRole, teamOfRole, validateRoleDistribution, ROLE_NAMES_AR, isProphecyRole } from './roles.js';
+import { Role, isMafiaRole, teamOfRole, validateRoleDistribution, ROLE_NAMES_AR, isProphecyRole, WITCH_DISABLE_ROUNDS } from './roles.js';
 import { analyzeDuplicates, isAssassinMode } from './role-duplicates.js';
 import { bindingDiff, exactIssues, sendableIssues, bumpBindingRev } from './role-binding.js';
 
@@ -92,7 +92,8 @@ export function applyPoolRules(state: any, data: PoolParams): ({ ok: true; night
   else delete c.assassinMode;
   if (data.assassinContractCount !== undefined) c.assassinContractCount = Math.min(6, Math.max(2, Math.floor(Number(data.assassinContractCount)) || 3));
   if (data.jesterSurviveRounds !== undefined) c.jesterSurviveRounds = Math.min(5, Math.max(1, Math.floor(Number(data.jesterSurviveRounds)) || 3));
-  if (data.witchDisableRounds !== undefined) c.witchDisableRounds = Math.min(6, Math.max(1, Math.floor(Number(data.witchDisableRounds)) || 3));
+  // 🧙‍♀️ ثابتٌ جولتين (roles.ts) — قيمة العميل تُتجاهَل، تبقى في الإعداد للعرض وحده
+  if (data.witchDisableRounds !== undefined) c.witchDisableRounds = WITCH_DISABLE_ROUNDS;
   if (data.mayorVoteWeight !== undefined) c.mayorVoteWeight = Math.min(4, Math.max(1, Math.floor(Number(data.mayorVoteWeight)) || 2));
   if (data.phoenixRebirths !== undefined) c.phoenixRebirths = Math.min(3, Math.max(1, Math.floor(Number(data.phoenixRebirths)) || 1));
   // 🔮 إعدادات النبوءة — تُحفظ دائماً (تنتقل مع الغرفة) وتُقرأ فقط حين يكون كرتُها في الحوض

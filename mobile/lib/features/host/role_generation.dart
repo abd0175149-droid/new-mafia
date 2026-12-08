@@ -50,7 +50,7 @@ class RoleTuning {
     this.assassinContractCount = 4,   // 2–6
     this.mayorVoteWeight = 2,         // 1–4
     this.jesterSurviveRounds = 2,     // 1–6
-    this.witchDisableRounds = 3,      // 1–6
+    this.witchDisableRounds = 2,      // ثابتٌ جولتين في الخادم
     this.phoenixRebirths = 1,         // 1–3
   });
 

@@ -169,8 +169,8 @@ export default function GameSettingsModal({ gameState, emit, onConfig, onClose, 
             <Row label="🎩 وزن صوت العمدة" k="mayorVoteWeight" hint="بعد كشفه — يُقرأ لحظة التصويت">
               <Num k="mayorVoteWeight" value={c.mayorVoteWeight ?? 2} min={1} max={4} unit="×" />
             </Row>
-            <Row label="🧙‍♀️ جولات تعطيل الساحرة" k="witchDisableRounds">
-              <Num k="witchDisableRounds" value={c.witchDisableRounds ?? 3} min={1} max={6} />
+            <Row label="🧙‍♀️ تعطيل الساحرة" k="witchDisableRounds" hint="ثابت: جولة التعطيل والجولة التي تليها">
+              <span className="text-[#888] font-mono text-xs">جولتان</span>
             </Row>
             <Row label="🤡 جولات نجاة المهرّج" k="jesterSurviveRounds">
               <Num k="jesterSurviveRounds" value={c.jesterSurviveRounds ?? 2} min={1} max={5} />
