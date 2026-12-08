@@ -137,6 +137,7 @@ export interface SeatingConfig {
     player1Name: string;
     player2Phone: string;
     player2Name: string;
+    minDistance?: number | null; // مقاعدٌ بينهما لهذا الزوج وحده (blocked_pairs.min_distance)
   }>;
 
   // ── المحرك الجديد ──

@@ -33,6 +33,7 @@ function normalizePhone(phone: string): string {
   return cleaned.startsWith('0') ? cleaned : '0' + cleaned;
 }
 import { buildConstraints, buildDefaultConstraints, migrateOldConstraints } from './constraint-registry.js';
+import { NoAdjacentPairsConstraint } from './constraints/no-adjacent-pairs.constraint.js';
 
 // ── خلط عشوائي (Fisher-Yates) ──
 function shuffle<T>(arr: T[]): T[] {
@@ -157,13 +158,13 @@ export function allocateSeatWithConstraints(params: {
   const frontFull = frontSeats.length === 0;
 
   // ── تقييم كل مقعد فارغ ──
-  type ScoredSeat = { seat: number; totalScore: number; hardFail: boolean; violations: string[]; spread: number; zone: number };
+  type ScoredSeat = { seat: number; totalScore: number; hardFail: boolean; hardScore: number; violations: string[]; spread: number; zone: number };
   const scored: ScoredSeat[] = [];
 
   // 🎲 ترتيبٌ عشوائيّ للمدخلات: فرزُ JS مستقرّ، فالمقاعد المتساوية تماماً في كلّ
   //    شيء تبقى بترتيبها العشوائيّ بدل أن تُحسم دوماً لصالح الرقم الأصغر.
   for (const seat of shuffle(allEmpty)) {
-    let { totalScore, hardFail, violations } = evaluateSeat(
+    let { totalScore, hardFail, violations, hardScore } = evaluateSeat(
       occupiedSeats, seat, newPlayer, activeConstraints, context
     );
 
@@ -179,6 +180,7 @@ export function allocateSeatWithConstraints(params: {
       seat,
       totalScore,
       hardFail,
+      hardScore,
       violations,
       spread: minCircularDistance(seat, context.spreadFromSeats, maxPlayers),
       zone: zone ? zoneRank(seat, newPlayer.noPhoto === true, occupiedSeats, zone, maxPlayers) : 0,
@@ -191,6 +193,9 @@ export function allocateSeatWithConstraints(params: {
   // 📸 الزاوية بعد الصلبة مباشرةً وقبل كلّ نقاط القواعد الليّنة (قرار مقفل ٤)
   scored.sort((a, b) => {
     if (a.hardFail !== b.hardFail) return a.hardFail ? 1 : -1;
+    // كلاهما يخالف قيداً صلباً ⇒ الأخفّ مخالفةً للصلب أوّلاً (بُعد ٣ عن زوجٍ ممنوع خيرٌ
+    // من ملاصقته)، لا مجموع النقاط الذي قد تقلبه القيود الليّنة فتُلصقهما.
+    if (a.hardFail && b.hardFail && a.hardScore !== b.hardScore) return b.hardScore - a.hardScore;
     if (a.zone !== b.zone) return a.zone - b.zone;
     if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
     if (b.spread !== a.spread) return b.spread - a.spread; // الأبعد أوّلاً
@@ -283,6 +288,15 @@ export function reshuffleSeating(params: {
     if (b.hasPenalty) scoreB += 4;
     return scoreB - scoreA;
   });
+  // الأزواج الممنوعة أوّلاً فعلاً (كان التعليق أعلاه يعد بها ولا يفعل): الأكثر أزواجاً
+  // يجلس والطاولة فارغة، فتصطفّ المجموعة قبل أن يأخذ غيرُها المقاعد التي تحتاجها.
+  const nap = constraints.find(c => c.type === 'NO_ADJACENT_PAIRS') as NoAdjacentPairsConstraint | undefined;
+  const pairDeg = nap ? nap.pairDegreeByPhone() : new Map<string, number>();
+  const degOf = (p: PlayerSeatData) => pairDeg.get(NoAdjacentPairsConstraint.normalize(p.phone)) ?? 0;
+  const pairsFirst = (list: PlayerSeatData[]) => pairDeg.size === 0
+    ? list
+    : [...list].sort((a, b) => degOf(b) - degOf(a)); // فرزٌ مستقرّ: يبقى ترتيب المحاولة داخل كلّ درجة
+  sortedPlayers.splice(0, sortedPlayers.length, ...pairsFirst(sortedPlayers));
 
   let bestArrangement: Map<number, PlayerSeatData> | null = null;
   let bestScore = -Infinity;
@@ -301,7 +315,7 @@ export function reshuffleSeating(params: {
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     // 📸 الرافضون أوّلاً: تُبنى الكتلة عند مرساتها ثمّ يُوزَّع الباقون حولها
-    const candidatePlayers = zoneFirst(attempt === 0 ? sortedPlayers : shuffle(sortedPlayers));
+    const candidatePlayers = zoneFirst(attempt === 0 ? sortedPlayers : pairsFirst(shuffle(sortedPlayers)));
     // المقاعد المقفلة تدخل التقييم شاغلةً منذ البداية ولا تُمنح لأحد
     const arrangement = new Map<number, PlayerSeatData>(lockedSeats);
     let totalScore = 0;
@@ -339,13 +353,23 @@ export function reshuffleSeating(params: {
       let bestSeatScore = -Infinity;
       let bestSeatViolations: string[] = [];
       let bestSeatZone = Infinity;
+      let bestSeatHardFail = true;
+      let bestSeatHardScore = -Infinity;
 
       // ترتيب عشوائيّ + مقارنة صارمة ⇒ التعادل يُحسم عشوائيّاً لا بأصغر رقم
+      // داخل رتبة الزاوية نفسها: المقعد السليم من الصلبة أوّلاً، ثمّ الأخفّ مخالفةً لها،
+      // ثمّ المجموع — كي لا تشتري القيودُ الليّنة مخالفةَ زوجٍ ممنوع.
       for (const seat of shuffle(allEmpty)) {
         const result = evaluateSeat(arrangement, seat, player, constraints, context);
         const zr = zone ? zoneRank(seat, player.noPhoto === true, arrangement, zone, maxPlayers) : 0;
-        if (zr < bestSeatZone || (zr === bestSeatZone && result.totalScore > bestSeatScore)) {
+        const better = zr !== bestSeatZone ? zr < bestSeatZone
+          : result.hardFail !== bestSeatHardFail ? !result.hardFail
+          : (result.hardFail && result.hardScore !== bestSeatHardScore) ? result.hardScore > bestSeatHardScore
+          : result.totalScore > bestSeatScore;
+        if (better) {
           bestSeatZone = zr;
+          bestSeatHardFail = result.hardFail;
+          bestSeatHardScore = result.hardScore;
           bestSeatScore = result.totalScore;
           bestSeat = seat;
           bestSeatViolations = result.violations;
@@ -422,9 +446,10 @@ function evaluateSeat(
   player: PlayerSeatData,
   constraints: SeatingConstraint[],
   context: EvaluationContext,
-): { totalScore: number; hardFail: boolean; violations: string[] } {
+): { totalScore: number; hardFail: boolean; violations: string[]; hardScore: number } {
   let totalScore = 0;
   let hardFail = false;
+  let hardScore = 0; // مجموع نقاط القيود الصلبة وحدها — يحسم «أقلّ مخالفة» حين تخالف كلّ المقاعد
   const violations: string[] = [];
 
   for (const constraint of constraints) {
@@ -442,9 +467,10 @@ function evaluateSeat(
     // الوزن: أولوية أعلى = وزن أكبر
     const weight = 10 - constraint.priority;
     totalScore += result.score * weight;
+    if (constraint.priority <= 2) hardScore += result.score * weight;
   }
 
-  return { totalScore, hardFail, violations };
+  return { totalScore, hardFail, violations, hardScore };
 }
 
 /**

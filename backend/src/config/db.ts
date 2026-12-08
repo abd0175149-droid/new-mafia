@@ -135,6 +135,8 @@ async function runAutoMigrations(pool: pg.Pool): Promise<void> {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_blocked_pairs_unique
       ON blocked_pairs (LEAST(player1_id, player2_id), GREATEST(player1_id, player2_id))
     `);
+    // مسافةٌ خاصّة بالزوج (عدد المقاعد بينهما على الأقلّ) — NULL ⇒ افتراضيّ القيد (2)
+    await client.query(`ALTER TABLE blocked_pairs ADD COLUMN IF NOT EXISTS min_distance INTEGER`);
 
     // ── 4.2 🪑 قواعد أزواج المقاعد بنطاق وانتهاء (يُكمل blocked_pairs العالميّ الدائم) ──
     // القرار المقفل ٤: إيماءة الليدر «افصل هذين» تعرض ثلاثة نطاقات وافتراضيّها «دائم».

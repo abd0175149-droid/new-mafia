@@ -1639,6 +1639,7 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
                       player1Name: gp.player1_name,
                       player2Phone: gp.player2_phone,
                       player2Name: gp.player2_name,
+                      minDistance: gp.min_distance ?? null, // مسافةٌ خاصّة بالزوج إن ضُبطت
                     });
                   }
                   // تأكيد تفعيل المحرك

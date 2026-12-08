@@ -15,6 +15,7 @@ export interface SeatConstraints {
     player1Name: string;
     player2Phone: string;
     player2Name: string;
+    minDistance?: number | null; // مقاعدٌ بينهما لهذا الزوج وحده (blocked_pairs.min_distance)
   }>;
   // ── إعدادات المحرك الذكي (اختياري) ──
   engineEnabled?: boolean;

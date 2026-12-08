@@ -335,6 +335,7 @@ export async function mergeGlobalBlockedPairs(seatingConfig: any): Promise<any> 
       player1Name: p.player1_name,
       player2Phone: p.player2_phone,
       player2Name: p.player2_name,
+      minDistance: p.min_distance ?? null, // مسافةٌ خاصّة بالزوج إن ضُبطت
     }));
 
     if (!config.constraints) config.constraints = [];
