@@ -17,7 +17,8 @@
 // القواعد من الخطّة والمراجعة:
 //   • الصندوقان من الأحياء عند بدء الليل: مافيا حيّ ومواطنٌ حيّ — بلا مستقلّين ولا العرّاف.
 //   • المقنَّع (قناع المُضلّل القائم) يدخل الصندوق المعاكس: مواطنٌ مقنَّع قد يقع في صندوق المافيا.
-//     سحبُه فعلاً في أحد الصندوقين يحرق قناعه؛ دخولُه القرعة وحده لا يحرقه.
+//     لا يحترق قناعُه إلّا إن **فتح العرّاف صندوقَه**: سحبُه في الصندوق الذي لم يُفتح لا يحرقه،
+//     ولا دخولُه القرعة وحده (قرار المالك 2026-12-09 — المباراة 1002 أحرقته وهو في الصندوق المغلق).
 //   • تحترق النبوءة إن قُتل العرّاف في ليلة الفتح، أو مات صاحب الاسم قبل الصباح.
 //   • تعطيلُ الساحرة يؤجّلها ولا يحرقها.
 //   • تُسجَّل صباحاً قبل غيرها، وتشغل خانةً من الثلاث، ولا يمنعها قفل الجولتين.
@@ -176,19 +177,19 @@ function drawAndOpen(state: GameState, o: OracleState, oracle: Player, box: 'A' 
   const c = pick(citizenPool).physicalId;
   const mafiaBox: 'A' | 'B' = rand() < 0.5 ? 'A' : 'B';
   const boxes: OracleBoxes = mafiaBox === 'A' ? { aPhysicalId: m, bPhysicalId: c, mafiaBox } : { aPhysicalId: c, bPhysicalId: m, mafiaBox };
-  // 🎭 سحبُ المقنَّع فعلاً يحرق قناعه (القراءةُ هنا قرعة الصندوق)
-  for (const seat of [boxes.aPhysicalId, boxes.bPhysicalId]) {
-    const t = state.players.find(p => p.physicalId === seat)!;
-    if (activeMaskOn(state, seat)) {
-      const r = readThroughMask(state, seat, isMafiaRole(t.role as Role) ? 'MAFIA' : 'CITIZEN', 'ORACLE');
-      if (r.mask) {
-        const decSeat = (state as any).deceiverState?.deceiverPhysicalId as number | undefined;
-        events.push({
-          type: 'MASK_BURNED', targetPhysicalId: seat, targetName: t.name,
-          performerPhysicalId: decSeat, performerName: state.players.find(p => p.physicalId === decSeat)?.name,
-          revealed: false, extra: { shownAs: r.shown, burnedBy: 'ORACLE', placedRound: r.mask.placedRound },
-        } as any);
-      }
+  // 🎭 القراءةُ هنا فتحُ الصندوق: يحترق القناعُ إن كان المقنَّع في الصندوق الذي فتحه العرّاف وحده.
+  //    المقنَّع في الصندوق المغلق يبقى قناعُه قائماً لقراءةٍ لاحقة (قرار المالك 2026-12-09).
+  const openedSeat = boxSeat(boxes, box);
+  if (activeMaskOn(state, openedSeat)) {
+    const t = state.players.find(p => p.physicalId === openedSeat)!;
+    const r = readThroughMask(state, openedSeat, isMafiaRole(t.role as Role) ? 'MAFIA' : 'CITIZEN', 'ORACLE');
+    if (r.mask) {
+      const decSeat = (state as any).deceiverState?.deceiverPhysicalId as number | undefined;
+      events.push({
+        type: 'MASK_BURNED', targetPhysicalId: openedSeat, targetName: t.name,
+        performerPhysicalId: decSeat, performerName: state.players.find(p => p.physicalId === decSeat)?.name,
+        revealed: false, extra: { shownAs: r.shown, burnedBy: 'ORACLE', placedRound: r.mask.placedRound },
+      } as any);
     }
   }
   o.used = true;
@@ -263,6 +264,11 @@ export function recordProphecyPassed(state: GameState, targetWasMafia: boolean):
   o.outcome = targetWasMafia ? 'TRUE' : 'FALSE';
   if (!targetWasMafia && (state.config as any).oracleTestament !== false && o.boxes && o.chosenBox) {
     o.testamentPhysicalId = boxSeat(o.boxes, o.chosenBox === 'A' ? 'B' : 'A');
+    // 🎭 الوصيّة تفتح الصندوقَ الآخر على الشاشة ⇒ إن كان فيه مقنَّعٌ احترق قناعُه الآن (قرار المالك 2026-12-09:
+    //    لا يحترق إلّا بفتح صندوقه — والوصيّة فتحٌ له).
+    const seat = o.testamentPhysicalId;
+    const t = state.players.find(p => p.physicalId === seat);
+    if (t && activeMaskOn(state, seat)) readThroughMask(state, seat, isMafiaRole(t.role as Role) ? 'MAFIA' : 'CITIZEN', 'ORACLE');
   }
 }
 

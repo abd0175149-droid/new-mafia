@@ -18,7 +18,7 @@ import { buildNightPlan } from '../game/night-plan.js';
 import { resolveVoting, buildVotingCandidates } from '../game/vote-engine.js';
 import {
   initOracleState, requestOpen, canOpenProphecy, placeProphecyDeal, withdrawProphecy, closeProphecy, openProphecyNow,
-  isProphecyDeal, __setOracleRandom, PROPHECY_FIRST_ROUND,
+  isProphecyDeal, __setOracleRandom, PROPHECY_FIRST_ROUND, recordProphecyPassed,
 } from '../game/oracle-engine.js';
 import { initDeceiverState, placeMask, activeMaskOn } from '../game/deceiver-engine.js';
 import { projectStateFor, stripSecrets } from '../sockets/broadcast.util.js';
@@ -121,6 +121,37 @@ const seq = (xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
     __setOracleRandom(seq([0, 0, 0.1]));  // لا يُسحب ٧
     openDay(s, 4, 'A');
     check('دخولُ القرعة وحده لا يحرق القناع', !!activeMaskOn(s, 7));
+  }
+  // 🎭 قرار المالك 2026-12-09: المقنَّع في الصندوق الذي لم يُفتح لا يحترق قناعُه (المباراة 1002)
+  {
+    const s = mk({ round: 3 });
+    placeMask(s, 2, 7);
+    __setOracleRandom(seq([0.8, 0, 0.1]));  // «أ» = المقنَّع ٧ (صندوق المافيا) · «ب» = المواطن ٥
+    const ev = openDay(s, 4, 'B');
+    check('المقنَّع في الصندوق المغلق «أ»، والعرّاف فتح «ب»', s.oracleState.boxes.aPhysicalId === 7 && s.oracleState.seenPhysicalId === 5, JSON.stringify(s.oracleState.boxes));
+    check('الصندوق المغلق لا يحرق القناع', !!activeMaskOn(s, 7) && !has(ev, 'MASK_BURNED'));
+    check('ولا إشعار احتراقٍ للمُضلّل', s.deceiverState.burnNoticeRound == null);
+    // النبوءة كاذبة ومرّت ⇒ الوصيّة تفتح الصندوق «أ» على الشاشة ⇒ الآن يحترق
+    recordProphecyPassed(s, false);
+    const m = s.deceiverState.masks.find((x: any) => x.targetPhysicalId === 7);
+    check('الوصيّة فتحت صندوق المقنَّع ⇒ احترق القناع (بالعرّاف)', s.oracleState.testamentPhysicalId === 7 && !activeMaskOn(s, 7) && m?.burnedBy === 'ORACLE' && m?.shownAs === 'MAFIA');
+    check('ووصل إشعار الاحتراق للمُضلّل', s.deceiverState.burnNoticeRound === 3);
+  }
+  {
+    const s = mk({ round: 3, config: { oracleTestament: false } });
+    placeMask(s, 2, 7);
+    __setOracleRandom(seq([0.8, 0, 0.1]));
+    openDay(s, 4, 'B');
+    recordProphecyPassed(s, false);
+    check('الوصيّة مطفأة ⇒ الصندوق لا يُفتح والقناع باقٍ', !!activeMaskOn(s, 7) && s.oracleState.testamentPhysicalId == null);
+  }
+  {
+    const s = mk({ round: 3 });
+    placeMask(s, 2, 7);
+    __setOracleRandom(seq([0.8, 0, 0.1]));
+    openDay(s, 4, 'B');
+    recordProphecyPassed(s, true);   // صادقة (افتراضاً) ⇒ لا وصيّة
+    check('نبوءةٌ صادقة ⇒ لا وصيّة والقناع باقٍ', !!activeMaskOn(s, 7));
   }
 
   section('الصفقة ما لحقت تنزل نهارها (بلّش التصويت) ⇒ الصبح الجاي، والموت بالليل بيحرقها');

@@ -21,7 +21,7 @@ export function prophecyRevealLines(rv: any, nameOf?: (seat: number) => string):
     let text = `وضع المُضلّل قناعه على ${nm(m.targetPhysicalId, m.targetName)}`;
     if (m.lifted) text += ' — وسقط حين عبر صاحبه إلى المافيا';
     else if (m.burned) {
-      text += m.burnedBy === 'ORACLE' ? ' — وسُحب في صندوق العرّاف' : ` — ورآه الشريف ${m.shownAs === 'MAFIA' ? 'مافيا' : 'مواطناً'}`;
+      text += m.burnedBy === 'ORACLE' ? ' — وفُتح صندوقُه عند العرّاف' : ` — ورآه الشريف ${m.shownAs === 'MAFIA' ? 'مافيا' : 'مواطناً'}`;
       if (m.executedBecauseOfMask) text += ' — وأعدمته المدينة بعدها: تلفيقٌ نافذ';
     } else text += ' — ولم يقرأه أحد';
     out.push({ icon: '🎭', title: 'القناع', text });

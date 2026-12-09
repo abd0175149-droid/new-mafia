@@ -91,7 +91,7 @@ export function eventDetail(e: any): string {
       parts.push(`عطّلته الساحرة حتى الجولة ${x.disabledUntilRound ?? '؟'} — لم يحدث شيء`);
       return parts.filter(Boolean).join(' · ');
     case 'MASK_PLACED': parts.push(`على ${t}${role} — أوّلُ قراءةٍ تلمسه تنقلب`); break;
-    case 'MASK_BURNED': parts.push(`${t} — ${x.burnedBy === 'ORACLE' ? 'سُحب في صندوق العرّاف' : `رآه الشريف ${x.shownAs === 'MAFIA' ? 'مافيا' : 'مواطناً'}`} والقناعُ احترق`); break;
+    case 'MASK_BURNED': parts.push(`${t} — ${x.burnedBy === 'ORACLE' ? 'فُتح صندوقُه عند العرّاف' : `رآه الشريف ${x.shownAs === 'MAFIA' ? 'مافيا' : 'مواطناً'}`} والقناعُ احترق`); break;
     case 'PROPHECY_OPENED': parts.push(`الصندوق «${x.box === 'B' ? 'ب' : 'أ'}»: ${t}${role} — ${x.fromMafiaBox ? 'من حوض المافيا' : 'من حوض المواطنين'}`); break;
     case 'PROPHECY_BURNED': parts.push(x.reason === 'ORACLE_DIED' ? 'مات العرّاف ليلة الفتح' : `مات ${t} قبل الصباح`); break;
     case 'CUP_READ': parts.push(`${t}${x.isPublic ? ' — مكشوفة' : ''}`); break;
