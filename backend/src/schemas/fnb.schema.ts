@@ -261,6 +261,9 @@ export const minChargeWaivers = pgTable('min_charge_waivers', {
   activityId: integer('activity_id').notNull(),
   playerId: integer('player_id').notNull(),
   waived: boolean('waived').notNull(),
+  // 💳 (2026-12-11) حدٌّ أدنى خاصّ بدل الإسقاط الكامل: waived=true مع مبلغ ⟵ التكملة تُحسب من هذا المبلغ
+  //    لا من حدّ المكان (اتّفاقٌ مع المالك للاعبٍ في ليلة). فارغ = إسقاطٌ كامل كما كان.
+  minAmount: decimal('min_amount', { precision: 10, scale: 2 }),
   reason: text('reason').default(''),
   staffId: integer('staff_id'),
   createdAt: timestamp('created_at').defaultNow().notNull(),

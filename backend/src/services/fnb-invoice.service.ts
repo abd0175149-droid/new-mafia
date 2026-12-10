@@ -131,14 +131,30 @@ async function payerNameOf(db: Database, paymentId: number, playerId: number): P
   return String(p.payer_name || '') || null;
 }
 
-/** 💳 من أُسقط عنه الحدّ الأدنى في هذه الفعاليّة — آخر قرارٍ لكلّ لاعب هو النافذ */
+/** 💳 من أُسقط عنه الحدّ الأدنى كاملاً في هذه الفعاليّة — آخر قرارٍ لكلّ لاعب هو النافذ */
 export async function minWaivedPlayers(db: Database, activityId: number): Promise<Set<number>> {
   const r: any = await db.execute(sql`
     SELECT player_id FROM (
-      SELECT DISTINCT ON (player_id) player_id, waived FROM min_charge_waivers
+      SELECT DISTINCT ON (player_id) player_id, waived, min_amount FROM min_charge_waivers
        WHERE activity_id = ${activityId} ORDER BY player_id, created_at DESC, id DESC
-    ) x WHERE x.waived = true`);
+    ) x WHERE x.waived = true AND x.min_amount IS NULL`);
   return new Set((r?.rows ?? r ?? []).map((x: any) => Number(x.player_id)).filter(Number.isFinite));
+}
+
+/** 💳 حدٌّ أدنى خاصّ بلاعبٍ في هذه الفعاليّة (2026-12-11) — آخر قرارٍ لكلّ لاعب هو النافذ؛
+ *  waived=true مع مبلغ ⟵ التكملة تُحسب من هذا المبلغ بدل حدّ المكان */
+export async function minChargeOverrides(db: Database, activityId: number): Promise<Map<number, number>> {
+  const r: any = await db.execute(sql`
+    SELECT player_id, min_amount FROM (
+      SELECT DISTINCT ON (player_id) player_id, waived, min_amount FROM min_charge_waivers
+       WHERE activity_id = ${activityId} ORDER BY player_id, created_at DESC, id DESC
+    ) x WHERE x.waived = true AND x.min_amount IS NOT NULL`);
+  const out = new Map<number, number>();
+  for (const x of (r?.rows ?? r ?? [])) {
+    const pid = Number(x.player_id); const amt = parseFloat(String(x.min_amount));
+    if (Number.isFinite(pid) && Number.isFinite(amt) && amt >= 0) out.set(pid, amt);
+  }
+  return out;
 }
 
 /** هل لعب اللاعب جولةً واحدة على الأقلّ في هذه الفعاليّة؟ (شرط استحقاق الحدّ الأدنى) */
@@ -362,8 +378,11 @@ export async function buildInvoiceData(
   //    ما حُصّل من تكملةٍ سابقاً يُطرح، فلا يدفع اللاعب الحدّ مرّتين في ليلةٍ واحدة.
   //    💳 أُسقط عنه الحدّ الأدنى لهذه الليلة (min_charge_waivers) ⟵ لا تكملة، والباقي كما هو
   const minWaived = minCharge > 0 && played ? (await minWaivedPlayers(db, activityId)).has(playerId) : false;
+  //    💳 حدٌّ أدنى خاصّ به الليلة (minChargeOverrides) ⟵ يحلّ محلّ حدّ المكان
+  const playerMin = minCharge > 0 && played && !minWaived
+    ? ((await minChargeOverrides(db, activityId)).get(playerId) ?? minCharge) : minCharge;
   const nightRequired = minCharge > 0 && played && !minWaived
-    ? Math.max(0, minCharge - (nightOrdersTotal + waterCharge + priorWater)) : 0;
+    ? Math.max(0, playerMin - (nightOrdersTotal + waterCharge + priorWater)) : 0;
   const minTopup = Math.max(0, nightRequired - priorTopup);
 
   // هويّة اللاعب وحجزه: من الطلبات إن وُجدت، وإلا من حسابه وحجزه في الفعاليّة
