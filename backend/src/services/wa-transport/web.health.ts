@@ -135,6 +135,8 @@ export async function onSessionEvent(event: string, d: any): Promise<void> {
       break;
     case 'session.authenticated':
       await applyStatus('ready', { phone: String(d.phone || '').replace(/\D/g, '') || state.phone, pushName: d.pushName ?? state.pushName });
+      // 🔢 رقمٌ غير رقم الخطّ المسجَّل ⟵ حقبةٌ جديدة: محادثات الرقم السابق تصير باردة (2026-12-11)
+      await import('./line-roster.js').then(m => m.ensureLineEpoch(state.phone)).catch(() => {});
       pollRetryAt = 0;   // بوّابةٌ أُعيد تشغيلها قد تكون صارت تعرف الأصوات — نسأل من جديد
       void ensureWebhook();
       void tick(true);

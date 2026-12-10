@@ -183,14 +183,16 @@ export async function importWebHistory(opts: { perChat?: number; maxChats?: numb
       }
       // ملخّص المحادثة من رسائلها على رقم الأعمال: أوّل تواصل، آخر وارد، وآخر رسالةٍ ومعاينتها
       // (لا يُمسّ last_inbound_at — نافذة ميتا تُحسب منه احتياطاً، والمستورد ليس وارداً على ميتا)
+      // 🔢 أوّل تواصل وآخر وارد: من بداية خطّ الرقم المربوط فقط — المنقول من رقمٍ سابق لا يجعل المحادثة دافئة
+      const sinceIso = new Date(await (await import('./line-roster.js')).lineSince()).toISOString();
       await db.execute(sql`UPDATE wa_conversations c SET
           web_first_contact_at = LEAST(COALESCE(c.web_first_contact_at, x.first_at), x.first_at),
           web_chat_id = COALESCE(c.web_chat_id, ${who.chatId}),
           web_last_inbound_at = GREATEST(c.web_last_inbound_at, x.last_in),
           last_message_preview = CASE WHEN c.last_message_at IS NULL OR x.last_at > c.last_message_at THEN x.last_body ELSE c.last_message_preview END,
           last_message_at = GREATEST(c.last_message_at, x.last_at)
-        FROM (SELECT MIN(m.created_at) AS first_at, MAX(m.created_at) AS last_at,
-                     MAX(m.created_at) FILTER (WHERE m.direction = 'in') AS last_in,
+        FROM (SELECT MIN(m.created_at) FILTER (WHERE m.created_at >= ${sinceIso}::timestamp) AS first_at, MAX(m.created_at) AS last_at,
+                     MAX(m.created_at) FILTER (WHERE m.direction = 'in' AND m.created_at >= ${sinceIso}::timestamp) AS last_in,
                      (SELECT LEFT(l.body, 120) FROM wa_messages l WHERE l.conversation_id = ${conv.id} AND l.deleted_at IS NULL AND l.msg_type <> 'reaction'
                        ORDER BY l.created_at DESC, l.id DESC LIMIT 1) AS last_body
                 FROM wa_messages m WHERE m.conversation_id = ${conv.id} AND m.channel = 'web') x

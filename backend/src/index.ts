@@ -2187,13 +2187,17 @@ async function main() {
       await db.execute(sql`ALTER TABLE wa_line_contacts ADD COLUMN IF NOT EXISTS history_state VARCHAR(10)`).catch(() => {});
       await db.execute(sql`ALTER TABLE wa_line_contacts ADD COLUMN IF NOT EXISTS history_checked_at TIMESTAMP`).catch(() => {});
       // بذرٌ من المحادثات القائمة: راسلَنا (web_last_inbound_at) + خيطٌ قائم (web_chat_id/صادر)
-      await db.execute(sql`INSERT INTO wa_line_contacts (phone, wa_id, chat_exists, inbound_at, last_chat_at, name, player_id, source, synced_at, updated_at)
+      // 🔒 مرّةً واحدة (جدولٌ فارغ) — لا عند كلّ إقلاع: بعد تبديل الرقم (2026-12-11، 0793390966 ⟵ 0789842240)
+      //    صُفّر السجلّ للخطّ الجديد، وكان هذا البذر سيعيد كلّ محادثات الرقم القديم «دافئةً» عند أوّل إقلاع.
+      const seedProbe: any = await db.execute(sql`SELECT 1 FROM wa_line_contacts LIMIT 1`);
+      const rosterSeeded = (seedProbe?.rows ?? (Array.isArray(seedProbe) ? seedProbe : [])).length > 0;
+      if (!rosterSeeded) await db.execute(sql`INSERT INTO wa_line_contacts (phone, wa_id, chat_exists, inbound_at, last_chat_at, name, player_id, source, synced_at, updated_at)
         SELECT phone, web_chat_id, TRUE, web_last_inbound_at, GREATEST(web_last_inbound_at, last_message_at), NULLIF(display_name,''), player_id, 'seed', NOW(), NOW()
           FROM wa_conversations
          WHERE phone NOT LIKE 'lid:%' AND (web_last_inbound_at IS NOT NULL OR channel = 'web' OR web_chat_id IS NOT NULL OR web_first_contact_at IS NOT NULL)
         ON CONFLICT (phone) DO NOTHING`).catch(() => {});
-      // ودمج wa_web_known (أرقامٌ معروفة ليست لاعبين) — يُلغى عمليّاً لصالح السجلّ
-      await db.execute(sql`INSERT INTO wa_line_contacts (phone, wa_id, chat_exists, last_chat_at, source, synced_at, updated_at)
+      // ودمج wa_web_known (أرقامٌ معروفة ليست لاعبين) — يُلغى عمليّاً لصالح السجلّ (مرّةً واحدة كذلك)
+      if (!rosterSeeded) await db.execute(sql`INSERT INTO wa_line_contacts (phone, wa_id, chat_exists, last_chat_at, source, synced_at, updated_at)
         SELECT phone, chat_id, TRUE, last_at, 'seed', NOW(), NOW() FROM wa_web_known
         ON CONFLICT (phone) DO NOTHING`).catch(() => {});
       // الدفعات (البثّ + الإرسال المباشر من الصفحات) تعيد استعمال جداول البثّ

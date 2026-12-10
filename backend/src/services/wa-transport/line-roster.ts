@@ -81,6 +81,65 @@ export async function isColdLocal(local: string): Promise<boolean> {
 }
 
 // ══════════════════════════════════════════════════════
+// 🔢 حقبة الخطّ — منذ متى هذا الرقم هو رقم الأعمال المربوط
+// ══════════════════════════════════════════════════════
+// 2026-12-11 (قرار المالك): تبدّل الرقم المربوط (0793390966 ⟵ 0789842240). محادثات الرقم القديم تظهر على
+// هاتف الرقم الجديد (نُقلت معه)، لكنّها عند واتساب **ليست** محادثاتٍ مع الرقم الجديد: أيّ رسالةٍ منه إليهم
+// أوّلُ تواصلٍ بارد. فكلّ ما يحكم «دافئ/بارد» يُحسب من بداية الخطّ وحدها (الوارد والخيوط بعد `since`):
+// مزامنة قائمة المحادثات، واستيراد التاريخ، وبذر الإقلاع. ورقمٌ جديد يُربط ⟵ يُصفَّر السجلّ تلقائيّاً.
+let line: { phone: string; since: number } | null = null;
+let lineLoaded = false;
+const lineDigits = (p: string | null | undefined) => String(p || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+
+async function loadLineEpoch(): Promise<void> {
+  const db = getDB(); if (!db) return;
+  try {
+    const x = rowsOf(await db.execute(sql`SELECT value FROM wa_runtime_flags WHERE key = 'wa_line' LIMIT 1`))[0]?.value;
+    const since = x?.since ? Date.parse(String(x.since)) : NaN;
+    if (x?.phone && Number.isFinite(since)) line = { phone: String(x.phone), since };
+    lineLoaded = true;
+  } catch { /* يُعاد في الطلب التالي */ }
+}
+
+/** بداية خطّ الرقم المربوط الآن (ms)، أو 0 إن لم تُسجَّل — حينها يُحسب كلّ شيء كما كان */
+export async function lineSince(): Promise<number> {
+  if (!lineLoaded) await loadLineEpoch();
+  return line?.since ?? 0;
+}
+
+/** يُنادى عند المصادقة بالرقم المربوط: رقمٌ غير رقم الحقبة ⟵ حقبةٌ جديدة وتصفير دفء السجلّ */
+export async function ensureLineEpoch(phone: string | null | undefined): Promise<void> {
+  const digits = lineDigits(phone);
+  if (digits.length < 9 || digits.length > 15) return;
+  if (!lineLoaded) await loadLineEpoch();
+  if (!lineLoaded || line?.phone === digits) return;
+  const db = getDB(); if (!db) return;
+  const prev = line?.phone ?? null;
+  const since = Date.now();
+  if (prev) await resetRosterForNewLine(prev, since);
+  line = { phone: digits, since };
+  await db.execute(sql`INSERT INTO wa_runtime_flags (key, value, updated_at)
+    VALUES ('wa_line', ${JSON.stringify({ phone: digits, since: new Date(since).toISOString(), prev })}::jsonb, NOW())
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`).catch(() => {});
+  console.warn(`📞 WA line changed${prev ? ` ${prev} ⟶` : ':'} ${digits} — roster warmth counts from now`);
+}
+
+/** تصفير الدفء عند تبدّل الرقم — بنسخةٍ احتياطيّة باسم الرقم القديم. الأسماء وربط اللاعبين والمعرّفات تبقى */
+async function resetRosterForNewLine(prev: string, sinceMs: number): Promise<void> {
+  const db = getDB(); if (!db) return;
+  const tag = lineDigits(prev);
+  const at = new Date(sinceMs).toISOString();
+  await db.execute(sql.raw(`CREATE TABLE IF NOT EXISTS wa_line_contacts_bak_${tag} AS SELECT * FROM wa_line_contacts`));
+  await db.execute(sql.raw(`CREATE TABLE IF NOT EXISTS wa_conv_line_bak_${tag} AS SELECT id, phone, channel, channel_pin, web_last_inbound_at, web_first_contact_at FROM wa_conversations`));
+  await db.execute(sql`UPDATE wa_line_contacts SET chat_exists = FALSE, inbound_at = NULL, first_inbound_at = NULL, inbound_count = 0,
+      outbound_at = NULL, last_chat_at = NULL, unread = 0, history_state = NULL, history_checked_at = NULL, updated_at = NOW()`);
+  await db.execute(sql`UPDATE wa_conversations SET web_last_inbound_at = NULL WHERE web_last_inbound_at < ${at}::timestamp`);
+  await db.execute(sql`UPDATE wa_conversations SET web_first_contact_at = NULL WHERE web_first_contact_at < ${at}::timestamp`);
+  // تثبيتٌ يدويّ على «رقم الأعمال» كان للرقم القديم — يُرفع فلا تخرج ردود ميتا من الجديد
+  await db.execute(sql`UPDATE wa_conversations SET channel_pin = NULL WHERE channel_pin = 'web'`);
+}
+
+// ══════════════════════════════════════════════════════
 // الروافد: upsert من قائمة المحادثات، ومن الوارد، ومن الصادر
 // ══════════════════════════════════════════════════════
 async function upsert(local: string, patch: { waId?: string | null; chatExists?: boolean; inbound?: boolean; outbound?: boolean; lastChatAt?: Date | null; unread?: number | null; name?: string | null; source: string }): Promise<void> {
@@ -136,6 +195,7 @@ export async function syncLineContacts(opts: { max?: number } = {}): Promise<Syn
   const st: SyncState = { running: true, at: new Date().toISOString(), chats: 0, added: 0, resolved: 0, error: null };
   try {
     const raw = await gw.chats(opts.max ?? 2000);
+    const since = await lineSince();
     const list = (Array.isArray(raw) ? raw : []).filter((c: any) => ['user', 'lid'].includes(jidKind(chatIdOf(c))) && !c.isGroup);
     st.chats = list.length;
     // 🛡️ معرّفٌ مستعار (@lid) عرفنا رقمه من قبل لا يُسأل عنه واتساب ثانيةً (2026-12-05): كلّ سؤالٍ طلبٌ لخوادمها،
@@ -156,7 +216,10 @@ export async function syncLineContacts(opts: { max?: number } = {}): Promise<Syn
         if (phone) { local = normalizeAnyPhone(phone)?.local || null; st.resolved++; }
       }
       if (!local) continue;
-      await upsert(local, { waId: chatId, chatExists: true, lastChatAt: new Date(chatTs(c) || Date.now()), unread: Number(c.unreadCount || 0), name: firstRealName(c.contact?.pushname, c.contact?.pushName, c.name), source: 'chatlist' });
+      // 🔢 محادثةٌ آخرُ نشاطها قبل بداية الخطّ = منقولةٌ من الرقم القديم ⟵ ليست خيطاً مع هذا الرقم (تبقى باردة)
+      const t = chatTs(c);
+      const onLine = !since || (t > 0 && t >= since);
+      await upsert(local, { waId: chatId, chatExists: onLine, lastChatAt: onLine ? new Date(t || Date.now()) : null, unread: onLine ? Number(c.unreadCount || 0) : 0, name: firstRealName(c.contact?.pushname, c.contact?.pushName, c.name), source: 'chatlist' });
       st.added++;
     }
     lastSync = { ...st, running: false };
