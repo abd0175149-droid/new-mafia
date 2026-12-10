@@ -47,8 +47,9 @@ export interface TransportSettings {
   warmup: { enabled: boolean; schedule: number[]; coldSchedule: number[]; warmExempt: boolean };
   /** استراحةٌ بشريّة: بعد كلّ عددٍ من الرسائل الجماعيّة، توقّفٌ أطول (ثوانٍ) */
   longPause: { everyN: number; seconds: number };
-  /** ردود ميتا تعرّف برقم الأعمال (مرّة في اليوم لكلّ محادثة) */
-  cloudRedirect: { enabled: boolean; businessNumber: string; oncePerDay: boolean };
+  /** ردود ميتا تعرّف برقم الأعمال (مرّة في اليوم لكلّ محادثة).
+   *  chatLink: رابط محادثة الرقم المختصر (wa.me/message/…) — يفتحه زرّ واتساب في واجهة اللاعب (قرار المالك 2026-12-11) */
+  cloudRedirect: { enabled: boolean; businessNumber: string; oncePerDay: boolean; chatLink: string };
   /** الإرسال المباشر من صفحات الحجوزات والتحليلات والمستكشف */
   outreach: { direct: boolean; cohortFreqDays: number };
   /** المتابعات على الجلسة: أقصى عمرٍ لآخر وارد يُتابَع (لا نافذة على الجلسة، لكن لا نوقظ محادثات قديمة) */
@@ -81,7 +82,7 @@ export const DEFAULT_TRANSPORT_SETTINGS: TransportSettings = {
   cold: { dailyCap: 20, gapMinSec: 120, gapMaxSec: 300 },
   warmup: { enabled: true, schedule: [20, 30, 40, 60, 90, 120, 160, 200, 250], coldSchedule: [10, 15, 20, 25, 30, 40, 50], warmExempt: false },
   longPause: { everyN: 12, seconds: 240 },
-  cloudRedirect: { enabled: true, businessNumber: '', oncePerDay: true },
+  cloudRedirect: { enabled: true, businessNumber: '', oncePerDay: true, chatLink: '' },
   outreach: { direct: true, cohortFreqDays: 3 },
   followupMaxAgeHours: 48,
   lineDefault: 'all',   // يُبدَّل إلى warm من «القنوات» للفترة الحسّاسة

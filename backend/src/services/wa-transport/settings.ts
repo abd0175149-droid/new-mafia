@@ -65,6 +65,9 @@ export function normalizeSettings(raw: any): TransportSettings {
       enabled: typeof r.cloudRedirect?.enabled === 'boolean' ? r.cloudRedirect.enabled : d.cloudRedirect.enabled,
       businessNumber: String(r.cloudRedirect?.businessNumber ?? d.cloudRedirect.businessNumber).replace(/[^\d+ ]/g, '').slice(0, 20),
       oncePerDay: typeof r.cloudRedirect?.oncePerDay === 'boolean' ? r.cloudRedirect.oncePerDay : d.cloudRedirect.oncePerDay,
+      // رابط واتساب فقط (wa.me/message/… أو wa.me/<رقم>) — غيره يُفرَّغ فيعود الزرّ إلى الرقم
+      chatLink: (() => { const v = String(r.cloudRedirect?.chatLink ?? d.cloudRedirect.chatLink).trim();
+        return /^https:\/\/wa\.me\/(message\/[A-Za-z0-9]{6,40}|\d{9,15})$/.test(v) ? v : ''; })(),
     },
     outreach: {
       direct: typeof r.outreach?.direct === 'boolean' ? r.outreach.direct : d.outreach.direct,

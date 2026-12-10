@@ -415,6 +415,11 @@ export default function ChannelsSection({ apiFetch }: { apiFetch: Fetcher }) {
             <input id="ch-redirect-number" value={draft.cloudRedirect.businessNumber} onChange={e => set('cloudRedirect.businessNumber', e.target.value)}
               placeholder="07XXXXXXXX" dir="ltr" inputMode="tel" className="wa-input" />
           </Field>
+          <Field label="رابط المحادثة لزرّ واتساب في التطبيق" htmlFor="ch-chat-link" style={{ marginTop: 'var(--space-3)' }}>
+            <input id="ch-chat-link" value={draft.cloudRedirect.chatLink || ''} onChange={e => set('cloudRedirect.chatLink', e.target.value)}
+              placeholder="https://wa.me/message/…" dir="ltr" className="wa-input" />
+          </Field>
+          <p className="muted" style={{ ...SMALL, margin: 'var(--space-2) 0 0' }}>فارغ ⟵ الزرّ يفتح محادثة رقم الأعمال أعلاه.</p>
         </Card>
       </div>
 

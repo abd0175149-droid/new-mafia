@@ -208,15 +208,19 @@ router.put('/photo-consent', authenticatePlayer, async (req: Request, res: Respo
 // 🔒 قرار المالك (2026-10-24): زرّ واتساب في واجهة اللاعب يفتح محادثة **رقم الأعمال** دائماً، أيّاً كان
 //    وضع القنوات — الرقم من «القنوات» (cloudRedirect.businessNumber)، واحتياطه الثابت رقم الأعمال نفسه لا رقم ميتا.
 //    (الرقم هاتفٌ حقيقيّ: تصله الرسالة حتّى لو تعطّلت البوّابة.) wa.me بلا نصّ ⟵ آمن.
-const BUSINESS_BOT_URL = 'https://wa.me/962793390966';
+// 🔒 قرار المالك (2026-12-11): الزرّ يفتح رابط المحادثة المختصر (cloudRedirect.chatLink، wa.me/message/…).
+//    `url` يبقى wa.me/<رقم> لأنّ تطبيقات الأندرويد المثبّتة تقبل هذا الشكل وحده (وإلّا رجعت لرقمٍ قديم
+//    مكتوبٍ فيها)، و`link` هو الرابط المختصر يأخذه الويب والإصدارات الجديدة.
+const BUSINESS_BOT_URL = 'https://wa.me/962789842240';
 router.get('/whatsapp-bot', authenticatePlayer, async (_req: Request, res: Response) => {
   try {
     const { transportSettings } = await import('../services/wa-transport/settings.js');
     const num = String(transportSettings().cloudRedirect.businessNumber || '').replace(/\D/g, '');
     const intl = num.startsWith('0') ? '962' + num.slice(1) : num;
-    res.json({ success: true, url: intl.length >= 11 ? `https://wa.me/${intl}` : BUSINESS_BOT_URL, channel: 'web' });
+    const url = intl.length >= 11 ? `https://wa.me/${intl}` : BUSINESS_BOT_URL;
+    res.json({ success: true, url, link: transportSettings().cloudRedirect.chatLink || url, channel: 'web' });
   } catch {
-    res.json({ success: true, url: BUSINESS_BOT_URL, channel: 'web' });
+    res.json({ success: true, url: BUSINESS_BOT_URL, link: BUSINESS_BOT_URL, channel: 'web' });
   }
 });
 

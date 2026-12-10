@@ -27,7 +27,7 @@ const WHATSAPP_GROUP_FALLBACK = 'https://whatsapp.com/channel/0029VbDvCna8F2p6cj
 const INSTAGRAM_URL = 'https://www.instagram.com/mafia_club_jo/';
 // 💬 زرّ واتساب «الدون» يفتح محادثة رقم الأعمال (قرار المالك 2026-10-24) — الخادم يعيد الرابط، وهذا احتياطه
 //    قبل وصول الردّ أو عند تعذّره. بلا نصّ مُسبق فيبقى wa.me آمناً
-const WHATSAPP_BOT_URL = 'https://wa.me/962793390966';
+const WHATSAPP_BOT_URL = 'https://wa.me/message/EDWBBWGOYERMC1';
 const SNAPCHAT_URL = 'https://www.snapchat.com/add/mafia_club26';
 
 // 🏙️ ألوان المدن: المدينة ١ عنبريّة (الوجاهيّ الحاليّ)، وسائر المدن زرقاء — الأسماء من الخادم وحده
@@ -106,7 +106,7 @@ export default function HomePage() {
     if (!player?.token) return;
     let cancelled = false;
     fetch('/api/player-app/whatsapp-bot', { headers: { Authorization: `Bearer ${player.token}` } })
-      .then(r => r.json()).then(d => { if (!cancelled && d?.success && /^https:\/\/wa\.me\/\d+$/.test(d.url || '')) setWaBot(d.url); })
+      .then(r => r.json()).then(d => { const u = d?.link || d?.url || ''; if (!cancelled && d?.success && /^https:\/\/wa\.me\/(\d+|message\/[A-Za-z0-9]+)$/.test(u)) setWaBot(u); })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [player?.token]);
