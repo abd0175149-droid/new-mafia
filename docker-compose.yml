@@ -82,6 +82,9 @@ services:
       - OPENWA_SESSION_ID=${OPENWA_SESSION_ID:-}
       - OPENWA_API_KEY=${OPENWA_API_KEY:-}
       - OPENWA_WEBHOOK_SECRET=${OPENWA_WEBHOOK_SECRET:-}
+      # 🌹 لوتشيا — بوّابتها ~/mafia-wa2 (أسماء المتغيّرات من wa_lines.api_key_env / webhook_secret_env)
+      - OPENWA_LUCIA_API_KEY=${OPENWA_LUCIA_API_KEY:-}
+      - OPENWA_LUCIA_WEBHOOK_SECRET=${OPENWA_LUCIA_WEBHOOK_SECRET:-}
       - N8N_API_KEY=${N8N_API_KEY:-}
       - N8N_WA_WEBHOOK_URL=${N8N_WA_WEBHOOK_URL:-}
     ports:
