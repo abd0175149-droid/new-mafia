@@ -37,7 +37,7 @@ const H = 3600e3;
   ok(p1.voice === base.voice, 'نوعٌ خاطئ ⟵ يبقى القديم');
   ok(!('hacker' in p1), 'حقلٌ مجهول لا يدخل');
   ok(cleanPersona({ name: '' }, base).name === base.name, 'اسمٌ فارغ ⟵ يبقى القديم');
-  ok(cleanPersona({ image: '/personas/lucia.webp', color: '#C0446A' }, base).image === '/personas/lucia.webp', 'صورة من موقعنا مقبولة');
+  ok(cleanPersona({ image: '/personas/v2/lucia.webp', color: '#C0446A' }, base).image === '/personas/v2/lucia.webp', 'صورة من موقعنا مقبولة');
   ok(cleanPersona({ about: 'ب'.repeat(300) }, base).about.length === 139, 'النبذة ١٣٩ حرفاً (حدّ واتساب)');
 
   console.log('— معاينة البثّ تحاكي التوازن');

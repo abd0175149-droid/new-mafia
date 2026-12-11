@@ -40,21 +40,21 @@ export interface WaLine {
 
 // ── الشخصيّات الافتراضيّة (مسوّدات تنتظر مراجعة المالك؛ تُعدَّل من الإدارة لاحقاً) ──
 export const PERSONA_DON: Persona = {
-  name: 'الدون', title: 'رأس العيلة', emoji: '🎭', color: '#1f7a8c', image: '/personas/don.webp',
+  name: 'الدون', title: 'رأس العيلة', emoji: '🎭', color: '#1f7a8c', image: '/personas/v2/don.webp',
   voice: 'هادئ وواثق، كلمته وصل، يعرف كلّ التفاصيل ويحلّ الموضوع بكلمتين، مع كرم أخلاق مع الضيوف.',
   greet: 'حيّاك يا {n}.', sign: 'كلمتي وصل. 🎭 الدون', about: 'رأس العيلة. كلمتي وصل.',
   intro: 'حيّاك يا {n}. أنا الدون، رأس العيلة. عند غياب {p}، كلمتك عندي. 🎭',
   formality: 2, length: 2, emojiLevel: 1, likes: 'حيّاك، تمام، أكيد، عالراحة', bans: 'عزيزي العميل، نعتذر عن الإزعاج',
 };
 export const PERSONA_LUCIA: Persona = {
-  name: 'لوتشيا', title: 'سيّدة الصالة', emoji: '🌹', color: '#c0446a', fem: true, image: '/personas/lucia.webp',
+  name: 'لوتشيا', title: 'سيّدة الصالة', emoji: '🌹', color: '#c0446a', fem: true, image: '/personas/v2/lucia.webp',
   voice: 'دافئة ومضيافة، تستقبل كلّ لاعب كأنّه ضيف في بيتها، وتحفظ اسم كلّ ضيف ومكانه. تطمئنه أوّلاً ثمّ تعطيه التفاصيل.',
   greet: 'أهلاً {n}، نوّرت!', sign: 'مكانك محفوظ. 🌹 لوتشيا', about: 'سيّدة الصالة. كلّ ضيف عندي إله مكان.',
   intro: 'أهلاً {n}، نوّرت! أنا لوتشيا، سيّدة الصالة، وكلّ ضيف عندي إله مكان. إذا غاب {p} بتلاقيني هون. 🌹',
   formality: 1, length: 2, emojiLevel: 1, likes: 'نوّرت، يا هلا، تكرم، على راسي', bans: 'عزيزي العميل، نعتذر عن الإزعاج',
 };
 export const PERSONA_META: Persona = {
-  name: 'سالفو', title: 'المستشار', emoji: '🎩', color: '#1a56c4', noInitiate: true, image: '/personas/salvo.webp',
+  name: 'سالفو', title: 'المستشار', emoji: '🎩', color: '#1a56c4', noInitiate: true, image: '/personas/v2/salvo.webp',
   voice: 'رزين وقليل الكلام، يزن كلمته قبل أن يقولها، ويختم أحياناً بحكمة قصيرة. عُرفه أنّه لا يرسل لأحد من نفسه: من يحتاجه يأتيه، ومجلسه يبقى مفتوحاً يوماً كاملاً بعد آخر كلمة منك.',
   greet: 'تفضّل يا {n}.', sign: 'المجلس مفتوح لك يوماً كاملاً. 🎩 سالفو', about: 'مستشار العيلة. لا أرسل لأحد؛ من يحتاجني يأتيني.',
   intro: 'تفضّل يا {n}. أنا سالفو، مستشار العيلة. عُرفنا أنّ المستشار لا يرسل لأحد: من يحتاجني يأتيني، ومجلسي يبقى مفتوحاً يوماً كاملاً بعد آخر كلمة منك. وأخبار العيلة تصلك من {p}. 🎩',
@@ -238,10 +238,12 @@ export async function ensureLinesSchema(db: any): Promise<void> {
         ON CONFLICT (code) DO NOTHING`);
     }
   }
-  // 🖼️ صور الشخصيّات (أسلوب بطاقات اللعبة): تُملأ لمن لا صورة له، ولا تمسّ صورةً اختارها المالك
-  for (const [code, img] of [['don', PERSONA_DON.image], ['meta', PERSONA_META.image], ['lucia', PERSONA_LUCIA.image]] as const) {
+  // 🖼️ صور الشخصيّات (Gemini بإطار «MAFIA CLUB» الموحّد — ops/personas/frame-personas.cjs):
+  //    تُملأ لمن لا صورة له أو بقي على صورةٍ افتراضيّة أقدم (v1 بلا إطار)، ولا تمسّ صورةً اختارها المالك.
+  //    مسارٌ جديد لكلّ إصدار: الصور تُخزَّن ٤ ساعات في المتصفّح وكلاودفلير، فالاسم نفسه كان سيُبقي القديمة.
+  for (const [code, img, old] of [['don', PERSONA_DON.image, '/personas/don.webp'], ['meta', PERSONA_META.image, '/personas/salvo.webp'], ['lucia', PERSONA_LUCIA.image, '/personas/lucia.webp'], ['old', PERSONA_DON.image, '/personas/don.webp']] as const) {
     await db.execute(sql`UPDATE wa_lines SET persona = jsonb_set(persona, '{image}', to_jsonb(${String(img)}::text))
-      WHERE code = ${code} AND COALESCE(persona->>'image', '') = ''`);
+      WHERE code = ${code} AND COALESCE(persona->>'image', '') IN ('', ${old})`);
   }
   const ids = rowsOf(await db.execute(sql`SELECT id, code FROM wa_lines`));
   const idOf = (c: string) => { const r = ids.find((x: any) => x.code === c); return r ? Number(r.id) : null; };
