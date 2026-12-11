@@ -50,12 +50,15 @@ if [ ! -f docker-compose.yml ]; then
       -e "s/GATEWAY_PORT:-4130/GATEWAY_PORT:-$PORT/g" \
       -e "s/aliases: \[mafia-wa\]/aliases: [mafia-wa$N]/" \
       -e "s#10\.122\.0\.0/24#10.$NET.0.0/24#; s#10\.122\.0\.1#10.$NET.0.1#" \
+      -e "s/REDIS_HOST: \(redis\|mafia-wa-redis\)$/REDIS_HOST: mafia-wa$N-redis/" \
       "$SRC/docker-compose.yml" > docker-compose.yml
   sed -i "2i # 🌹 نسخةٌ من ~/mafia-wa للرقم «$CODE» — أنشأها ops/mafia-wa/add-line.sh في $(date +%F)" docker-compose.yml
 fi
 grep -q "container_name: $GWC" docker-compose.yml || { echo "✗ لم تتغيّر أسماء الحاويات"; exit 1; }
 grep -q "aliases: \[mafia-wa$N\]" docker-compose.yml || { echo "✗ لم يتغيّر الاسم المستعار"; exit 1; }
 grep -q "10.$NET.0.0/24" docker-compose.yml || { echo "✗ لم تتغيّر الشبكة"; exit 1; }
+# «redis» وحده يُحلّ على mafia-prod_default إلى redis المافيا ⟵ طابورٌ مشترك تسحب منه البوّابات أحداث بعضها (2026-12-11)
+grep -q "REDIS_HOST: mafia-wa$N-redis$" docker-compose.yml || { echo "✗ REDIS_HOST لا يشير إلى redis هذه البوّابة"; exit 1; }
 echo "  ✔ compose: $DIR (منفذ $PORT، شبكة 10.$NET.0.0/24، اسم mafia-wa$N)"
 
 # 2) الأسرار
