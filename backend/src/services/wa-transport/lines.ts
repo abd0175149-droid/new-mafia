@@ -32,6 +32,8 @@ export interface WaLine {
   id: number; code: string; kind: LineKind; phone: string; persona: Persona;
   gatewayUrl: string; sessionId: string; apiKeyEnv: string; webhookSecretEnv: string;
   enabled: boolean; retired: boolean; sort: number; linkedAt: Date | null;
+  /** 🌱 ق٦: آخر حادثة (قيد، فكّ ربط)، وحضانةٌ مفروضة، وحجزٌ يدويّ عن غير الردود */
+  lastIncidentAt?: Date | null; lastIncident?: string; nurseUntil?: Date | null; holdUntil?: Date | null;
 }
 
 // ── الشخصيّات الافتراضيّة (مسوّدات تنتظر مراجعة المالك؛ تُعدَّل من الإدارة لاحقاً) ──
@@ -68,6 +70,8 @@ function rowToLine(r: any): WaLine {
     apiKeyEnv: String(r.api_key_env || ''), webhookSecretEnv: String(r.webhook_secret_env || ''),
     enabled: !!r.enabled, retired: !!r.retired, sort: Number(r.sort || 0),
     linkedAt: r.linked_at ? new Date(r.linked_at) : null,
+    lastIncidentAt: r.last_incident_at ? new Date(r.last_incident_at) : null, lastIncident: String(r.last_incident || ''),
+    nurseUntil: r.nurse_until ? new Date(r.nurse_until) : null, holdUntil: r.hold_until ? new Date(r.hold_until) : null,
   };
 }
 
@@ -98,6 +102,48 @@ export const primaryWebLine = (): WaLine | null => webLines()[0] || null;
 export const lineBySession = (sessionId: string): WaLine | null =>
   webLines().find(l => l.sessionId && l.sessionId === sessionId) || null;
 
+// ── الخطّ «الموروث»: قبل تحميل السجلّ (الاختبارات بلا قاعدة، أو ترحيلٌ فشل) يبقى رقم الأعمال
+//    كما كان — OPENWA_* — بمعرّف ٠. كلّ حالةٍ لكلّ خطّ تُفهرس بالمعرّف، فلا يختلط شيء. ──
+export const LEGACY_LINE_ID = 0;
+function legacyLine(): WaLine | null {
+  if (!(env.OPENWA_URL || env.OPENWA_SESSION_ID)) return null;
+  return {
+    id: LEGACY_LINE_ID, code: 'don', kind: 'web', phone: '', persona: PERSONA_DON,
+    gatewayUrl: '', sessionId: env.OPENWA_SESSION_ID, apiKeyEnv: 'OPENWA_API_KEY', webhookSecretEnv: 'OPENWA_WEBHOOK_SECRET',
+    enabled: true, retired: false, sort: 0, linkedAt: null,
+  };
+}
+/** خطوط الأعمال العاملة، أو الموروث وحده إن لم يُحمَّل السجلّ */
+export function webLinesOrLegacy(): WaLine[] {
+  const ls = webLines();
+  if (ls.length) return ls;
+  const l = legacyLine();
+  return l ? [l] : [];
+}
+/** خطّ أعمالٍ بعينه (عامل)، أو الأوّل حين لا يُحدَّد. null = لا خطّ أعمال أصلاً */
+export function resolveWebLine(lineId?: number | null): WaLine | null {
+  if (lineId != null) {
+    const l = lineById(lineId);
+    if (l && l.kind === 'web') return l;
+    if (Number(lineId) === LEGACY_LINE_ID) return webLinesOrLegacy()[0] || null;
+    return null;
+  }
+  return webLinesOrLegacy()[0] || null;
+}
+/** الخطّ الأوّل؟ (مفاتيحه في wa_runtime_flags بلا لاحقة — كما كانت قبل التعدّد) */
+export const isHomeLine = (l: WaLine | null | undefined): boolean => !!l && (l.id === LEGACY_LINE_ID || l.id === webLinesOrLegacy()[0]?.id);
+/** لاحقة مفاتيح الحالة: '' للدون (المفاتيح القديمة باقية) و':<code>' لغيره */
+export const flagSuffix = (l: WaLine | null | undefined): string => (!l || l.code === 'don' ? '' : `:${l.code}`);
+/** للاختبارات وحدها: سجلٌّ في الذاكرة بلا قاعدة */
+export function __setLinesForTest(rows: Array<Partial<WaLine> & { id: number; code: string; kind: LineKind }>): void {
+  cache = rows.map(r => ({
+    phone: '', persona: r.kind === 'cloud' ? PERSONA_META : PERSONA_DON, gatewayUrl: '', sessionId: `s-${r.code}`,
+    apiKeyEnv: 'OPENWA_API_KEY', webhookSecretEnv: '', enabled: true, retired: false, sort: r.id, linkedAt: null, ...r,
+  } as WaLine));
+  loaded = true;
+  clients.clear();
+}
+
 /** إعداد البوّابة من متغيّرات البيئة المسمّاة في الصفّ (الخطّ الأوّل يقع على OPENWA_* كما كان) */
 export function gatewayCfg(l: WaLine): GatewayCfg {
   return {
@@ -112,7 +158,8 @@ export const lineConfigured = (l: WaLine | null): boolean => {
   const c = gatewayCfg(l); return !!(c.url && c.key && c.sid);
 };
 export function webhookSecretOf(l: WaLine): string {
-  return (l.webhookSecretEnv && process.env[l.webhookSecretEnv]) || '';
+  return (l.webhookSecretEnv && process.env[l.webhookSecretEnv])
+    || (l.webhookSecretEnv === 'OPENWA_WEBHOOK_SECRET' ? env.OPENWA_WEBHOOK_SECRET : '') || '';
 }
 
 const clients = new Map<number, GatewayClient>();
@@ -150,6 +197,13 @@ export async function ensureLinesSchema(db: any): Promise<void> {
   await db.execute(sql`ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS kind VARCHAR(24) DEFAULT '' NOT NULL`);
   await db.execute(sql`ALTER TABLE wa_outbox ADD COLUMN IF NOT EXISTS line_id INTEGER`);
   await db.execute(sql`ALTER TABLE wa_conversations ADD COLUMN IF NOT EXISTS primary_line_id INTEGER`);
+  await db.execute(sql`ALTER TABLE wa_conversations ADD COLUMN IF NOT EXISTS last_line_id INTEGER`);
+  // 🌱 مراحل التسخين والحوادث (ق٦): آخر حادثة، وحضانةٌ أو حجزٌ يدويّ حتّى تاريخ
+  await db.execute(sql`ALTER TABLE wa_lines ADD COLUMN IF NOT EXISTS last_incident_at TIMESTAMP`);
+  await db.execute(sql`ALTER TABLE wa_lines ADD COLUMN IF NOT EXISTS last_incident TEXT DEFAULT '' NOT NULL`);
+  await db.execute(sql`ALTER TABLE wa_lines ADD COLUMN IF NOT EXISTS nurse_until TIMESTAMP`);
+  await db.execute(sql`ALTER TABLE wa_lines ADD COLUMN IF NOT EXISTS hold_until TIMESTAMP`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_wa_messages_line_kind ON wa_messages(line_id, kind, created_at)`);
   // «راسل هذا الرقم»: لكلّ محادثة ولكلّ خطّ — تعريف الدفء في الموجّه (ق٣)
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS wa_conv_lines (
@@ -213,5 +267,24 @@ export async function ensureLinesSchema(db: any): Promise<void> {
      GROUP BY conversation_id, line_id
     ON CONFLICT (conversation_id, line_id) DO UPDATE SET
       last_outbound_at = GREATEST(COALESCE(wa_conv_lines.last_outbound_at, EXCLUDED.last_outbound_at), EXCLUDED.last_outbound_at)`);
+  // ── مرّة واحدة: الأساسيّ = أوّل رقم أعمالٍ عاملٍ راسله، وخطّ آخر وارد ──
+  const done = rowsOf(await db.execute(sql`SELECT 1 FROM wa_runtime_flags WHERE key = 'wa_lines_backfill_v1'`).catch(() => null)).length;
+  if (!done) {
+    await db.execute(sql`
+      UPDATE wa_conversations c SET primary_line_id = x.line_id FROM (
+        SELECT DISTINCT ON (cl.conversation_id) cl.conversation_id, cl.line_id
+          FROM wa_conv_lines cl JOIN wa_lines l ON l.id = cl.line_id
+         WHERE l.kind = 'web' AND l.enabled AND NOT l.retired AND cl.first_inbound_at IS NOT NULL
+         ORDER BY cl.conversation_id, cl.first_inbound_at ASC) x
+      WHERE c.id = x.conversation_id AND c.primary_line_id IS NULL`);
+    await db.execute(sql`
+      UPDATE wa_conversations c SET last_line_id = x.line_id FROM (
+        SELECT DISTINCT ON (conversation_id) conversation_id, line_id
+          FROM wa_messages WHERE direction = 'in' AND line_id IS NOT NULL AND deleted_at IS NULL
+         ORDER BY conversation_id, created_at DESC) x
+      WHERE c.id = x.conversation_id AND c.last_line_id IS NULL`);
+    await db.execute(sql`INSERT INTO wa_runtime_flags (key, value, updated_at) VALUES ('wa_lines_backfill_v1', '{"done":true}'::jsonb, NOW())
+      ON CONFLICT (key) DO NOTHING`);
+  }
   await loadLines();
 }

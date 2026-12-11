@@ -8,8 +8,10 @@
 //   bulk   : جماعيّ — ١٥–٤٥ث، ٢٥٠/يوم، ١٠:٠٠–٢٣:٣٠ بتوقيت عمّان، يكمل غداً ما زاد
 // لا نافذة ولا شرط محادثة سابقة: الضبط كلّه هنا، بقيمٍ يعدّلها المالك من «القنوات».
 //
-// عاملٌ واحد متسلسل (الترتيب داخل المحادثة محفوظ)، والمسار الأعلى أولويّة يُخدم أوّلاً.
+// عاملٌ متسلسل لكلّ خطّ (الترتيب داخل المحادثة محفوظ)، والمسار الأعلى أولويّة يُخدم أوّلاً.
 // Idempotency-Key = معرّف صفّنا ⇒ إعادة المحاولة بعد خطأ شبكةٍ غامض لا تُرسل مرّتين.
+// 👨‍👩‍👦 2026-12-11: لكلّ رقم أعمالٍ طابوره (wa_outbox.line_id) وفاصله وسقوفه وتسخينه — الخطوط تعمل بالتوازي،
+//    ورسائل خطٍّ لا تنتظر خلف خطٍّ آخر. صفٌّ بلا خطّ (قبل الترحيل) يخدمه الخطّ الأوّل.
 
 import fs from 'fs';
 import path from 'path';
@@ -19,10 +21,11 @@ import { waMessages, waConversations } from '../../schemas/admin.schema.js';
 import { buildCloudBody, WA_CAPTION_MAX } from './cloud.transport.js';
 import { transportSettings } from './settings.js';
 import { channelSuspendedReason } from './locks.js';
-import { isWebReady, webConfigured, webLaneBlockedReason, replyOnlyUntil } from './router.js';
+import { isLineReady, webConfigured, webLaneBlockedReason, replyOnlyUntil } from './router.js';
 import { renderInteractive, renderPoll, saveMenu } from './menu-emulation.js';
 import { pollVotesReady } from './web.health.js';
 import * as gw from './openwa.client.js';
+import { clientFor, resolveWebLine, webLinesOrLegacy, isHomeLine, LEGACY_LINE_ID, type WaLine } from './lines.js';
 import type { Lane, OutboundContent } from './types.js';
 
 const LANE_PRIORITY: Record<Lane, number> = { reply: 1, invoice: 1, timely: 2, bulk: 5 };
@@ -70,17 +73,17 @@ interface OutboxContent {
   expiresAt?: string;
 }
 
-/** الخيارات تُرسل استفتاءً؟ المفتاح في «القنوات» مفعّل، والبوّابة قبلت الاشتراك في الأصوات */
-export function pollMenusOn(): boolean {
-  return transportSettings().menus === 'poll' && pollVotesReady();
+/** الخيارات تُرسل استفتاءً؟ المفتاح في «القنوات» مفعّل، وبوّابة الخطّ قبلت الاشتراك في الأصوات */
+export function pollMenusOn(lineId?: number | null): boolean {
+  return transportSettings().menus === 'poll' && pollVotesReady(lineId);
 }
 
 /** يحوّل محتوى رسالة إلى ما ترسله البوّابة (والأزرار إلى قائمة مرقّمة) */
-export function toOutboxContent(conv: any, c: OutboundContent): { content: OutboxContent; rendered: string } {
+export function toOutboxContent(conv: any, c: OutboundContent, lineId?: number | null): { content: OutboxContent; rendered: string } {
   const chatId = webChatIdOf(conv);
   if (c.interactive) {
     // 📊 حتّى ١٢ خياراً ⟵ استفتاءٌ يُضغط بدل «اكتب رقم الخيار»
-    if (pollMenusOn()) {
+    if (pollMenusOn(lineId)) {
       const p = renderPoll(c.interactive);
       if (p) {
         const rendered = `${p.pre ? p.pre + '\n\n' : ''}📊 ${p.name}\n${p.options.join('\n')}`;
@@ -114,19 +117,22 @@ export function toOutboxContent(conv: any, c: OutboundContent): { content: Outbo
   return { content: { kind: 'text', chatId, text }, rendered: text };
 }
 
-/** يُدخل الصفّ (المكتوب بحالة queued) إلى الطابور. يعيد الصفّ بعد إضافة _rendered/_lane */
-export async function enqueueWeb(saved: any, conv: any, c: OutboundContent, lane: Lane, priority?: number): Promise<any> {
+/** يُدخل الصفّ (المكتوب بحالة queued) إلى طابور الخطّ. يعيد الصفّ بعد إضافة _rendered/_lane.
+ *  route (العيلة): primary/warm/transition/cold — سقوف المراحل والبارد تُعدّ به (ق٦/ق١٠) */
+export async function enqueueWeb(saved: any, conv: any, c: OutboundContent, lane: Lane, priority?: number,
+  lineId?: number | null, route?: 'primary' | 'warm' | 'transition' | 'cold'): Promise<any> {
   const db = getDB(); if (!db) throw new Error('DB unavailable');
-  if (!webConfigured()) {
+  const line = resolveWebLine(lineId);
+  if (!line || !webConfigured(line.id)) {
     const err: any = new Error('رقم الأعمال غير مهيّأ'); err.code = 'CHANNEL_UNAVAILABLE'; throw err;
   }
   // 🛡️ حماية الرقم (المنفذ الوحيد إلى الطابور): الموجِّه وsendMessage يفحصانها قبل كتابة الصفّ — هذا حزامٌ ثانٍ
-  const block = webLaneBlockedReason(lane, { otp: !!saved?.payload?.phoneOtp });
+  const block = webLaneBlockedReason(lane, { otp: !!saved?.payload?.phoneOtp }, line.id);
   if (block) {
     await db.update(waMessages).set({ status: 'failed', errorMessage: block.slice(0, 300) } as any).where(eq(waMessages.id, saved.id)).catch(() => {});
     const err: any = new Error(block); err.code = 'CHANNEL_UNAVAILABLE'; throw err;
   }
-  const { content, rendered } = toOutboxContent(conv, c);
+  const { content, rendered } = toOutboxContent(conv, c, line.id);
   if (!content.chatId) {
     const err: any = new Error('لا معرّف محادثة لرقم الأعمال'); err.code = 'CHANNEL_UNAVAILABLE'; throw err;
   }
@@ -134,31 +140,58 @@ export async function enqueueWeb(saved: any, conv: any, c: OutboundContent, lane
   if (exp && Number.isFinite(Date.parse(String(exp)))) content.expiresAt = new Date(String(exp)).toISOString();
   // ❄️ محادثةٌ باردة = ليست دافئةً في سجلّ جهات الخطّ (لا راسلَنا ولا خيطٌ قائم). أخطر ما يُحظر
   //    عليه الرقم، فتُعامَل بسقفٍ أصغر وتباعدٍ أوسع في المسار الجماعيّ. مصدرٌ واحد للحقيقة.
+  //    👨‍👩‍👦 لكلّ خطّ: الأوّل يسأل سجلّ جهاته (التاريخ قبلنا)، وغيره «راسل هذا الرقم» من wa_conv_lines.
   let cold = false;
   if (lane === 'bulk') {
-    try { const { isColdLocal } = await import('./line-roster.js'); cold = await isColdLocal(conv.phone); }
+    try { cold = await isColdOnLine(conv, line); }
     catch { cold = !conv?.webLastInboundAt && !conv?.web_last_inbound_at; }
   }
   // _pre/_pollName: صدى رسالتَي الاستفتاء يُعرف بهما فلا يُحسب كتابةً من هاتف الرقم (توقف البوت)
   const payload = { ...(saved.payload || {}), _rendered: rendered, _lane: lane, ...(cold ? { _cold: true } : {}),
+    ...(route ? { _route: route } : {}),
     ...(content.kind === 'poll' ? { _pollName: content.pollName, ...(content.pollPre ? { _pre: content.pollPre } : {}) } : {}) };
-  const [row] = await db.update(waMessages).set({ payload } as any).where(eq(waMessages.id, saved.id)).returning();
-  await db.execute(sql`INSERT INTO wa_outbox (message_id, lane, cold, priority, not_before, content)
-    VALUES (${saved.id}, ${lane}, ${cold}, ${priority ?? LANE_PRIORITY[lane]}, NOW(), ${JSON.stringify(content)}::jsonb)
+  const realLine = line.id === LEGACY_LINE_ID ? null : line.id;
+  const [row] = await db.update(waMessages).set({ payload, lineId: realLine } as any).where(eq(waMessages.id, saved.id)).returning();
+  await db.execute(sql`INSERT INTO wa_outbox (message_id, lane, cold, priority, not_before, content, line_id)
+    VALUES (${saved.id}, ${lane}, ${cold}, ${priority ?? LANE_PRIORITY[lane]}, NOW(), ${JSON.stringify(content)}::jsonb, ${realLine})
     ON CONFLICT (message_id) DO NOTHING`);
   kick();
   return row || saved;
 }
 
+/** بارد على هذا الخطّ؟ الأوّل: سجلّ جهاته (راسلَنا أو خيطٌ قائم). غيره: لم يراسله قطّ (wa_conv_lines) */
+async function isColdOnLine(conv: any, line: WaLine): Promise<boolean> {
+  if (isHomeLine(line)) { const { isColdLocal } = await import('./line-roster.js'); if (!(await isColdLocal(conv.phone))) return false; }
+  const db = getDB(); if (!db || line.id === LEGACY_LINE_ID) return true;
+  const r: any = await db.execute(sql`SELECT 1 FROM wa_conv_lines WHERE conversation_id = ${conv.id} AND line_id = ${line.id} AND first_inbound_at IS NOT NULL LIMIT 1`);
+  return !(r?.rows ?? r ?? []).length;
+}
+
 // ══════════════════════════════════════════════════════
 // ⚙️ العامل
 // ══════════════════════════════════════════════════════
-let running = false;
 let timer: NodeJS.Timeout | null = null;
-const nextAllowed: Record<Lane, number> = { reply: 0, invoice: 0, timely: 0, bulk: 0 };
 /** 🚦 آخر رفضٍ من حاكم البوّابة لكلّ مسار — كان الطابور يسكت ساعاتٍ بلا سبب ظاهر (بثّ #24: «حدّ المحادثات الجديدة» عند البوّابة) */
 interface GatewayRefusal { at: number; rule: string; reason: string; resumeAt: number }
-const lastRefusal: Partial<Record<Lane, GatewayRefusal>> = {};
+/** حالة عامل الخطّ: كلّ خطٍّ بفواصله ورفوضه واستراحته */
+interface LineRun {
+  running: boolean;
+  nextAllowed: Record<Lane, number>;
+  lastRefusal: Partial<Record<Lane, GatewayRefusal>>;
+  bulkSinceLongPause: number;
+}
+const runs = new Map<number, LineRun>();
+function runOf(lineId: number): LineRun {
+  let r = runs.get(lineId);
+  if (!r) { r = { running: false, nextAllowed: { reply: 0, invoice: 0, timely: 0, bulk: 0 }, lastRefusal: {}, bulkSinceLongPause: 0 }; runs.set(lineId, r); }
+  return r;
+}
+/** شرط «صفوف هذا الخطّ» على جدولٍ له عمود line_id: الأوّل يأخذ ما بلا خطّ أيضاً، والموروث كلّ شيء */
+function lineCond(l: WaLine, alias = ''): ReturnType<typeof sql> {
+  const col = sql.raw(alias ? `${alias}.line_id` : 'line_id');
+  if (l.id === LEGACY_LINE_ID) return sql`TRUE`;
+  return isHomeLine(l) ? sql`(${col} = ${l.id} OR ${col} IS NULL)` : sql`${col} = ${l.id}`;
+}
 const REFUSAL_AR: Record<string, string> = {
   cold_daily_cap: 'حدّ البوّابة اليوميّ لـ«المحادثات الجديدة» — تعدّ جديدةً كلّ محادثةٍ بلا رسائل عبرها منذ ربطها (٢٠ تشرين)، ولو كان بيننا تاريخٌ أقدم',
   daily_cap: 'حدّ البوّابة اليوميّ لكلّ الرسائل الصادرة — يشمل ردود البوت والموظّفين والتذكيرات',
@@ -169,7 +202,7 @@ const REFUSAL_AR: Record<string, string> = {
 //    هذا الملفّ ويُدخل رسائله الطابور، لكنّ kick() فيه كان يشغّل عاملاً ثانياً يلتقط الصفّ نفسه مع عامل
 //    الخادم — فخرجت صورٌ مرّتين لرقم المالك في الاختبار الحيّ (2026-10-30). الآن: يُدخل ولا يُرسل.
 let workerOn = false;
-function kick(): void { if (workerOn) setImmediate(() => { void step(); }); }
+function kick(): void { if (workerOn) setImmediate(() => { void stepAll(); }); }
 
 const rand = (a: number, b: number) => a + Math.random() * Math.max(0, b - a);
 
@@ -207,77 +240,85 @@ export function serviceWindowDelayMs(): number {
 /** رسائل تثبيت الحجز (reservation-confirm.service) — في المسار المقيّد بوقت بسقفٍ مستقلّ */
 export const CONFIRM_KIND = 'res_confirm';
 
-/** kind: 'confirm' = رسائل التثبيت وحدها · 'service' = المقيّد بوقت بدونها (سقف الخدمة) · بلا = المسار كلّه */
-async function sentToday(lane: Lane, kind?: 'confirm' | 'service'): Promise<number> {
+/** kind: 'confirm' = رسائل التثبيت وحدها · 'service' = المقيّد بوقت بدونها (سقف الخدمة) · بلا = المسار كلّه. لكلّ خطّ */
+async function sentToday(l: WaLine, lane: Lane, kind?: 'confirm' | 'service'): Promise<number> {
   const db = getDB(); if (!db) return 0;
   const kindSql = kind === 'confirm' ? sql`AND payload->>'kind' = ${CONFIRM_KIND}`
     : kind === 'service' ? sql`AND COALESCE(payload->>'kind', '') <> ${CONFIRM_KIND}` : sql``;
   const r: any = await db.execute(sql`SELECT COUNT(*)::int AS n FROM wa_messages
-    WHERE channel = 'web' AND direction = 'out' AND payload->>'_lane' = ${lane} ${kindSql}
+    WHERE channel = 'web' AND direction = 'out' AND ${lineCond(l)} AND payload->>'_lane' = ${lane} ${kindSql}
       AND (payload->>'_sentAt')::timestamptz >= ${joNow().dayStartUtc.toISOString()}::timestamptz`);
   return Number((r?.rows ?? r ?? [])[0]?.n || 0);
 }
 
-/** عدّادات الجماعيّ: اليوم (كلّه + البارد) والساعة الأخيرة — لسقوف اليوم والساعة والبارد */
-async function bulkCounts(): Promise<{ today: number; coldToday: number; lastHour: number }> {
+/** عدّادات الجماعيّ للخطّ: اليوم (كلّه + البارد) والساعة الأخيرة — لسقوف اليوم والساعة والبارد */
+async function bulkCounts(l: WaLine): Promise<{ today: number; coldToday: number; lastHour: number }> {
   const db = getDB(); if (!db) return { today: 0, coldToday: 0, lastHour: 0 };
   const dayStart = joNow().dayStartUtc.toISOString();
   const r: any = await db.execute(sql`SELECT
       COUNT(*) FILTER (WHERE (payload->>'_sentAt')::timestamptz >= ${dayStart}::timestamptz)::int AS today,
       COUNT(*) FILTER (WHERE (payload->>'_sentAt')::timestamptz >= ${dayStart}::timestamptz AND payload->>'_cold' = 'true')::int AS cold_today,
       COUNT(*) FILTER (WHERE (payload->>'_sentAt')::timestamptz >= NOW() - INTERVAL '1 hour')::int AS last_hour
-    FROM wa_messages WHERE channel = 'web' AND direction = 'out' AND payload->>'_lane' = 'bulk' AND payload ? '_sentAt'`);
+    FROM wa_messages WHERE channel = 'web' AND direction = 'out' AND ${lineCond(l)} AND payload->>'_lane' = 'bulk' AND payload ? '_sentAt'`);
   const x = (r?.rows ?? r ?? [])[0] || {};
   return { today: Number(x.today || 0), coldToday: Number(x.cold_today || 0), lastHour: Number(x.last_hour || 0) };
 }
 
-/** السقف اليوميّ للتدرّج بحسب عمر الجلسة — schedule[min(age, len-1)] */
-function warmupCap(schedule: number[]): number {
+/** السقف اليوميّ للتدرّج بحسب عمر جلسة الخطّ — schedule[min(age, len-1)] */
+function warmupCap(l: WaLine, schedule: number[]): number {
   if (!schedule.length) return Infinity;
-  const age = webSessionAge();
+  const age = webSessionAge(l.id);
   if (!Number.isFinite(age)) return 0;     // غير مربوط ⟵ لا إرسال
   return schedule[Math.min(age, schedule.length - 1)];
 }
-let webSessionAge = (): number => Infinity;   // يُربط بـ web.health عند الإقلاع لتفادي الاستيراد الدائريّ
-/** سقف الجماعيّ اليوميّ: المضبوط، ومعه تدرّج عمر الجلسة ما لم يُعفَ الدافئ منه (البارد له سقفه بتدرّجه دائماً) */
-function bulkDayCap(ageOffset = 0): number {
+let webSessionAge = (_lineId?: number | null): number => Infinity;   // يُربط بـ web.health عند الإقلاع لتفادي الاستيراد الدائريّ
+/** 🌱 سقوف المراحل (ق٦): يربطها stages.ts — سقف الجماعيّ اليوميّ للخطّ في مرحلته (∞ = بلا سقف مرحلة) */
+let stageBulkCap = (_lineId: number): number => Infinity;
+export function bindStageBulkCap(fn: (lineId: number) => number): void { stageBulkCap = fn; }
+/** سقف الجماعيّ اليوميّ للخطّ: المضبوط، ومعه تدرّج عمر الجلسة ما لم يُعفَ الدافئ منه، وسقف مرحلته */
+function bulkDayCap(l: WaLine, ageOffset = 0): number {
   const s = transportSettings();
-  if (!s.warmup.enabled || s.warmup.warmExempt) return s.bulk.dailyCap;
-  if (!ageOffset) return Math.min(s.bulk.dailyCap, warmupCap(s.warmup.schedule));
-  const age = webSessionAge();
-  if (!Number.isFinite(age) || !s.warmup.schedule.length) return s.bulk.dailyCap;
-  return Math.min(s.bulk.dailyCap, s.warmup.schedule[Math.min(age + ageOffset, s.warmup.schedule.length - 1)]);
+  const stage = transportSettings().mode === 'family' ? stageBulkCap(l.id) : Infinity;
+  if (!s.warmup.enabled || s.warmup.warmExempt) return Math.min(s.bulk.dailyCap, stage);
+  if (!ageOffset) return Math.min(s.bulk.dailyCap, warmupCap(l, s.warmup.schedule), stage);
+  const age = webSessionAge(l.id);
+  if (!Number.isFinite(age) || !s.warmup.schedule.length) return Math.min(s.bulk.dailyCap, stage);
+  return Math.min(s.bulk.dailyCap, s.warmup.schedule[Math.min(age + ageOffset, s.warmup.schedule.length - 1)], stage);
 }
 
 /**
- * 📡 حالة المسار الجماعيّ الآن — لِمَ يُرسل أو لا يُرسل، ومتى يستأنف. نفس شروط step() بترتيبها،
- * لتقول صفحة البثّ «متوقّف: وصل حدّ اليوم ٤٠ — يستأنف غداً ١٠:٠٠ بحدّ ٦٠» بدل الصمت.
+ * 📡 حالة المسار الجماعيّ الآن لخطٍّ (الأوّل إن لم يُحدَّد) — لِمَ يُرسل أو لا يُرسل، ومتى يستأنف.
+ * نفس شروط step() بترتيبها، لتقول صفحة البثّ «متوقّف: وصل حدّ اليوم ٤٠ — يستأنف غداً ١٠:٠٠ بحدّ ٦٠» بدل الصمت.
  */
-export async function bulkLaneState(): Promise<any> {
+export async function bulkLaneState(lineId?: number | null): Promise<any> {
+  const l = resolveWebLine(lineId);
   const s = transportSettings();
   const now = Date.now();
-  const counts = await bulkCounts();
-  const age = webSessionAge();
-  const dayCap = bulkDayCap();
+  if (!l) return { state: 'paused', code: 'not_configured', reason: 'رقم الأعمال غير مهيّأ', queued: 0, todaySent: 0, dayCap: null, hourSent: 0, hourCap: s.bulk.hourlyCap, window: `${s.bulk.from}–${s.bulk.to}`, resumeAt: null };
+  const run = runOf(l.id);
+  const counts = await bulkCounts(l);
+  const age = webSessionAge(l.id);
+  const dayCap = bulkDayCap(l);
   const base: any = {
-    todaySent: counts.today, dayCap: Number.isFinite(dayCap) ? dayCap : null, tomorrowCap: bulkDayCap(1),
+    lineId: l.id, lineCode: l.code, persona: { name: l.persona.name, emoji: l.persona.emoji, color: l.persona.color },
+    todaySent: counts.today, dayCap: Number.isFinite(dayCap) ? dayCap : null, tomorrowCap: bulkDayCap(l, 1),
     hourSent: counts.lastHour, hourCap: s.bulk.hourlyCap, window: `${s.bulk.from}–${s.bulk.to}`,
     warmup: s.warmup.enabled && !s.warmup.warmExempt, ageDays: Number.isFinite(age) ? age : null,
     queued: 0, resumeAt: null as string | null,
   };
   const db = getDB();
-  if (db) { const q: any = await db.execute(sql`SELECT COUNT(*)::int AS n FROM wa_outbox WHERE lane = 'bulk'`); base.queued = Number((q?.rows ?? q ?? [])[0]?.n || 0); }
+  if (db) { const q: any = await db.execute(sql`SELECT COUNT(*)::int AS n FROM wa_outbox WHERE lane = 'bulk' AND ${lineCond(l)}`); base.queued = Number((q?.rows ?? q ?? [])[0]?.n || 0); }
   const at = (t: number) => new Date(t).toISOString();
   const tomorrowWindow = () => joNow().dayStartUtc.getTime() + 24 * 3600e3 + hm(s.bulk.from) * 60e3;
-  if (!webConfigured()) return { ...base, state: 'paused', code: 'not_configured', reason: 'رقم الأعمال غير مهيّأ' };
-  const guard = webLaneBlockedReason('bulk');
+  if (!webConfigured(l.id)) return { ...base, state: 'paused', code: 'not_configured', reason: 'رقم الأعمال غير مهيّأ' };
+  const guard = webLaneBlockedReason('bulk', {}, l.id);
   if (guard) return { ...base, state: 'paused', code: 'guard', reason: guard };
-  const lock = channelSuspendedReason('web');
+  const lock = channelSuspendedReason('web', l.id);
   if (lock) return { ...base, state: 'paused', code: 'locked', reason: `الإرسال من رقم الأعمال مقفل: ${lock}` };
-  if (!isWebReady()) return { ...base, state: 'paused', code: 'offline', reason: 'رقم الأعمال غير متّصل الآن — يستأنف وحده حين يعود' };
+  if (!isLineReady(l.id)) return { ...base, state: 'paused', code: 'offline', reason: 'رقم الأعمال غير متّصل الآن — يستأنف وحده حين يعود' };
   if (!base.queued) return { ...base, state: 'idle', code: 'empty', reason: 'لا رسائل جماعيّة في الطابور' };
   const { bulkPausedUntil } = await import('./web.health.js');
-  const bp = bulkPausedUntil();
+  const bp = bulkPausedUntil(l.id);
   if (bp > now) return { ...base, state: 'paused', code: 'timelock', reason: 'استراحة حماية: واتساب قيّد التواصل مؤقّتاً', resumeAt: at(bp) };
   const wait = bulkWindowDelayMs();
   if (wait > 0) return { ...base, state: 'paused', code: 'window', reason: `خارج ساعات الإرسال الجماعيّ (${base.window} بتوقيت عمّان)`, resumeAt: at(now + wait) };
@@ -289,23 +330,26 @@ export async function bulkLaneState(): Promise<any> {
     let resume = now + 5 * 60e3;
     if (db) {
       const r: any = await db.execute(sql`SELECT MIN((payload->>'_sentAt')::timestamptz) AS t FROM wa_messages
-        WHERE channel = 'web' AND direction = 'out' AND payload->>'_lane' = 'bulk' AND (payload->>'_sentAt')::timestamptz >= NOW() - INTERVAL '1 hour'`);
+        WHERE channel = 'web' AND direction = 'out' AND ${lineCond(l)} AND payload->>'_lane' = 'bulk' AND (payload->>'_sentAt')::timestamptz >= NOW() - INTERVAL '1 hour'`);
       const t = (r?.rows ?? r ?? [])[0]?.t; if (t) resume = new Date(t).getTime() + 3600e3;
     }
     return { ...base, state: 'paused', code: 'hourly_cap', reason: `وصل حدّ الساعة (${s.bulk.hourlyCap})`, resumeAt: at(resume) };
   }
-  const next = Math.max(nextAllowed.bulk, now);
-  const ref = lastRefusal.bulk;
-  if (ref && ref.resumeAt > now && nextAllowed.bulk > now) {
-    return { ...base, state: 'paused', code: 'gateway', reason: `رفضت البوّابة: ${REFUSAL_AR[ref.rule] || ref.rule} (${ref.reason})`, resumeAt: at(Math.max(ref.resumeAt, nextAllowed.bulk)), gatewayRule: ref.rule };
+  const next = Math.max(run.nextAllowed.bulk, now);
+  const ref = run.lastRefusal.bulk;
+  if (ref && ref.resumeAt > now && run.nextAllowed.bulk > now) {
+    return { ...base, state: 'paused', code: 'gateway', reason: `رفضت البوّابة: ${REFUSAL_AR[ref.rule] || ref.rule} (${ref.reason})`, resumeAt: at(Math.max(ref.resumeAt, run.nextAllowed.bulk)), gatewayRule: ref.rule };
   }
   if (next - now > 10 * 60e3) return { ...base, state: 'paused', code: 'deferred', reason: 'مؤجَّل', resumeAt: at(next) };
   return { ...base, state: 'sending', code: 'sending', reason: `يُرسل — رسالةٌ كلّ ${s.bulk.gapMinSec}–${s.bulk.gapMaxSec} ثانية`, resumeAt: next > now + 1000 ? at(next) : null };
 }
-export function bindWebSessionAge(fn: () => number): void { webSessionAge = fn; }
-let bulkSinceLongPause = 0;
-let lastReplyAt = 0;
-void lastReplyAt;
+/** 👨‍👩‍👦 حالة الجماعيّ لكلّ الخطوط — صفحة البثّ الموزّع */
+export async function bulkLaneStates(): Promise<any[]> {
+  const out: any[] = [];
+  for (const l of webLinesOrLegacy()) out.push(await bulkLaneState(l.id).catch((e: any) => ({ lineId: l.id, lineCode: l.code, state: 'paused', code: 'error', reason: e?.message })));
+  return out;
+}
+export function bindWebSessionAge(fn: (lineId?: number | null) => number): void { webSessionAge = fn; }
 
 async function finalizeFailure(id: number, reason: string): Promise<void> {
   const db = getDB(); if (!db) return;
@@ -315,8 +359,9 @@ async function finalizeFailure(id: number, reason: string): Promise<void> {
   if (u) { const { emitInbox } = await import('../whatsapp-inbox.service.js'); emitInbox('wa:status:update', u); }
 }
 
-async function sendOne(job: any): Promise<void> {
+async function sendOne(l: WaLine, job: any): Promise<void> {
   const db = getDB(); if (!db) return;
+  const gwc = clientFor(l);
   const c: OutboxContent = job.content;
   const idem = `mafia-${job.message_id}`;
   let wamid: string | null;
@@ -325,32 +370,32 @@ async function sendOne(job: any): Promise<void> {
     if (!abs.startsWith(path.resolve('uploads')) || !fs.existsSync(abs)) throw Object.assign(new Error('ملفّ الصورة غير موجود'), { fatal: true });
     const base64 = (await fs.promises.readFile(abs)).toString('base64');
     const mimetype = /\.png$/i.test(abs) ? 'image/png' : 'image/jpeg';
-    wamid = await gw.send('image', { chatId: c.chatId, base64, mimetype, ...(c.caption ? { caption: c.caption } : {}) }, idem);
+    wamid = await gwc.send('image', { chatId: c.chatId, base64, mimetype, ...(c.caption ? { caption: c.caption } : {}) }, idem);
   } else if (c.kind === 'video' && c.videoPath) {
     const abs = path.resolve(c.videoPath);
     if (!abs.startsWith(path.resolve('uploads')) || !fs.existsSync(abs)) throw Object.assign(new Error('ملفّ الفيديو غير موجود'), { fatal: true });
     const base64 = (await fs.promises.readFile(abs)).toString('base64');
-    wamid = await gw.send('video', { chatId: c.chatId, base64, mimetype: 'video/mp4', ...(c.caption ? { caption: c.caption } : {}) }, idem);
+    wamid = await gwc.send('video', { chatId: c.chatId, base64, mimetype: 'video/mp4', ...(c.caption ? { caption: c.caption } : {}) }, idem);
   } else if (c.kind === 'location' && c.location) {
-    wamid = await gw.send('location', { chatId: c.chatId, ...c.location }, idem);
+    wamid = await gwc.send('location', { chatId: c.chatId, ...c.location }, idem);
   } else if (c.kind === 'poll' && c.pollOptions?.length) {
     // 📊 النصّ الطويل أوّلاً (مفتاح منع التكرار خاصّ به فلا يُعاد عند إعادة المحاولة)، ثمّ الاستفتاء
-    if (c.pollPre) await gw.send('text', { chatId: c.chatId, text: c.pollPre }, `${idem}-pre`);
+    if (c.pollPre) await gwc.send('text', { chatId: c.chatId, text: c.pollPre }, `${idem}-pre`);
     try {
-      wamid = await gw.send('poll', { chatId: c.chatId, name: c.pollName || 'اختار:', options: c.pollOptions, allowMultipleAnswers: !!c.pollMulti }, idem);
+      wamid = await gwc.send('poll', { chatId: c.chatId, name: c.pollName || 'اختار:', options: c.pollOptions, allowMultipleAnswers: !!c.pollMulti }, idem);
     } catch (e: any) {
       // رفضت البوّابة الاستفتاء ⟵ القائمة المرقّمة نفسها، كي لا يبقى العميل بلا خيارات
       if (!(e instanceof gw.GatewayError) || e.status < 400 || e.status >= 500) throw e;
       console.warn('⚠️ WA poll refused — numbered fallback:', e.message);
-      wamid = await gw.send('text', { chatId: c.chatId, text: c.fallbackText || c.pollName || '' }, `${idem}-num`);
+      wamid = await gwc.send('text', { chatId: c.chatId, text: c.fallbackText || c.pollName || '' }, `${idem}-num`);
       if (c.menu) delete c.menu.labels;
     }
   } else {
-    wamid = await gw.send('text', { chatId: c.chatId, text: c.text || '' }, idem);
+    wamid = await gwc.send('text', { chatId: c.chatId, text: c.text || '' }, idem);
   }
 
   // ردٌّ على وارد: علّم المحادثة مقروءة (✓✓ زرقاء عند العميل) — كما يفعل موظّفٌ على الهاتف
-  if (job.lane === 'reply') void gw.markRead(c.chatId);
+  if (job.lane === 'reply') void gwc.markRead(c.chatId);
   if (c.menu && c.menuKey) await saveMenu(c.menuKey, c.menu as any, wamid);
 
   await db.execute(sql`DELETE FROM wa_outbox WHERE message_id = ${job.message_id}`);
@@ -369,11 +414,16 @@ async function sendOne(job: any): Promise<void> {
       lastMessagePreview: String(u.body || '').slice(0, 120), updatedAt: new Date(),
     } as any).where(eq(waConversations.id, u.conversationId)).returning();
     if (cv) emitInbox('wa:message:new', { conversation: cv, message: u });
+    // 👨‍👩‍👦 آخر صادرٍ من هذا الخطّ لهذه المحادثة
+    if (l.id !== LEGACY_LINE_ID) {
+      await db.execute(sql`INSERT INTO wa_conv_lines (conversation_id, line_id, last_outbound_at) VALUES (${u.conversationId}, ${l.id}, NOW())
+        ON CONFLICT (conversation_id, line_id) DO UPDATE SET last_outbound_at = NOW()`).catch(() => {});
+    }
   }
   if (wamid) { const { flushPendingAcks } = await import('./web.inbound.js'); await flushPendingAcks(wamid); }
   // 📇 أوّل صادرٍ نجح ⟵ خيطٌ قائم (لم يعُد بارداً) — بالرقم المحلّيّ من معرّف المحادثة،
-  //    ولمعرّف ‏@lid من رقم المحادثة نفسها (لا من أرقام المعرّف المستعار)
-  try {
+  //    ولمعرّف ‏@lid من رقم المحادثة نفسها (لا من أرقام المعرّف المستعار). سجلّ الجهات للخطّ الأوّل وحده.
+  if (isHomeLine(l)) try {
     const { localFromChatId } = await import('./number-check.js');
     let local = localFromChatId(c.chatId);
     if (!local && u?.conversationId) {
@@ -389,32 +439,41 @@ async function sendOne(job: any): Promise<void> {
   }
 }
 
-async function step(): Promise<void> {
-  if (running) return;
-  running = true;
+/** خطوة كلّ الخطوط بالتوازي — رسالةٌ واحدة لكلّ خطٍّ في الخطوة */
+async function stepAll(): Promise<void> {
+  await Promise.all(webLinesOrLegacy().map(l => step(l)));
+}
+
+async function step(l: WaLine): Promise<void> {
+  const run = runOf(l.id);
+  if (run.running) return;
+  run.running = true;
+  const nextAllowed = run.nextAllowed;
   try {
     const db = getDB();
-    if (!db || !webConfigured()) return;
+    if (!db || !webConfigured(l.id)) return;
     // لا إرسال وجلسةٌ غير جاهزة أو مقفلة — الرسائل تنتظر (لا تفشل)
-    if (channelSuspendedReason('web') || !isWebReady()) return;
+    if (channelSuspendedReason('web', l.id) || !isLineReady(l.id)) return;
 
     const s = transportSettings();
     const now = Date.now();
     const { bulkPausedUntil } = await import('./web.health.js');
+    const mine = lineCond(l);
+    const mineO = lineCond(l, 'o');
     // invoice بلا سقفٍ ولا فاصل — لا شرط عليه في الحلقة (قرار المالك 2026-10-30)
     const lanes: Lane[] = ['reply', 'invoice', 'timely', 'bulk'];
     for (const lane of lanes) {
       if (nextAllowed[lane] > now) continue;
       let coldJob = false;
-      let jobSql = sql`SELECT * FROM wa_outbox WHERE lane = ${lane} AND not_before <= NOW() AND (lease_until IS NULL OR lease_until < NOW()) ORDER BY priority ASC, message_id ASC LIMIT 1`;
+      let jobSql = sql`SELECT * FROM wa_outbox WHERE lane = ${lane} AND ${mine} AND not_before <= NOW() AND (lease_until IS NULL OR lease_until < NOW()) ORDER BY priority ASC, message_id ASC LIMIT 1`;
 
       // 🛡️ حماية الرقم: الجماعيّ موقوف، وبعد ربطٍ جديد الردود فقط (رمز تأكيد الرقم مستثنى). الموجِّه يمنع دخولها
       //    الطابور أصلاً؛ هذا لما دخل قبل تفعيلها — ينتظر ولا يخرج.
       const otpOnly = sql`SELECT o.* FROM wa_outbox o JOIN wa_messages m ON m.id = o.message_id
-            WHERE o.lane = 'invoice' AND o.not_before <= NOW() AND (o.lease_until IS NULL OR o.lease_until < NOW()) AND m.payload->>'phoneOtp' = 'true'
+            WHERE o.lane = 'invoice' AND ${mineO} AND o.not_before <= NOW() AND (o.lease_until IS NULL OR o.lease_until < NOW()) AND m.payload->>'phoneOtp' = 'true'
             ORDER BY o.priority ASC, o.message_id ASC LIMIT 1`;
-      if (lane === 'bulk' && webLaneBlockedReason('bulk')) continue;
-      if ((lane === 'timely' || lane === 'invoice') && replyOnlyUntil()) {
+      if (lane === 'bulk' && webLaneBlockedReason('bulk', {}, l.id)) continue;
+      if ((lane === 'timely' || lane === 'invoice') && (replyOnlyUntil(l.id) || webLaneBlockedReason(lane, {}, l.id))) {
         if (lane === 'timely') continue;
         jobSql = otpOnly;
       }
@@ -425,34 +484,47 @@ async function step(): Promise<void> {
       }
 
       if (lane === 'bulk') {
-        if (bulkPausedUntil() > now) continue;
+        if (bulkPausedUntil(l.id) > now) continue;
         const wait = bulkWindowDelayMs();
         if (wait > 0) { nextAllowed.bulk = now + Math.min(wait, 10 * 60e3); continue; }
-        const counts = await bulkCounts();
+        const counts = await bulkCounts(l);
         // سقف الساعة: يمنع إرسال اليوم كلّه في ساعتين (طلب المالك 2026-10-20)
         if (counts.lastHour >= s.bulk.hourlyCap) { nextAllowed.bulk = now + 5 * 60e3; continue; }
-        // السقف اليوميّ الفعليّ = الأصغر بين المضبوط وتدرّج تسخين الجلسة (إلّا إن أُعفي الدافئ منه)
-        const dayCap = bulkDayCap();
+        // السقف اليوميّ الفعليّ = الأصغر بين المضبوط وتدرّج تسخين الجلسة (إلّا إن أُعفي الدافئ منه) وسقف المرحلة
+        const dayCap = bulkDayCap(l);
         if (counts.today >= dayCap) { nextAllowed.bulk = now + 30 * 60e3; continue; }
         // سقف البارد منفصلٌ وأصغر: أوّل رسالةٍ منّا لأشخاصٍ جدد أخطر ما يُحظر عليه الرقم
-        const coldCap = s.warmup.enabled ? Math.min(s.cold.dailyCap, warmupCap(s.warmup.coldSchedule)) : s.cold.dailyCap;
+        // 👨‍👩‍👦 في العيلة لا بثّ لبارد أصلاً (الموجِّه يمنعه) — السقف صفر احتياطاً
+        const coldCap = s.mode === 'family' ? 0 : s.warmup.enabled ? Math.min(s.cold.dailyCap, warmupCap(l, s.warmup.coldSchedule)) : s.cold.dailyCap;
         const coldFull = counts.coldToday >= coldCap;
         // نفضّل الدافئ (من راسلنا) أوّلاً؛ والبارد يُؤخَّر لغدٍ إن امتلأ سقفه
         if (coldFull) {
-          jobSql = sql`SELECT * FROM wa_outbox WHERE lane = 'bulk' AND cold = false AND not_before <= NOW() AND (lease_until IS NULL OR lease_until < NOW()) ORDER BY priority ASC, message_id ASC LIMIT 1`;
+          jobSql = sql`SELECT * FROM wa_outbox WHERE lane = 'bulk' AND ${mine} AND cold = false AND not_before <= NOW() AND (lease_until IS NULL OR lease_until < NOW()) ORDER BY priority ASC, message_id ASC LIMIT 1`;
         } else {
-          jobSql = sql`SELECT * FROM wa_outbox WHERE lane = 'bulk' AND not_before <= NOW() AND (lease_until IS NULL OR lease_until < NOW()) ORDER BY cold ASC, priority ASC, message_id ASC LIMIT 1`;
+          jobSql = sql`SELECT * FROM wa_outbox WHERE lane = 'bulk' AND ${mine} AND not_before <= NOW() AND (lease_until IS NULL OR lease_until < NOW()) ORDER BY cold ASC, priority ASC, message_id ASC LIMIT 1`;
         }
       }
-      if (lane === 'timely') {
-        // 📨 سقفان في المسار نفسه: الخدمة (تذكيرات وتنبيهات) ورسائل تثبيت الحجز — امتلاء أحدهما لا يوقف الآخر
-        const serviceFull = (await sentToday('timely', 'service')) >= s.timely.serviceDailyCap;
-        const confirmFull = (await sentToday('timely', 'confirm')) >= s.timely.confirmDailyCap;
-        if (serviceFull && confirmFull) { nextAllowed.timely = now + 15 * 60e3; continue; }
-        if (serviceFull || confirmFull) {
-          const want = serviceFull ? sql`m.payload->>'kind' = ${CONFIRM_KIND}` : sql`COALESCE(m.payload->>'kind', '') <> ${CONFIRM_KIND}`;
+      if (lane === 'timely' || lane === 'invoice') {
+        const conds: ReturnType<typeof sql>[] = [];
+        if (jobSql === otpOnly) conds.push(sql`m.payload->>'phoneOtp' = 'true'`);
+        if (lane === 'timely') {
+          // 📨 سقفان في المسار نفسه: الخدمة (تذكيرات وتنبيهات) ورسائل تثبيت الحجز — امتلاء أحدهما لا يوقف الآخر
+          const serviceFull = (await sentToday(l, 'timely', 'service')) >= s.timely.serviceDailyCap;
+          const confirmFull = (await sentToday(l, 'timely', 'confirm')) >= s.timely.confirmDailyCap;
+          if (serviceFull && confirmFull) { nextAllowed.timely = now + 15 * 60e3; continue; }
+          if (serviceFull) conds.push(sql`m.payload->>'kind' = ${CONFIRM_KIND}`);
+          if (confirmFull) conds.push(sql`COALESCE(m.payload->>'kind', '') <> ${CONFIRM_KIND}`);
+        }
+        // 🌱 العيلة: «البديل» (خطٌّ راسله وليس أساسيّه) بسقف مرحلته، والبارد المحدود بسقفه — ما زاد ينتظر الغد
+        //    (وما يحمل expiresAt يسقط حين يفوت وقته). الأساسيّ وفترة الانتقال بسقوف الخدمة أعلاه كما اليوم.
+        if (s.mode === 'family' && l.id !== LEGACY_LINE_ID) {
+          const st = await import('./stages.js');
+          if (st.failoverRoom(l.id) <= 0) conds.push(sql`COALESCE(m.payload->>'_route', '') <> 'warm'`);
+          if (st.coldRoom(l.id) <= 0) conds.push(sql`COALESCE(m.payload->>'_route', '') <> 'cold'`);
+        }
+        if (conds.length) {
           jobSql = sql`SELECT o.* FROM wa_outbox o JOIN wa_messages m ON m.id = o.message_id
-            WHERE o.lane = 'timely' AND o.not_before <= NOW() AND (o.lease_until IS NULL OR o.lease_until < NOW()) AND ${want}
+            WHERE o.lane = ${lane} AND ${mineO} AND o.not_before <= NOW() AND (o.lease_until IS NULL OR o.lease_until < NOW()) AND ${sql.join(conds, sql` AND `)}
             ORDER BY o.priority ASC, o.message_id ASC LIMIT 1`;
         }
       }
@@ -463,7 +535,7 @@ async function step(): Promise<void> {
         // لا دافئ متاحٌ والبارد ممتلئ ⟵ البارد المتبقّي ينتظر سقف الغد (الاستعلام نفسه يستبعده ما دام ممتلئاً).
         // 🔴 كانت ٣٠ دقيقة تحبس المسار كلّه: رسالةٌ دافئة تدخل بعدها تنتظر نصف ساعة خلف باردٍ لن يخرج اليوم
         //    (2026-12-02: تجربة تقييم البنجو علقت ٣٠ دقيقة بعد إعادة التشغيل). إعادة فحصٍ كلّ دقيقة رخيصة.
-        if (lane === 'bulk') { const w = await db.execute(sql`SELECT 1 FROM wa_outbox WHERE lane='bulk' AND cold=true LIMIT 1`); if ((w as any)?.rows?.length ?? (w as any)?.length) nextAllowed.bulk = now + 60e3; }
+        if (lane === 'bulk') { const w = await db.execute(sql`SELECT 1 FROM wa_outbox WHERE lane='bulk' AND ${mine} AND cold=true LIMIT 1`); if ((w as any)?.rows?.length ?? (w as any)?.length) nextAllowed.bulk = now + 60e3; }
         continue;
       }
       coldJob = !!job.cold;
@@ -481,20 +553,25 @@ async function step(): Promise<void> {
       //    الدخول كان يضعها في الخيط قبل ردودٍ وصلت بعدها، ويخرجها من نافذة مطابقة الصدى (٣ دقائق)
       await db.update(waMessages).set({ status: 'sending', createdAt: sql`NOW()` } as any).where(and(eq(waMessages.id, job.message_id), eq(waMessages.status, 'queued')));
       try {
-        await sendOne(job);
+        await sendOne(l, job);
+        if (s.mode === 'family' && l.id !== LEGACY_LINE_ID) {
+          const route = await db.execute(sql`SELECT payload->>'_route' AS r FROM wa_messages WHERE id = ${job.message_id}`);
+          const rv = ((route as any)?.rows ?? route ?? [])[0]?.r;
+          if (rv === 'cold' || rv === 'warm') { const st = await import('./stages.js'); rv === 'cold' ? st.noteColdSent(l.id) : st.noteFailoverSent(l.id); }
+        }
         if (lane === 'timely') nextAllowed.timely = Date.now() + rand(s.timely.gapMinSec, s.timely.gapMaxSec) * 1000;
         if (lane === 'bulk') {
           // البارد تباعدُه أوسع؛ وبعد كلّ عددٍ من الرسائل استراحةٌ بشريّة أطول
           const base = coldJob ? rand(s.cold.gapMinSec, s.cold.gapMaxSec) : rand(s.bulk.gapMinSec, s.bulk.gapMaxSec);
           let gap = base;
-          if (s.longPause.everyN > 0 && ++bulkSinceLongPause >= s.longPause.everyN) {
-            bulkSinceLongPause = 0;
+          if (s.longPause.everyN > 0 && ++run.bulkSinceLongPause >= s.longPause.everyN) {
+            run.bulkSinceLongPause = 0;
             gap += s.longPause.seconds * (0.7 + Math.random() * 0.6);
           }
           nextAllowed.bulk = Date.now() + gap * 1000;
         }
         // ردٌّ حيٌّ خرج ⟵ أخّر البثّ قليلاً فوقه (أقلّ شبهاً بالبوت)
-        if (lane === 'reply') { lastReplyAt = Date.now(); nextAllowed.bulk = Math.max(nextAllowed.bulk, Date.now() + 20_000); }
+        if (lane === 'reply') nextAllowed.bulk = Math.max(nextAllowed.bulk, Date.now() + 20_000);
       } catch (e: any) {
         const ge = e as gw.GatewayError;
         if (ge?.status === 429) {
@@ -507,8 +584,8 @@ async function step(): Promise<void> {
           // حاكم البوّابة يردّ code=SEND_PACING_LIMITED بلا اسم القاعدة — تُعرف من نصّه
           const gm = String(ge.body?.message || ge.message || '');
           const rule = /new (conversation|contact)/i.test(gm) ? 'cold_daily_cap' : /daily send allowance/i.test(gm) ? 'daily_cap' : /breaker|circuit|consecutive/i.test(gm) ? 'breaker' : String(ge.body?.code || 'gateway');
-          lastRefusal[lane] = { at: Date.now(), rule, reason: String(ge.body?.reason || ge.message || '').slice(0, 300), resumeAt: nextAllowed[lane] };
-          console.warn(`🚦 WA gateway refused ${lane}: ${rule} — retry in ${after}s`);
+          run.lastRefusal[lane] = { at: Date.now(), rule, reason: String(ge.body?.reason || ge.message || '').slice(0, 300), resumeAt: nextAllowed[lane] };
+          console.warn(`🚦 WA gateway[${l.code}] refused ${lane}: ${rule} — retry in ${after}s`);
         } else if (e?.fatal || (ge?.status >= 400 && ge?.status < 500 && ge?.status !== 408 && ge?.status !== 409)) {
           // 🔎 «لا يمكن الوصول للمستلم» ⟵ الرقم بلا واتساب: يُسجَّل فتستبعده المعاينات القادمة
           const notOnWa = ge?.status === 400 && /could not resolve the recipient|not on WhatsApp/i.test(String(e?.message || ''));
@@ -528,70 +605,84 @@ async function step(): Promise<void> {
       break;   // رسالةٌ واحدة لكلّ خطوة — الخطوة التالية بعد ثانية
     }
   } catch (e: any) {
-    console.warn('⚠️ WA web outbox:', e?.message);
+    console.warn(`⚠️ WA web outbox[${l.code}]:`, e?.message);
   } finally {
-    running = false;
+    run.running = false;
   }
 }
 
 export function startWebOutbox(): void {
   if (timer || !webConfigured()) return;
   workerOn = true;
-  // تدرّج التسخين يُحسب من عمر ربط الجلسة (web.health) — يُربط هنا لتفادي الاستيراد الدائريّ
+  // تدرّج التسخين يُحسب من عمر ربط جلسة كلّ خطّ (web.health) — يُربط هنا لتفادي الاستيراد الدائريّ
   import('./web.health.js').then(m => bindWebSessionAge(m.webSessionAgeDays)).catch(() => {});
   // ⏱ الدفعات «يُرسَل» تُحدَّث كلّ دقيقة وتُغلق متى فرغ طابورها
   const rec = setInterval(() => {
     import('../whatsapp-broadcast.service.js').then(m => m.reconcileSendingBatches()).catch(() => {});
   }, 60_000);
   rec.unref?.();
-  timer = setInterval(() => { void step(); }, 1000);
+  timer = setInterval(() => { void stepAll(); }, 1000);
   timer.unref?.();
-  console.log('📤 WA web outbox worker started');
+  console.log(`📤 WA web outbox worker started (${webLinesOrLegacy().map(l => l.code).join(', ')})`);
 }
 
-/** إحصاء الطابور والسقوف للواجهة */
-export async function outboxStats(): Promise<any> {
+/** إحصاء طابور الخطّ (الأوّل إن لم يُحدَّد) وسقوفه للواجهة */
+export async function outboxStats(lineId?: number | null): Promise<any> {
+  const l = resolveWebLine(lineId);
   const db = getDB();
   const queued: Record<Lane, number> = { reply: 0, invoice: 0, timely: 0, bulk: 0 };
   let coldQueued = 0;
+  if (!l) return { queued: { ...queued, coldBulk: 0 }, sentToday: {}, sentLastHour: 0, caps: {}, warmup: {}, guard: {}, next: {} };
+  const run = runOf(l.id);
   if (db) {
-    const r: any = await db.execute(sql`SELECT lane, COUNT(*)::int AS n, COUNT(*) FILTER (WHERE cold)::int AS c FROM wa_outbox GROUP BY lane`);
+    const r: any = await db.execute(sql`SELECT lane, COUNT(*)::int AS n, COUNT(*) FILTER (WHERE cold)::int AS c FROM wa_outbox WHERE ${lineCond(l)} GROUP BY lane`);
     for (const x of (r?.rows ?? r ?? [])) { if (x.lane in queued) queued[x.lane as Lane] = Number(x.n); if (x.lane === 'bulk') coldQueued = Number(x.c || 0); }
   }
   const s = transportSettings();
-  const [bc, t, cf, rp] = await Promise.all([bulkCounts(), sentToday('timely', 'service'), sentToday('timely', 'confirm'), sentToday('reply')]);
+  const [bc, t, cf, rp] = await Promise.all([bulkCounts(l), sentToday(l, 'timely', 'service'), sentToday(l, 'timely', 'confirm'), sentToday(l, 'reply')]);
   const iso = (n: number) => (n > Date.now() ? new Date(n).toISOString() : null);
-  const age = webSessionAge();
-  const dayCap = bulkDayCap();
-  const coldCap = s.warmup.enabled ? Math.min(s.cold.dailyCap, warmupCap(s.warmup.coldSchedule)) : s.cold.dailyCap;
+  const age = webSessionAge(l.id);
+  const dayCap = bulkDayCap(l);
+  const coldCap = s.warmup.enabled ? Math.min(s.cold.dailyCap, warmupCap(l, s.warmup.coldSchedule)) : s.cold.dailyCap;
   return {
+    lineId: l.id, lineCode: l.code, persona: { name: l.persona.name, emoji: l.persona.emoji, color: l.persona.color },
     queued: { ...queued, coldBulk: coldQueued },
     sentToday: { reply: rp, timely: t, confirm: cf, bulk: bc.today, coldBulk: bc.coldToday },
     sentLastHour: bc.lastHour,
     caps: { bulkDaily: Number.isFinite(dayCap) ? dayCap : null, coldDaily: Number.isFinite(coldCap) ? coldCap : null, bulkHourly: s.bulk.hourlyCap },
     warmup: { enabled: s.warmup.enabled, ageDays: Number.isFinite(age) ? age : null, linked: Number.isFinite(age) },
-    guard: { webBulk: s.guard.webBulk, service: `${s.guard.serviceFrom}–${s.guard.serviceTo}`, serviceOpen: serviceWindowDelayMs() === 0, replyOnlyUntil: iso(replyOnlyUntil()) },
-    next: { reply: null, invoice: null, timely: iso(nextAllowed.timely), bulk: iso(nextAllowed.bulk) },
+    guard: { webBulk: s.guard.webBulk, service: `${s.guard.serviceFrom}–${s.guard.serviceTo}`, serviceOpen: serviceWindowDelayMs() === 0, replyOnlyUntil: iso(replyOnlyUntil(l.id)) },
+    next: { reply: null, invoice: null, timely: iso(run.nextAllowed.timely), bulk: iso(run.nextAllowed.bulk) },
   };
+}
+/** 👨‍👩‍👦 إحصاء كلّ الخطوط */
+export async function outboxStatsAll(): Promise<any[]> {
+  const out: any[] = [];
+  for (const l of webLinesOrLegacy()) out.push(await outboxStats(l.id));
+  return out;
 }
 
 /**
  * ▶ استئناف الجماعيّ الآن (زرّ في حالة البثّ): يمسح انتظاراً فرضته البوّابة أو تأجيلاً معلّقاً في الذاكرة، ويفكّ
  * الصفوف المؤجَّلة برفض البوّابة. لا يتجاوز قيودنا (الساعات/السقوف/التباعد تُفحص في الخطوة التالية كالعادة)،
- * ولا يمسّ المحتجَز يدويّاً (HELD) ولا صفوفاً أجّلها غير البوّابة.
+ * ولا يمسّ المحتجَز يدويّاً (HELD) ولا صفوفاً أجّلها غير البوّابة. بلا خطّ: كلّ الخطوط.
  */
-export async function resumeBulkNow(): Promise<{ released: number }> {
+export async function resumeBulkNow(lineId?: number | null): Promise<{ released: number }> {
   // (يُستدعى من مسارات الخادم — العامل يعمل هناك)
-  nextAllowed.bulk = 0;
-  delete lastRefusal.bulk;
+  const targets = lineId != null ? [resolveWebLine(lineId)].filter(Boolean) as WaLine[] : webLinesOrLegacy();
   let released = 0;
   const db = getDB();
-  if (db) {
-    const r: any = await db.execute(sql`UPDATE wa_outbox SET not_before = NOW(), last_error = ''
-      WHERE lane = 'bulk' AND not_before > NOW() AND last_error NOT LIKE 'HELD%'
-        AND (last_error ILIKE '%allowance%' OR last_error ILIKE '%Too Many%' OR last_error ILIKE '%pacing%')
-      RETURNING message_id`);
-    released = (r?.rows ?? r ?? []).length;
+  for (const l of targets) {
+    const run = runOf(l.id);
+    run.nextAllowed.bulk = 0;
+    delete run.lastRefusal.bulk;
+    if (db) {
+      const r: any = await db.execute(sql`UPDATE wa_outbox SET not_before = NOW(), last_error = ''
+        WHERE lane = 'bulk' AND ${lineCond(l)} AND not_before > NOW() AND last_error NOT LIKE 'HELD%'
+          AND (last_error ILIKE '%allowance%' OR last_error ILIKE '%Too Many%' OR last_error ILIKE '%pacing%')
+        RETURNING message_id`);
+      released += (r?.rows ?? r ?? []).length;
+    }
   }
   kick();
   return { released };
@@ -605,4 +696,3 @@ export async function cancelQueued(messageIds: number[]): Promise<number> {
   if (ids.length) await db.execute(sql`UPDATE wa_messages SET status = 'failed', error_message = 'أُلغي قبل الإرسال' WHERE id IN (${sql.join(ids.map((i: number) => sql`${i}`), sql`, `)})`);
   return ids.length;
 }
-

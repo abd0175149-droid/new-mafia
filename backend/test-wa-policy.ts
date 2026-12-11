@@ -103,11 +103,13 @@ const sendFn = inboxSrc.slice(
   inboxSrc.indexOf('export async function sendMessage'),
   inboxSrc.indexOf('const r = await sendCloud('),
 );
-check(sendFn.length > 0 && /const pick = pickChannel\(conv, lane\);/.test(sendFn) && /if \(!pick\.channel\) throw/.test(sendFn),
+// 👨‍👩‍👦 2026-12-11: الموجِّه يُستدعى بصفّ المحادثة وخطوطها (pickChannel(routingConv, lane, …)) — وما لا قناة له يرمي
+check(sendFn.length > 0 && /pick = pickChannel\((conv|routingConv), lane/.test(sendFn) && /if \(!pick\.channel\) (throw|\{[\s\S]{0,400}?throw codeErr)/.test(sendFn),
   '🔒 حارس النافذة (الموجِّه) يقع قبل نداء الإرسال داخل sendMessage');
 check(/WINDOW_EXPIRED/.test(sendFn), 'ويرمي WINDOW_EXPIRED بدل المتابعة');
 const routerSrc = read(path.join(SRC, 'services', 'wa-transport', 'router.ts'));
-check(/if \(ch === 'cloud'\) return cloudConfigured\(\) && cloudWindowOpen\(conv\);/.test(routerSrc),
+check(/ch === 'cloud' \? cloudConfigured\(\) && cloudWindowOpen\(conv\)/.test(routerSrc)
+    && /const cloudOpen = cloudConfigured\(\) && cloudWindowOpen\(conv\)/.test(routerSrc),
   'وقناة ميتا لا تُختار إلا ونافذتها مفتوحة');
 check(/return !!at && Date\.now\(\) - at < CLOUD_WINDOW_MS - marginMs;/.test(routerSrc),
   'والنافذة لا تُفتح إلا برسالة واردة من العميل — أي أنه راسلنا أولاً');
@@ -135,7 +137,7 @@ check(/export async function deleteTemplate/.test(tplSvc),
 console.log('\n٨) «Account-health monitoring halts all sending on any signal from Meta»:');
 check(/export function suspendSending/.test(inboxSrc), 'دالة قفل الإرسال موجودة');
 check(/suspendSending\(label\)/.test(inboxSrc), 'ومعالج أحداث صحّة الحساب يستدعيها');
-check(/const blocked = sendingSuspendedReason\(channel\);/.test(sendFn),
+check(/const blocked = sendingSuspendedReason\(channel(, [^)]*)?\);/.test(sendFn),
   '🔒 وsendMessage يفحص قفل القناة قبل نداء الإرسال');
 const locksSrc = read(path.join(SRC, 'services', 'wa-transport', 'locks.ts'));
 check(/if \(channel === 'cloud' && env\.WA_SUSPENDED\)/.test(locksSrc), 'والقفل التشغيليّ WA_SUSPENDED يُطبَّق على قناة ميتا في الموضع نفسه');

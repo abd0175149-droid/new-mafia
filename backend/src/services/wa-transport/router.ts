@@ -3,61 +3,101 @@
 // ══════════════════════════════════════════════════════
 // الأهليّة:
 //   cloud : مهيّأة + نافذة ميتا (٢٤ ساعة من آخر وارد عبر ميتا) — قيدٌ تفرضه ميتا نفسها
-//   web   : مهيّأة — **بلا أيّ شرط** على نافذةٍ أو محادثةٍ سابقة (قرار المالك 2026-10-20)
+//   web   : مهيّأة — **بلا أيّ شرط** على نافذةٍ أو محادثةٍ سابقة (قرار المالك 2026-10-20) — في الأوضاع القديمة
 // ثمّ الوضع يحدّد المسموح، واللصوق يحدّد المفضّل، والبديل يُستعمل للمسار المسموح فقط.
 // طلب العميل إيقاف التسويق (wa_optouts) يفحصه المستدعون كما كانوا — ليس من شأن الموجِّه.
+//
+// 👨‍👩‍👦 العيلة (2026-12-11 — context/WA_MULTI_LINE_PLAN.md): أكثر من رقم أعمال، لكلّ رقمٍ جاهزيّته وقفله
+// وأيّام ردوده. النتيجة تحمل lineId: الخطّ الذي تخرج منه. في الوضع family لا رقم يبدأ محادثةً مع من
+// لم يراسله (عدا فترة الانتقال والبارد المحدود)، والترتيب:
+//   الموظّف اختار ⟵ الردّ من خطّ الوارد ⟵ نافذة ميتا (لا للبثّ) ⟵ الأساسيّ ⟵ خطٌّ آخر راسله
+//   ⟵ فترة الانتقال (الخدمة من الأساسيّ) ⟵ الإشعار ⟵ البارد المحدود ⟵ الموظّف.
+// والبثّ يتوزّع متوازناً على الخطوط التي راسلها كلّ لاعب.
 
 import { sql, type SQL } from 'drizzle-orm';
-import { env } from '../../config/env.js';
 import type { Channel, ConvRoutingRow, Lane, PickResult } from './types.js';
 import { transportSettings } from './settings.js';
 import { channelSuspendedReason } from './locks.js';
 import { cloudConfigured } from './cloud.transport.js';
+import { webLinesOrLegacy, resolveWebLine, lineConfigured, cloudLine, LEGACY_LINE_ID, type WaLine } from './lines.js';
 
 export const CLOUD_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-export function webConfigured(): boolean {
-  return !!(env.OPENWA_URL && env.OPENWA_API_KEY && env.OPENWA_SESSION_ID);
+export interface PickOpts {
+  /** رمز تأكيد الرقم: مستثنى من أيّام «الردود فقط» */
+  otp?: boolean;
+  /** الموظّف اختار الخطّ (أو مستدعٍ يفرضه) */
+  lineId?: number | null;
 }
 
-// جاهزيّة الجلسة يضبطها مراقب الصحّة (ready + آخر فحص حقيقيّ ناجح). قبل أوّل فحص نفترضها جاهزة:
+/** بلا خطّ: هل يوجد رقم أعمالٍ مهيّأ؟ مع خطّ: هذا الخطّ وحده */
+export function webConfigured(lineId?: number | null): boolean {
+  if (lineId != null) return lineConfigured(resolveWebLine(lineId));
+  return webLinesOrLegacy().some(lineConfigured);
+}
+
+// جاهزيّة كلّ جلسة يضبطها مراقب الصحّة (ready + آخر فحص حقيقيّ ناجح). قبل أوّل فحص نفترضها جاهزة:
 // الطابور ينتظر الجلسة على أيّ حال، والبديل وحده يحتاج هذا الحكم.
-let webReady = true;
-export function setWebReady(v: boolean): void { webReady = v; }
-export function isWebReady(): boolean { return webConfigured() && webReady; }
+const readyMap = new Map<number, boolean>();
+const keyOf = (lineId?: number | null): number => resolveWebLine(lineId)?.id ?? LEGACY_LINE_ID;
+export function setWebReady(v: boolean, lineId?: number | null): void { readyMap.set(keyOf(lineId), v); }
+/** خطٌّ بعينه (أو الأوّل) مهيّأ وجاهز */
+export function isLineReady(lineId?: number | null): boolean {
+  const l = resolveWebLine(lineId);
+  return !!l && lineConfigured(l) && readyMap.get(l.id) !== false;
+}
+/** بلا خطّ: أيّ رقم أعمالٍ جاهز. مع خطّ: هذا الخطّ */
+export function isWebReady(lineId?: number | null): boolean {
+  if (lineId != null) return isLineReady(lineId);
+  return webLinesOrLegacy().some(l => isLineReady(l.id));
+}
 
 const ts = (v: any): number => (v ? new Date(v).getTime() : 0);
 
 // ══════════════════════════════════════════════════════
-// 🛡️ حماية رقم الأعمال (قرار المالك 2026-12-05، بعد التقييد والمراجعة)
+// 🛡️ حماية رقم الأعمال (قرار المالك 2026-12-05، بعد التقييد والمراجعة) — لكلّ خطّ
 // ══════════════════════════════════════════════════════
 // ليست قفلاً: القفل يُبقي الرسالة تنتظر، أمّا الحماية فتجعل المسار «غير متاح» من الرقم — فيُتخطّى المستلم
 // (أو يذهب لميتا حيث يجوز البديل) بدل أن تتكدّس رسائل تخرج دفعةً واحدة حين تنتهي الحماية.
-let webLinkedAtMs: number | null = null;
-/** يوم ربط الجلسة الحاليّة — يضبطه مراقب الصحّة (web.health) عند كلّ تغيّر */
-export function setWebLinkedAt(iso: string | null): void {
+const linkedMap = new Map<number, number | null>();
+/** يوم ربط جلسة الخطّ — يضبطه مراقب الصحّة (web.health) عند كلّ تغيّر */
+export function setWebLinkedAt(iso: string | null, lineId?: number | null): void {
   const t = iso ? new Date(iso).getTime() : NaN;
-  webLinkedAtMs = Number.isFinite(t) ? t : null;
+  linkedMap.set(keyOf(lineId), Number.isFinite(t) ? t : null);
 }
 
-/** نهاية أيّام «الردود فقط» بعد ربطٍ جديد (ms)، أو 0 إن انتهت أو لا ربط */
-export function replyOnlyUntil(): number {
+/** نهاية أيّام «الردود فقط» بعد ربطٍ جديد للخطّ (ms)، أو 0 إن انتهت أو لا ربط */
+export function replyOnlyUntil(lineId?: number | null): number {
   const days = transportSettings().guard.replyOnlyDays;
-  if (!days || !webLinkedAtMs) return 0;
-  const end = webLinkedAtMs + days * 86400e3;
+  const at = linkedMap.get(keyOf(lineId));
+  if (!days || !at) return 0;
+  const end = at + days * 86400e3;
   return end > Date.now() ? end : 0;
 }
 
-const joStamp = (ms: number) => new Date(ms + 3 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
+/** 🌱 حارس المراحل (ق٦): يربطه stages.ts — سببٌ يمنع المسار من هذا الخطّ في مرحلته، أو null */
+type StageGuard = (lane: Lane, lineId: number) => string | null;
+let stageGuard: StageGuard = () => null;
+export function bindStageGuard(fn: StageGuard): void { stageGuard = fn; }
+/** ❄️ خطّ البارد المحدود (ق١٠) الآن: ناضجٌ بلا حادثة وسقف يومه لم يمتلئ — يربطه stages.ts */
+let coldPicker: () => number | null = () => null;
+export function bindColdPicker(fn: () => number | null): void { coldPicker = fn; }
 
-/** لماذا لا يخرج هذا المسار من رقم الأعمال الآن؟ null = يخرج. otp: رمز تأكيد الرقم مستثنى من أيّام الردود فقط */
-export function webLaneBlockedReason(lane: Lane, opts: { otp?: boolean } = {}): string | null {
+const joStamp = (ms: number) => new Date(ms + 3 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
+const nameOf = (l: WaLine | null) => (l && webLinesOrLegacy().length > 1 ? `«${l.persona.name}»` : 'رقم الأعمال');
+
+/** لماذا لا يخرج هذا المسار من رقم الأعمال (الخطّ المحدَّد أو الأوّل) الآن؟ null = يخرج.
+ *  otp: رمز تأكيد الرقم مستثنى من أيّام الردود فقط */
+export function webLaneBlockedReason(lane: Lane, opts: { otp?: boolean } = {}, lineId?: number | null): string | null {
   if (lane === 'reply') return null;
   const g = transportSettings().guard;
+  const l = resolveWebLine(lineId);
   if (lane === 'bulk' && !g.webBulk) return 'الرسائل الجماعيّة من رقم الأعمال موقوفة لحماية الرقم — الترويج من قناة واتساب أو قوالب ميتا';
   if (opts.otp) return null;
-  const until = replyOnlyUntil();
-  if (until) return `رقم الأعمال رُبط حديثاً: الردود فقط حتّى ${joStamp(until)} بتوقيت عمّان (حماية الرقم)`;
+  const until = replyOnlyUntil(lineId);
+  if (until) return `${nameOf(l)} رُبط حديثاً: الردود فقط حتّى ${joStamp(until)} بتوقيت عمّان (حماية الرقم)`;
+  // 🌱 مراحل التسخين تخصّ وضع العيلة وحده (الأوضاع القديمة على حمايتها كما كانت)
+  if (l && transportSettings().mode === 'family') { const st = stageGuard(lane, l.id); if (st) return st; }
   return null;
 }
 
@@ -69,6 +109,37 @@ export function cloudWindowOpen(conv: Pick<ConvRoutingRow, 'cloudLastInboundAt' 
   return !!at && Date.now() - at < CLOUD_WINDOW_MS - marginMs;
 }
 
+// ══════════════════════════════════════════════════════
+// 📌 أيّ رقم أعمال؟ (حالة كلّ خطّ لهذا المسار)
+// ══════════════════════════════════════════════════════
+type LineSt = 'ok' | 'down' | 'blocked' | 'locked';
+function lineState(l: WaLine, lane: Lane, opts: PickOpts): { st: LineSt; reason?: string } {
+  const lock = channelSuspendedReason('web', l.id);
+  if (lock) return { st: 'locked', reason: lock };
+  const b = webLaneBlockedReason(lane, opts, l.id);
+  if (b) return { st: 'blocked', reason: b };
+  return { st: isLineReady(l.id) ? 'ok' : 'down' };
+}
+const configuredWebLines = (): WaLine[] => webLinesOrLegacy().filter(lineConfigured);
+
+/** الأساسيّ: صفّ المحادثة إن كان خطّاً عاملاً، وإلّا الخطّ الأوّل */
+function homeOf(conv: ConvRoutingRow, lines: WaLine[]): WaLine | null {
+  return lines.find(l => l.id === conv.primaryLineId) || lines[0] || null;
+}
+
+/** الأوضاع القديمة: الخطّ الذي يخرج منه «رقم الأعمال» لهذه الرسالة */
+function legacyWebLine(conv: ConvRoutingRow, lane: Lane, opts: PickOpts): WaLine | null {
+  const lines = configuredWebLines();
+  if (!lines.length) return null;
+  const free = (l?: WaLine | null) => !!l && !channelSuspendedReason('web', l.id);
+  const forced = opts.lineId != null ? lines.find(l => l.id === opts.lineId) : null;
+  if (forced) return forced;
+  if (lane === 'reply') { const st = lines.find(l => l.id === conv.lastLineId); if (free(st)) return st!; }
+  const home = homeOf(conv, lines);
+  if (free(home)) return home;
+  return lines.find(free) || home;
+}
+
 /** هل يسمح الوضع بإرسال هذه القناة لهذا المسار؟ (بلا البديل) */
 function modeAllows(ch: Channel, lane: Lane, conv: ConvRoutingRow): boolean {
   const m = transportSettings().mode;
@@ -77,16 +148,6 @@ function modeAllows(ch: Channel, lane: Lane, conv: ConvRoutingRow): boolean {
     return true;
   }
   return m !== 'cloud_only';
-}
-
-function eligible(ch: Channel, conv: ConvRoutingRow): boolean {
-  if (ch === 'cloud') return cloudConfigured() && cloudWindowOpen(conv);
-  return webConfigured();
-}
-
-function usable(ch: Channel): boolean {
-  if (channelSuspendedReason(ch)) return false;
-  return ch === 'web' ? isWebReady() : true;
 }
 
 /** المفضّل بحسب الوضع واللصوق — قبل فحص القفل */
@@ -105,48 +166,183 @@ function preferenceOrder(conv: ConvRoutingRow, lane: Lane): Channel[] {
   return order;
 }
 
-/**
- * يختار القناة. القناة المختارة قد تكون مقفلة (ولا بديل مسموح) — حينها تعود هي نفسها
- * فيرمي sendMessage «الإرسال مقفل» كما كان يفعل دائماً، بدل أن تختفي الرسالة صامتة.
- */
-export function pickChannel(conv: ConvRoutingRow, lane: Lane, opts: { otp?: boolean } = {}): PickResult {
+/** الأوضاع الأربعة القديمة — كما كانت، والخطّ يُختار لرقم الأعمال */
+function legacyPick(conv: ConvRoutingRow, lane: Lane, opts: PickOpts): PickResult {
   const s = transportSettings();
-  const candidates = preferenceOrder(conv, lane).filter(ch => modeAllows(ch, lane, conv) && eligible(ch, conv));
+  const wl = legacyWebLine(conv, lane, opts);
+  const cloudId = cloudLine()?.id ?? null;
+  const eligible = (ch: Channel) => (ch === 'cloud' ? cloudConfigured() && cloudWindowOpen(conv) : !!wl);
+  const usable = (ch: Channel) => (ch === 'cloud' ? !channelSuspendedReason('cloud') : !!wl && !channelSuspendedReason('web', wl.id) && isLineReady(wl.id));
+  const result = (ch: Channel, extra: Partial<PickResult> = {}): PickResult =>
+    ({ channel: ch, lineId: ch === 'web' ? wl?.id ?? null : cloudId, ...extra });
+
+  const candidates = preferenceOrder(conv, lane).filter(ch => modeAllows(ch, lane, conv) && eligible(ch));
   if (!candidates.length) {
-    const onlyCloud = s.mode === 'cloud_only' || !webConfigured();
+    const onlyCloud = s.mode === 'cloud_only' || !wl;
     return onlyCloud
       ? { channel: null, code: 'WINDOW_EXPIRED', reason: 'لا توجد نافذة خدمة مفتوحة مع هذا الرقم — لا نبدأ محادثة مع أحد. انتظر أن يراسلك العميل، فتُفتح نافذة الـ24 ساعة.' }
       : { channel: null, code: 'CHANNEL_UNAVAILABLE', reason: 'لا قناة متاحة لهذه المحادثة الآن (نافذة ميتا مغلقة ورقم الأعمال غير متاح).' };
   }
-  const webBlock = webConfigured() ? webLaneBlockedReason(lane, opts) : null;
+  const webBlock = wl ? webLaneBlockedReason(lane, opts, wl.id) : null;
   const ok = (ch: Channel) => usable(ch) && !(ch === 'web' && webBlock);
   const first = candidates[0];
-  if (ok(first)) return { channel: first };
+  if (ok(first)) return result(first);
 
   // البديل: المسار مسموحٌ له، والقناة الأخرى مؤهّلة وغير مقفلة. في web_final يجوز البديل إلى ميتا
   // للمسار المقيّد بوقت (قرار المالك) ما دامت نافذتها مفتوحة — ولو منع الوضعُ ميتا أصلاً.
   if (s.failover[lane] && s.mode !== 'cloud_only') {
     const alt: Channel = first === 'web' ? 'cloud' : 'web';
-    if (eligible(alt, conv) && ok(alt)) return { channel: alt, failover: true };
+    if (eligible(alt) && ok(alt)) return result(alt, { failover: true });
   }
   // 🛡️ رقم الأعمال محجوبٌ عن هذا المسار ولا بديل ⟵ «غير متاح» (يُتخطّى)، لا طابورٌ يتكدّس أيّاماً
   if (first === 'web' && webBlock) {
     const other = candidates.find(c => c !== 'web' && ok(c));
-    if (other) return { channel: other };
+    if (other) return result(other);
     return { channel: null, code: 'CHANNEL_UNAVAILABLE', reason: webBlock };
   }
-  return { channel: first };
+  return result(first);
+}
+
+// ══════════════════════════════════════════════════════
+// 👨‍👩‍👦 وضع العيلة
+// ══════════════════════════════════════════════════════
+/** فترة الانتقال قائمة؟ (رسائل الخدمة من الأساسيّ لمن لم يراسله، كما قبل العيلة) */
+export function transitionActive(): boolean {
+  const f = transportSettings().family;
+  if (f.transition === 'on') return true;
+  if (f.transition === 'off') return false;
+  return !f.transitionEndedAt;
+}
+
+/** الخطوط التي راسلها: من wa_conv_lines إن حُمّلت، وإلّا من الأساسيّ وخطّ آخر وارد (كلاهما راسله حتماً) */
+export function warmLineIds(conv: ConvRoutingRow): Set<number> {
+  if (Array.isArray(conv.lines)) return new Set(conv.lines.filter(x => x.firstInboundAt || x.lastInboundAt).map(x => Number(x.lineId)));
+  const out = new Set<number>();
+  if (conv.primaryLineId != null) out.add(Number(conv.primaryLineId));
+  if (conv.lastLineId != null && conv.webLastInboundAt) out.add(Number(conv.lastLineId));
+  return out;
+}
+
+// ⚖️ البثّ المتوازن: ما أُسند لكلّ خطّ اليوم (توقيت عمّان) — يختار الأقلّ حملاً بين ما راسله اللاعب
+const bulkLoad = new Map<number, { day: string; n: number }>();
+const joDay = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+function loadOf(id: number): number { const x = bulkLoad.get(id); return x && x.day === joDay() ? x.n : 0; }
+/** يُستدعى عند كتابة رسالة بثٍّ فعلاً (sendMessage) — المعاينة لا تحرّك التوزيع */
+export function noteBulkAssigned(id: number): void { const d = joDay(); const x = bulkLoad.get(id); bulkLoad.set(id, { day: d, n: (x && x.day === d ? x.n : 0) + 1 }); }
+/** للاختبارات: تصفير التوزيع */
+export function __resetBulkLoad(): void { bulkLoad.clear(); }
+
+const unavailable = (reason: string, extra: Partial<PickResult> = {}): PickResult => ({ channel: null, code: 'CHANNEL_UNAVAILABLE', reason, ...extra });
+
+function familyPick(conv: ConvRoutingRow, lane: Lane, opts: PickOpts): PickResult {
+  const s = transportSettings();
+  const lines = configuredWebLines();
+  const cl = cloudLine();
+  const cloudId = cl?.id ?? null;
+  const cloudOpen = cloudConfigured() && cloudWindowOpen(conv) && !channelSuspendedReason('cloud');
+  const warm = warmLineIds(conv);
+  const service = lane !== 'bulk';
+  const home = homeOf(conv, lines);
+  const web = (l: WaLine, extra: Partial<PickResult> = {}): PickResult => ({ channel: 'web', lineId: l.id, ...extra });
+  const cloud = (): PickResult => ({ channel: 'cloud', lineId: cloudId });
+
+  // ١) الموظّف (أو مستدعٍ) اختار الخطّ
+  if (opts.lineId != null) {
+    if (cloudId != null && Number(opts.lineId) === cloudId) {
+      return cloudOpen ? cloud() : { channel: null, code: 'WINDOW_EXPIRED', reason: `مجلس ${cl?.persona.name || 'ميتا'} مغلق: لم يكتب له خلال ٢٤ ساعة` };
+    }
+    const l = lines.find(x => x.id === Number(opts.lineId));
+    if (!l) return unavailable('هذا الرقم غير متاح');
+    const st = lineState(l, lane, opts);
+    if (st.st === 'locked') return unavailable(`${l.persona.name}: الإرسال مقفل — ${st.reason}`);
+    if (st.st === 'blocked') return unavailable(st.reason!);
+    if (!warm.has(l.id) && !(service && transitionActive() && l.id === home?.id)) {
+      return unavailable(`لم يراسل ${l.persona.name} بعد — لا يبدأ رقمٌ محادثةً مع من لم يراسله`);
+    }
+    return web(l, warm.has(l.id) ? {} : { transition: true });
+  }
+
+  // ٢) الردّ يخرج من الخطّ الذي وصلت عليه الرسالة (المعطّل مؤقّتاً ينتظر فيه، لا يُبدَّل الصوت وسط الحديث)
+  if (lane === 'reply') {
+    if ((conv.channel || 'cloud') === 'cloud' && cloudOpen && (conv.lastLineId == null || conv.lastLineId === cloudId)) return cloud();
+    const sticky = lines.find(l => l.id === conv.lastLineId) || (conv.channel === 'web' ? home : null);
+    if (sticky && warm.has(sticky.id)) {
+      const st = lineState(sticky, lane, opts);
+      if (st.st === 'ok' || st.st === 'down') return web(sticky);
+    }
+  }
+
+  // ٣) نافذة ميتا مفتوحة — لكلّ ما ليس بثّاً
+  if (service && cloudOpen) return cloud();
+
+  // ٤) الدافئ: الأساسيّ أوّلاً ثمّ من راسله أحدث
+  const lastIn = new Map<number, number>((conv.lines || []).map(x => [Number(x.lineId), ts(x.lastInboundAt || x.firstInboundAt)]));
+  const warmLines = lines.filter(l => warm.has(l.id))
+    .sort((a, b) => (a.id === conv.primaryLineId ? -1 : b.id === conv.primaryLineId ? 1 : (lastIn.get(b.id) || 0) - (lastIn.get(a.id) || 0)));
+  const states = new Map(warmLines.map(l => [l.id, lineState(l, lane, opts)]));
+  if (lane === 'bulk') {
+    const open = warmLines.filter(l => ['ok', 'down'].includes(states.get(l.id)!.st));
+    if (open.length) {
+      const pick = open.reduce((a, b) => (loadOf(b.id) < loadOf(a.id) ? b : a));
+      return web(pick);
+    }
+    const why = warmLines.length ? states.get(warmLines[0].id)!.reason : null;
+    return unavailable(why || 'لم يراسل أيّ رقمٍ من أرقام العيلة — البثّ لمن راسل الرقم فقط');
+  }
+  for (const l of warmLines) if (states.get(l.id)!.st === 'ok') return web(l);
+  for (const l of warmLines) if (states.get(l.id)!.st === 'down') return web(l);   // ينتظر في طابور خطّه
+
+  // ٥) فترة الانتقال: رسائل الخدمة من الأساسيّ لمن لم يراسله — كما قبل العيلة
+  if (transitionActive() && home) {
+    const st = lineState(home, lane, opts);
+    if (st.st === 'ok' || st.st === 'down') return web(home, { transition: true });
+  }
+
+  // ٦) لا رقم يصل: الإشعار ثمّ البارد المحدود ثمّ الموظّف — يقرّر sendMessage بما يعرفه (اللاعب، النوع)
+  const timed = lane === 'timely' || lane === 'invoice';
+  const coldLineId = timed && s.family.cold.enabled ? coldPicker() : null;
+  return unavailable('لم يراسل أيّ رقمٍ من أرقام العيلة — لا يبدأ رقمٌ محادثةً مع من لم يراسله', {
+    push: timed && s.family.push, coldLineId,
+  });
+}
+
+/**
+ * يختار القناة (والخطّ). القناة المختارة قد تكون مقفلة (ولا بديل مسموح) — حينها تعود هي نفسها
+ * فيرمي sendMessage «الإرسال مقفل» كما كان يفعل دائماً، بدل أن تختفي الرسالة صامتة.
+ */
+export function pickChannel(conv: ConvRoutingRow, lane: Lane, opts: PickOpts = {}): PickResult {
+  return transportSettings().mode === 'family' ? familyPick(conv, lane, opts) : legacyPick(conv, lane, opts);
+}
+
+/** خطوط الأعمال التي يخرج منها هذا المسار الآن (غير مقفلة ولا محجوبة) — لاستعلامات الجمهور */
+function openLineIds(lane: Lane): number[] {
+  return configuredWebLines().filter(l => {
+    const st = lineState(l, lane, {}).st;
+    return st === 'ok' || st === 'down';
+  }).map(l => l.id);
 }
 
 /**
  * شرط SQL «يمكن الوصول إليه» لاستعلامات الجمهور (البثّ، الاستبيان، المتابعة، تنبيه الأدمن…).
- * `marginMin` هامش أمانٍ قبل إغلاق نافذة ميتا (كلّ مستدعٍ كان يكتب هامشه بيده).
- * على الجلسة لا شرط ⇒ TRUE — والمستدعي يضيف شروطه الخاصّة (إيقاف التسويق، الحضور…).
+ * `alias` اسم جدول wa_conversations في الاستعلام. `marginMin` هامش أمانٍ قبل إغلاق نافذة ميتا.
+ * على الجلسة (الأوضاع القديمة) لا شرط ⇒ TRUE — والمستدعي يضيف شروطه الخاصّة (إيقاف التسويق، الحضور…).
+ * العيلة: نافذة ميتا (لا للبثّ)، أو راسل خطّاً يخرج منه المسار، أو فترة الانتقال لرسائل الخدمة.
  */
 export function reachableSql(alias: string, lane: Lane, marginMin = 15): SQL {
   const a = sql.raw(alias);
   const m = transportSettings().mode;
   const cloudCond = sql`(COALESCE(${a}.cloud_last_inbound_at, ${a}.last_inbound_at) > NOW() - (${1440 - marginMin} * INTERVAL '1 minute'))`;
+  if (m === 'family') {
+    const parts: SQL[] = [];
+    if (lane !== 'bulk' && cloudConfigured() && !channelSuspendedReason('cloud')) parts.push(cloudCond);
+    const ids = openLineIds(lane);
+    if (ids.length) {
+      parts.push(sql`EXISTS (SELECT 1 FROM wa_conv_lines wcl WHERE wcl.conversation_id = ${a}.id AND wcl.first_inbound_at IS NOT NULL
+        AND wcl.line_id IN (${sql.join(ids.map(i => sql`${i}`), sql`, `)}))`);
+    }
+    if (lane !== 'bulk' && transitionActive() && ids.length) parts.push(sql`TRUE`);
+    return parts.length ? sql`(${sql.join(parts, sql` OR `)})` : sql`FALSE`;
+  }
   if (!webConfigured() || m === 'cloud_only') return cloudCond;
   // الجلسة تصل الجميع في كلّ الأوضاع غير cloud_only، فيكفي «صحيح» — ما لم تحجبها حماية الرقم عن هذا المسار
   if (!webLaneBlockedReason(lane)) return sql`TRUE`;

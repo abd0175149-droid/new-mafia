@@ -2862,6 +2862,9 @@ async function main() {
     const { startWebHealth } = await import('./services/wa-transport/web.health.js');
     const { startWebOutbox } = await import('./services/wa-transport/web.transport.js');
     startWebOutbox();
+    // 👨‍👩‍👦 العيلة: مراحل تسخين الخطوط وحوادثها، وتبديل الأساسيّ المعطّل، ونهاية فترة الانتقال (كلّ ١٠ دقائق)
+    const { startStages } = await import('./services/wa-transport/stages.js');
+    startStages();
     const { startLineRosterSync } = await import('./services/wa-transport/line-roster.js');
     startLineRosterSync();
     // 🎯 حملات «رأيك» الموجّهة عبر واتساب: التجربة والإرسال والتذكير (أعلامٌ في القاعدة)

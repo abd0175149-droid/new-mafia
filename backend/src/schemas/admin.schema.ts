@@ -468,6 +468,9 @@ export const waConversations = pgTable('wa_conversations', {
   webFirstContactAt: timestamp('web_first_contact_at'),                    // للعلم والإحصاء فقط — ليس شرطاً
   webChatId: varchar('web_chat_id', { length: 80 }),                       // 9627…@c.us أو …@lid
   phoneVerified: boolean('phone_verified').default(true).notNull(),        // false ⇒ @lid لم يُحلّ: لا أدوات حسّاسة
+  // 👨‍👩‍👦 العيلة (wa-transport/lines.ts): الرقم الأساسيّ للاعب (أوّل رقم أعمالٍ راسله)، وخطّ آخر وارد (الردّ منه)
+  primaryLineId: integer('primary_line_id'),
+  lastLineId: integer('last_line_id'),
   status: varchar('status', { length: 20 }).default('open').notNull(), // open | closed
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -487,6 +490,9 @@ export const waMessages = pgTable('wa_messages', {
   status: varchar('status', { length: 16 }).default(''),               // '' | sent | delivered | read | failed
   errorMessage: text('error_message').default(''),
   staffId: integer('staff_id'),                                        // من ردّ (إن كان موظفاً)
+  // 👨‍👩‍👦 الخطّ الذي وصلت عليه أو خرجت منه (wa_lines)، ونوع الرسالة («رسائل الخدمات»: res_confirm، reminder، invoice…)
+  lineId: integer('line_id'),
+  kind: varchar('kind', { length: 24 }).default('').notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   deletedAt: timestamp('deleted_at'),                                  // حذف ناعم من سجلنا (واتساب لا يدعم السحب عبر API)
   deletedBy: varchar('deleted_by', { length: 100 }),

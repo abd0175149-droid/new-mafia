@@ -1,12 +1,14 @@
 // ══════════════════════════════════════════════════════
-// 🩺 صحّة جلسة رقم الأعمال — الحالة، الحارس، الويبهوك، الإنذار
+// 🩺 صحّة جلسات أرقام الأعمال — الحالة، الحارس، الويبهوك، الإنذار — لكلّ خطّ
 // ══════════════════════════════════════════════════════
 // درسان من WB web: «ready» قد تكون جلسةً متجمّدة ⇒ فحصٌ حقيقيّ (contacts/check على رقمنا)؛
 // والإنذار عبر FCM لا واتساب، لأنّ تنبيه واتساب يموت مع العطل نفسه.
 // 🛡️ 2026-12-05: الفحص الحقيقيّ يسأل خوادم واتساب — كان كلّ دقيقتين بالضبط (٧٢٠ مرّة يوميّاً بإيقاع آلةٍ صريح).
 //    صار كلّ ٨–١٣ دقيقة بتوقيتٍ عشوائيّ، ويُعاد بعد ٢–٤ دقائق إن فشل. حالة الجلسة المحلّيّة تبقى كلّ دقيقتين.
+// 👨‍👩‍👦 2026-12-11: لكلّ رقم أعمالٍ (wa_lines) حالته وبوّابته وويبهوكه وقفله. الدون يبقى على مفاتيحه القديمة
+//    (web_session، sending_suspended:web)، وغيره بلاحقة :<code>. ويبهوك الخطّ يحمل ?line=<code>.
 //
-// الأقفال (sending_suspended:web):
+// الأقفال (sending_suspended:web[:<code>]):
 //   • الجلسة غير مربوطة (LOGOUT/UNPAIRED/إعادة ربط)  ⟵ يُرفع تلقائيّاً متى عادت جاهزة وفحصها سليم
 //   • قيد tos_block من واتساب                         ⟵ يدويّ حصراً (قرارٌ بشريّ كقيود ميتا)
 //   • reachout_timelock                               ⟵ يوقف الجماعيّ وحده حتّى expiresAt (لا قفل)
@@ -14,9 +16,9 @@
 import { sql } from 'drizzle-orm';
 import { getDB } from '../../config/db.js';
 import { env } from '../../config/env.js';
-import * as gw from './openwa.client.js';
 import { webConfigured, setWebReady, setWebLinkedAt } from './router.js';
 import { suspendSending, resumeSending, channelSuspendedReason } from './locks.js';
+import { clientFor, resolveWebLine, webLinesOrLegacy, flagSuffix, webhookSecretOf, isHomeLine, LEGACY_LINE_ID, type WaLine } from './lines.js';
 
 const UNLINKED_PREFIX = 'رقم الأعمال غير مربوط';
 const WEBHOOK_EVENTS = [
@@ -45,74 +47,128 @@ export interface WebHealth {
   /** يوم ربط الرقم الحاليّ (ISO) — يُصفَّر عند كلّ فكّ ربط (LOGOUT): به يُحسب تدرّج التسخين */
   linkedAt: string | null;
   checkedAt: string;
+  /** 👨‍👩‍👦 الخطّ */
+  lineId?: number;
+  lineCode?: string;
+  persona?: { name: string; emoji: string; color: string };
 }
 
-const state: WebHealth = {
+interface LineRuntime {
+  state: WebHealth;
+  lastRestartAt: number;
+  lastSig: string;
+  nextProbeAt: number;
+  pollRetryAt: number;
+  started: boolean;
+}
+
+const runtimes = new Map<number, LineRuntime>();
+const freshState = (): WebHealth => ({
   configured: false, status: 'unknown', phone: null, pushName: null, linked: false, ready: false,
   lastProbeAt: null, lastProbeOk: null, probeFailStreak: 0, lastEventAt: null, lastEvent: null,
   disconnectReason: null, restriction: null, webhook: null, pollVotes: false, locked: null, linkedAt: null, checkedAt: new Date().toISOString(),
-};
-
-/** هل تصلنا أصوات الاستفتاء؟ بلاها لا يُرسل استفتاءٌ أبداً — يبقى العميل على الأرقام */
-export function pollVotesReady(): boolean { return state.pollVotes && !!state.webhook?.ok; }
-const POLL_EVENT = 'poll.vote';
-let pollRetryAt = 0;
-
-/** أيّام منذ ربط الرقم الحاليّ (٠ في يوم الربط). ∞ إن لم يكن مربوطاً بعد — فالتسخين يمنع الإرسال */
-export function webSessionAgeDays(): number {
-  if (!state.linkedAt) return state.linked ? 0 : Infinity;
-  return Math.floor((Date.now() - new Date(state.linkedAt).getTime()) / 86400e3);
+});
+function rt(l: WaLine): LineRuntime {
+  let r = runtimes.get(l.id);
+  if (!r) { r = { state: freshState(), lastRestartAt: 0, lastSig: '', nextProbeAt: 0, pollRetryAt: 0, started: false }; runtimes.set(l.id, r); }
+  return r;
 }
+/** الخطّ المقصود (أو الأوّل) */
+const lineOf = (lineId?: number | null): WaLine | null => resolveWebLine(lineId);
+const POLL_EVENT = 'poll.vote';
 let timer: NodeJS.Timeout | null = null;
-let lastRestartAt = 0;
-let lastSig = '';
-let nextProbeAt = 0;
 const jitter = (minMin: number, maxMin: number) => (minMin + Math.random() * (maxMin - minMin)) * 60e3;
 
-export function getWebHealth(): WebHealth {
-  return { ...state, configured: webConfigured(), locked: channelSuspendedReason('web') };
+/** هل تصلنا أصوات الاستفتاء من هذا الخطّ؟ بلاها لا يُرسل استفتاءٌ أبداً — يبقى العميل على الأرقام */
+export function pollVotesReady(lineId?: number | null): boolean {
+  const l = lineOf(lineId); if (!l) return false;
+  const s = rt(l).state;
+  return s.pollVotes && !!s.webhook?.ok;
 }
 
-/** الجماعيّ موقوفٌ مؤقّتاً بقيد reachout_timelock؟ */
-export function bulkPausedUntil(): number {
-  const r = state.restriction;
+/** أيّام منذ ربط رقم الخطّ (٠ في يوم الربط). ∞ إن لم يكن مربوطاً بعد — فالتسخين يمنع الإرسال */
+export function webSessionAgeDays(lineId?: number | null): number {
+  const l = lineOf(lineId); if (!l) return Infinity;
+  const s = rt(l).state;
+  if (!s.linkedAt) return s.linked ? 0 : Infinity;
+  return Math.floor((Date.now() - new Date(s.linkedAt).getTime()) / 86400e3);
+}
+
+export function getWebHealth(lineId?: number | null): WebHealth {
+  const l = lineOf(lineId);
+  if (!l) return { ...freshState(), configured: false, locked: null };
+  return {
+    ...rt(l).state, configured: webConfigured(l.id), locked: channelSuspendedReason('web', l.id),
+    lineId: l.id, lineCode: l.code, persona: { name: l.persona.name, emoji: l.persona.emoji, color: l.persona.color },
+  };
+}
+/** 👨‍👩‍👦 صحّة كلّ الخطوط — لشاشة الخطوط */
+export function getAllWebHealth(): WebHealth[] {
+  return webLinesOrLegacy().map(l => getWebHealth(l.id));
+}
+
+/** الجماعيّ موقوفٌ مؤقّتاً على هذا الخطّ بقيد reachout_timelock؟ */
+export function bulkPausedUntil(lineId?: number | null): number {
+  const l = lineOf(lineId); if (!l) return 0;
+  const r = rt(l).state.restriction;
   if (!r || r.kind !== 'reachout_timelock') return 0;
   const t = r.expiresAt ? new Date(r.expiresAt).getTime() : Date.now() + 3600e3;
   return t > Date.now() ? t : 0;
 }
 
-async function persist(): Promise<void> {
-  setWebLinkedAt(state.linkedAt);   // أيّام «الردود فقط» بعد الربط تُحسب منه (الموجِّه)
+async function persist(l: WaLine): Promise<void> {
+  setWebLinkedAt(rt(l).state.linkedAt, l.id);   // أيّام «الردود فقط» بعد الربط تُحسب منه (الموجِّه)
   const db = getDB(); if (!db) return;
-  await db.execute(sql`INSERT INTO wa_runtime_flags (key, value, updated_at) VALUES ('web_session', ${JSON.stringify(getWebHealth())}::jsonb, NOW())
+  const key = `web_session${flagSuffix(l)}`;
+  await db.execute(sql`INSERT INTO wa_runtime_flags (key, value, updated_at) VALUES (${key}, ${JSON.stringify(getWebHealth(l.id))}::jsonb, NOW())
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`).catch(() => {});
+  // يوم الربط في السجلّ أيضاً — مراحل التسخين (ق٦) تقرؤه من هناك
+  if (l.id !== LEGACY_LINE_ID) {
+    await db.execute(sql`UPDATE wa_lines SET linked_at = ${rt(l).state.linkedAt}::timestamp, updated_at = NOW()
+      WHERE id = ${l.id} AND linked_at IS DISTINCT FROM ${rt(l).state.linkedAt}::timestamp`).catch(() => {});
+    const ph = String(rt(l).state.phone || '').replace(/\D/g, '');
+    if (ph && ph !== l.phone) await db.execute(sql`UPDATE wa_lines SET phone = ${ph}, updated_at = NOW() WHERE id = ${l.id}`).catch(() => {});
+  }
 }
 
-function emit(): void {
-  try { const io = (global as any).io; if (io) io.to('wa:inbox').emit('wa:web:health', getWebHealth()); } catch { /* غير حرج */ }
+function emit(l: WaLine): void {
+  try {
+    const io = (global as any).io;
+    if (io) {
+      io.to('wa:inbox').emit('wa:web:health', getWebHealth(l.id));   // الحدث القديم: الواجهة تقرأ الخطّ الأوّل منه
+      io.to('wa:inbox').emit('wa:line:health', getWebHealth(l.id));
+    }
+  } catch { /* غير حرج */ }
 }
 
 /** إشعار الأدمن عند تغيّر الحالة فقط (لا عند كلّ فحص) */
-async function notifyOnChange(): Promise<void> {
-  const h = getWebHealth();
+async function notifyOnChange(l: WaLine): Promise<void> {
+  const r = rt(l);
+  const h = getWebHealth(l.id);
   const sig = `${h.linked}|${h.ready}|${h.restriction?.kind || ''}|${h.locked || ''}`;
-  if (sig === lastSig) return;
-  const first = lastSig === '';
-  lastSig = sig;
+  if (sig === r.lastSig) return;
+  const first = r.lastSig === '';
+  r.lastSig = sig;
   if (first) return;   // الإقلاع ليس تغيّراً
+  const who = webLinesOrLegacy().length > 1 ? `رقم ${l.persona.name}` : 'رقم الأعمال';
   let title = '', body = '';
-  if (h.restriction?.kind === 'tos_block') { title = '⛔ واتساب قيّد رقم الأعمال'; body = 'الإرسال من رقم الأعمال مقفل حتّى يُراجع يدويّاً.'; }
-  else if (h.restriction?.kind === 'reachout_timelock') { title = '⏸️ واتساب أوقف الرسائل الجماعيّة مؤقّتاً'; body = `الردود مستمرّة، والجماعيّ موقوف حتّى ${h.restriction.expiresAt || 'إشعارٍ آخر'}.`; }
-  else if (!h.linked) { title = '📵 رقم الأعمال غير مربوط'; body = 'اربط الرقم من مركز واتساب ← الصحّة ← ربط الجلسة.'; }
-  else if (!h.ready) { title = '⚠️ جلسة رقم الأعمال لا تستجيب'; body = 'الرسائل تنتظر في الطابور، وتُعاد الجلسة تلقائيّاً.'; }
-  else { title = '✅ رقم الأعمال يعمل'; body = 'عادت جلسة واتساب للعمل.'; }
+  if (h.restriction?.kind === 'tos_block') { title = `⛔ واتساب قيّد ${who}`; body = `الإرسال من ${who} مقفل حتّى يُراجع يدويّاً.`; }
+  else if (h.restriction?.kind === 'reachout_timelock') { title = `⏸️ واتساب أوقف الرسائل الجماعيّة من ${who} مؤقّتاً`; body = `الردود مستمرّة، والجماعيّ موقوف حتّى ${h.restriction.expiresAt || 'إشعارٍ آخر'}.`; }
+  else if (!h.linked) { title = `📵 ${who} غير مربوط`; body = 'اربط الرقم من مركز واتساب ← الخطوط ← ربط الجلسة.'; }
+  else if (!h.ready) { title = `⚠️ جلسة ${who} لا تستجيب`; body = 'الرسائل تنتظر في الطابور، وتُعاد الجلسة تلقائيّاً.'; }
+  else { title = `✅ ${who} يعمل`; body = 'عادت جلسة واتساب للعمل.'; }
   try {
     const { notifyAdmins } = await import('../whatsapp-inbox.service.js');
-    await notifyAdmins(title, body, { url: '/admin/whatsapp?tab=health', tag: 'wa-web-health' });
+    await notifyAdmins(title, body, { url: '/admin/whatsapp?tab=health', tag: `wa-web-health${flagSuffix(l)}` });
   } catch { /* غير حاجب */ }
+  // 🚨 حوادث الخطّ (ق٦): قيدٌ أو فكّ ربطٍ نهائيّ يُسجَّل فيعيد عدّاد «أيّام بلا حادثة»
+  if (h.restriction?.kind || (!h.linked && /logout|unpaired|banned|tos/i.test(h.disconnectReason || ''))) {
+    import('./stages.js').then(m => m.recordIncident(l.id, h.restriction?.kind || h.disconnectReason || 'unlinked')).catch(() => {});
+  }
 }
 
-async function applyStatus(status: string, extra: { phone?: string | null; pushName?: string | null } = {}): Promise<void> {
+async function applyStatus(l: WaLine, status: string, extra: { phone?: string | null; pushName?: string | null } = {}): Promise<void> {
+  const state = rt(l).state;
   state.status = status || state.status;
   if (extra.phone !== undefined) state.phone = extra.phone;
   if (extra.pushName !== undefined) state.pushName = extra.pushName;
@@ -121,45 +177,50 @@ async function applyStatus(status: string, extra: { phone?: string | null; pushN
   if (state.linked && !state.linkedAt) state.linkedAt = new Date().toISOString();
 }
 
-/** حدثٌ وصل من البوّابة (أيّ نوع) — دليل حياة */
-export function noteWebEvent(event: string): void {
+/** حدثٌ وصل من بوّابة الخطّ (أيّ نوع) — دليل حياة */
+export function noteWebEvent(event: string, lineId?: number | null): void {
+  const l = lineOf(lineId); if (!l) return;
+  const state = rt(l).state;
   state.lastEventAt = new Date().toISOString();
   state.lastEvent = event;
 }
 
-export async function onSessionEvent(event: string, d: any): Promise<void> {
+export async function onSessionEvent(event: string, d: any, lineId?: number | null): Promise<void> {
+  const l = lineOf(lineId); if (!l) return;
+  const r = rt(l), state = r.state;
+  const gw = clientFor(l);
   switch (event) {
     case 'session.status':
-      await applyStatus(String(d.status || ''));
-      if (String(d.status).toLowerCase() === 'ready') void tick(true);
+      await applyStatus(l, String(d.status || ''));
+      if (String(d.status).toLowerCase() === 'ready') void tick(l, true);
       break;
     case 'session.authenticated':
-      await applyStatus('ready', { phone: String(d.phone || '').replace(/\D/g, '') || state.phone, pushName: d.pushName ?? state.pushName });
-      // 🔢 رقمٌ غير رقم الخطّ المسجَّل ⟵ حقبةٌ جديدة: محادثات الرقم السابق تصير باردة (2026-12-11)
-      await import('./line-roster.js').then(m => m.ensureLineEpoch(state.phone)).catch(() => {});
-      pollRetryAt = 0;   // بوّابةٌ أُعيد تشغيلها قد تكون صارت تعرف الأصوات — نسأل من جديد
-      void ensureWebhook();
-      void tick(true);
+      await applyStatus(l, 'ready', { phone: String(d.phone || '').replace(/\D/g, '') || state.phone, pushName: d.pushName ?? state.pushName });
+      // 🔢 سجلّ جهات الخطّ وحقبته للخطّ الأوّل وحده (الخطوط الجديدة بلا تاريخٍ قبلنا: دفؤها من wa_conv_lines)
+      if (isHomeLine(l)) await import('./line-roster.js').then(m => m.ensureLineEpoch(state.phone)).catch(() => {});
+      r.pollRetryAt = 0;   // بوّابةٌ أُعيد تشغيلها قد تكون صارت تعرف الأصوات — نسأل من جديد
+      void ensureWebhook(l.id);
+      void tick(l, true);
       // 📇 مزامنة سجلّ جهات الخطّ — إن لم تجرِ خلال ٢٤ ساعة فقط: المصادقة تتكرّر مع كلّ إعادة تشغيلٍ للبوّابة،
       //    وكانت كلّ مرّةٍ تقرأ ٢٠٠٠ محادثة وتسأل واتساب عن أرقامها دفعةً واحدة. المعروف مسبقاً لا يُسأل عنه.
-      setTimeout(() => { import('./line-roster.js').then(m => m.syncLineContactsIfStale()).catch(() => {}); }, 20_000 + Math.random() * 40_000);
+      if (isHomeLine(l)) setTimeout(() => { import('./line-roster.js').then(m => m.syncLineContactsIfStale()).catch(() => {}); }, 20_000 + Math.random() * 40_000);
       break;
     case 'session.disconnected': {
       state.disconnectReason = String(d.reason || '');
-      await applyStatus('disconnected');
+      await applyStatus(l, 'disconnected');
       const terminal = /logout|unpaired|conflict|banned|tos/i.test(state.disconnectReason);
       if (terminal) {
-        if (!channelSuspendedReason('web')) suspendSending(`${UNLINKED_PREFIX}: ${state.disconnectReason}`, 'web');
+        if (!channelSuspendedReason('web', l.id)) suspendSending(`${UNLINKED_PREFIX}: ${state.disconnectReason}`, 'web', l.id);
         // فكُّ ربطٍ نهائيّ ⟵ الجهاز التالي جديدٌ عند واتساب: يُصفَّر التسخين ليبدأ من أدنى سقف
         state.linkedAt = null;
       }
       // 🛑 واتساب فكّ الربط بنفسه (خروج/حظر) ⟵ نوقف الجلسة في البوّابة بدل إعادة الاتّصال وتوليد رموز ربطٍ بلا نهاية.
-      //    الربط من جديد قرارٌ بشريّ: زرّ «ربط الجلسة» يشغّلها (POST /channels/web/pair). «conflict» ليس فكّ ربط — لا يُوقف.
+      //    الربط من جديد قرارٌ بشريّ: زرّ «ربط الجلسة» يشغّلها. «conflict» ليس فكّ ربط — لا يُوقف.
       if (/logout|unpaired|banned|tos/i.test(state.disconnectReason)) {
-        console.warn(`🛑 WA web: ${state.disconnectReason} — stopping the gateway session until a manual re-link`);
+        console.warn(`🛑 WA web[${l.code}]: ${state.disconnectReason} — stopping the gateway session until a manual re-link`);
         void gw.stop().catch(() => {});
       }
-      setWebReady(false);
+      setWebReady(false, l.id);
       break;
     }
     case 'session.restriction':
@@ -168,30 +229,42 @@ export async function onSessionEvent(event: string, d: any): Promise<void> {
       } else {
         state.restriction = { kind: String(d.kind || ''), code: d.code, expiresAt: d.expiresAt || null };
         if (state.restriction.kind === 'tos_block' || state.restriction.kind === 'proxy_block') {
-          suspendSending(`قيد واتساب على رقم الأعمال (${state.restriction.kind}${d.code ? ` ${d.code}` : ''})`, 'web');
+          suspendSending(`قيد واتساب على ${webLinesOrLegacy().length > 1 ? `رقم ${l.persona.name}` : 'رقم الأعمال'} (${state.restriction.kind}${d.code ? ` ${d.code}` : ''})`, 'web', l.id);
         }
       }
       break;
     case 'session.reconnect_loop':
-      state.ready = false; setWebReady(false);
+      state.ready = false; setWebReady(false, l.id);
       break;
   }
   state.checkedAt = new Date().toISOString();
-  await persist(); emit(); await notifyOnChange();
+  await persist(l); emit(l); await notifyOnChange(l);
+}
+
+/** رابط ويبهوك الخطّ: الأوّل على الرابط كما كان، وغيره بـ?line=<code> */
+export function webhookUrlFor(l: WaLine): string {
+  const base = env.OPENWA_WEBHOOK_URL;
+  if (!base || isHomeLine(l) || l.code === 'don') return base;
+  return `${base}${base.includes('?') ? '&' : '?'}line=${encodeURIComponent(l.code)}`;
 }
 
 // ── الويبهوك: يُسجَّل بالرابط (upsert) — آمن للتكرار ────
-export async function ensureWebhook(): Promise<void> {
-  if (!webConfigured() || !env.OPENWA_WEBHOOK_SECRET) return;
+export async function ensureWebhook(lineId?: number | null): Promise<void> {
+  const l = lineOf(lineId); if (!l) return;
+  const r = rt(l), state = r.state;
+  const secret = webhookSecretOf(l);
+  const url = webhookUrlFor(l);
+  if (!webConfigured(l.id) || !secret || !url) return;
+  const gw = clientFor(l);
   try {
     const list = await gw.listWebhooks();
     // الإنشاء لا يقبل `active` (whitelist صارم ⟵ 400)؛ التحديث يقبله
     // 📊 نطلب أصوات الاستفتاء أيضاً. بوّابةٌ لا تعرف الحدث ترفض الطلب كلّه (400)، فنعيده بدونه
     //    ونبقى على القوائم المرقّمة — لا استفتاء بلا أصواتٍ ترجع (خطّة التوحيد م١ج).
-    const hit = list.find((w: any) => w?.url === env.OPENWA_WEBHOOK_URL);
-    const withPoll = !(Date.now() < pollRetryAt);
+    const hit = list.find((w: any) => w?.url === url);
+    const withPoll = !(Date.now() < r.pollRetryAt);
     const send = async (events: string[]) => {
-      const body = { url: env.OPENWA_WEBHOOK_URL, events, secret: env.OPENWA_WEBHOOK_SECRET, retryCount: 5 };
+      const body = { url, events, secret, retryCount: 5 };
       if (!hit) return gw.createWebhook(body);
       const same = Array.isArray(hit.events) && events.every(e => hit.events.includes(e)) && hit.active !== false && (hit.retryCount ?? 5) === 5;
       if (!same) return gw.updateWebhook(String(hit.id), { ...body, active: true });
@@ -200,86 +273,113 @@ export async function ensureWebhook(): Promise<void> {
       try { await send([...WEBHOOK_EVENTS, POLL_EVENT]); state.pollVotes = true; }
       catch (e: any) {
         if (Number(e?.status) !== 400) throw e;
-        console.warn('⚠️ WA web: البوّابة لا تعرف poll.vote — الخيارات تبقى أرقاماً:', e?.message);
-        state.pollVotes = false; pollRetryAt = Date.now() + 3600e3;
+        console.warn(`⚠️ WA web[${l.code}]: البوّابة لا تعرف poll.vote — الخيارات تبقى أرقاماً:`, e?.message);
+        state.pollVotes = false; r.pollRetryAt = Date.now() + 3600e3;
         await send(WEBHOOK_EVENTS);
       }
     } else { state.pollVotes = false; await send(WEBHOOK_EVENTS); }
     state.webhook = { ok: true, at: new Date().toISOString() };
   } catch (e: any) {
     state.webhook = { ok: false, error: String(e?.message || e), at: new Date().toISOString() };
-    console.warn('⚠️ WA web ensureWebhook:', e?.message);
+    console.warn(`⚠️ WA web[${l.code}] ensureWebhook:`, e?.message);
   }
 }
 
 // ── الحارس: حالة الجلسة كلّ دقيقتين، والفحص الحقيقيّ كلّ ٨–١٣ دقيقة ────────
-async function tick(forceProbe = false): Promise<void> {
-  if (!webConfigured()) return;
+async function tick(l: WaLine, forceProbe = false): Promise<void> {
+  if (!webConfigured(l.id)) return;
+  const r = rt(l), state = r.state;
+  const gw = clientFor(l);
   try {
     const s = await gw.session();
-    await applyStatus(String(s?.status || ''), {
+    await applyStatus(l, String(s?.status || ''), {
       phone: String(s?.phone || '').replace(/\D/g, '') || null,
       pushName: s?.pushName ?? null,
     });
     if (s?.restriction) state.restriction = { kind: String(s.restriction.kind || ''), code: s.restriction.code, expiresAt: s.restriction.expiresAt || null };
-  } catch (e: any) {
+  } catch {
     state.status = 'unreachable';
     state.linked = false;
   }
 
   if (state.linked && state.phone) {
-    if (forceProbe || Date.now() >= nextProbeAt) {
+    if (forceProbe || Date.now() >= r.nextProbeAt) {
       const ok = await gw.probe(state.phone);
       state.lastProbeAt = new Date().toISOString();
       state.lastProbeOk = ok;
       state.probeFailStreak = ok ? 0 : state.probeFailStreak + 1;
-      nextProbeAt = Date.now() + (ok ? jitter(8, 13) : jitter(2, 4));
+      r.nextProbeAt = Date.now() + (ok ? jitter(8, 13) : jitter(2, 4));
     }
   } else {
     state.probeFailStreak = 0;
-    nextProbeAt = 0;
+    r.nextProbeAt = 0;
   }
   state.ready = state.linked && state.lastProbeOk !== false;
-  setWebReady(state.ready);
+  setWebReady(state.ready, l.id);
 
   // رفع قفل «غير مربوط» تلقائيّاً متى عادت الجلسة سليمة — لا يُمسّ قفل القيود
-  const lock = channelSuspendedReason('web');
-  if (state.ready && lock && lock.startsWith(UNLINKED_PREFIX)) await resumeSending('web');
+  const lock = channelSuspendedReason('web', l.id);
+  if (state.ready && lock && lock.startsWith(UNLINKED_PREFIX)) await resumeSending('web', l.id);
 
   // جلسة «جاهزة» لا تستجيب مرّتين متتاليتين (الثانية بعد ٢–٤ دقائق) ⟵ إعادة تشغيل (مرّة كلّ ٣٠ دقيقة على الأكثر)
-  if (state.probeFailStreak >= 2 && Date.now() - lastRestartAt > 30 * 60e3) {
-    lastRestartAt = Date.now();
-    console.warn('🔁 WA web session wedged — restarting');
+  if (state.probeFailStreak >= 2 && Date.now() - r.lastRestartAt > 30 * 60e3) {
+    r.lastRestartAt = Date.now();
+    console.warn(`🔁 WA web[${l.code}] session wedged — restarting`);
     void gw.restart().catch(() => {});
   }
   state.checkedAt = new Date().toISOString();
-  await persist(); emit(); await notifyOnChange();
+  await persist(l); emit(l); await notifyOnChange(l);
 }
 
-export async function checkWebNow(): Promise<WebHealth> {
-  await tick(true);
-  return getWebHealth();
+export async function checkWebNow(lineId?: number | null): Promise<WebHealth> {
+  const l = lineOf(lineId);
+  if (l) await tick(l, true);
+  return getWebHealth(l?.id);
 }
 
-export async function startWebHealth(): Promise<void> {
-  if (timer || !webConfigured()) return;
+/** يبدأ مراقبة خطٍّ (مرّةً واحدة): يستعيد يوم ربطه، ويسجّل ويبهوكه، ويفحصه */
+async function startLine(l: WaLine): Promise<void> {
+  const r = rt(l);
+  if (r.started || !webConfigured(l.id)) return;
+  r.started = true;
   // يوم الربط يُستعاد من آخر حالةٍ محفوظة فلا يُصفَّر التسخين عند كلّ نشر
   try {
     const db = getDB();
     if (db) {
-      const r: any = await db.execute(sql`SELECT value->>'linkedAt' AS at FROM wa_runtime_flags WHERE key = 'web_session' LIMIT 1`);
-      const at = (r?.rows ?? r ?? [])[0]?.at;
-      if (at) state.linkedAt = String(at);
+      const q: any = await db.execute(sql`SELECT value->>'linkedAt' AS at FROM wa_runtime_flags WHERE key = ${`web_session${flagSuffix(l)}`} LIMIT 1`);
+      const at = (q?.rows ?? q ?? [])[0]?.at;
+      if (at) r.state.linkedAt = String(at);
     }
   } catch { /* الجدول قد لا يكون جاهزاً */ }
-  setWebLinkedAt(state.linkedAt);
-  await ensureWebhook();
-  await tick(true).catch(() => {});
+  setWebLinkedAt(r.state.linkedAt, l.id);
+  await ensureWebhook(l.id);
+  await tick(l, true).catch(() => {});
+  console.log(`📱 WA web[${l.code}] session monitor started (${r.state.status}${r.state.phone ? ` · ${r.state.phone}` : ''})`);
+}
+
+export async function startWebHealth(): Promise<void> {
+  if (timer || !webConfigured()) return;
+  for (const l of webLinesOrLegacy()) await startLine(l).catch(() => {});
   timer = setInterval(() => {
-    void tick().catch(() => {});
-    // 📊 أصواتٌ لم تُقبل بعد ⟵ نعيد السؤال بعد مهلة الساعة (بوّابةٌ رُقّيت دون حدث مصادقة)
-    if (!state.webhook?.ok || (!state.pollVotes && Date.now() >= pollRetryAt)) void ensureWebhook();
+    // خطٌّ أُضيف من الإدارة يبدأ هنا بلا إعادة تشغيل
+    for (const l of webLinesOrLegacy()) {
+      const r = rt(l);
+      if (!r.started) { void startLine(l).catch(() => {}); continue; }
+      void tick(l).catch(() => {});
+      // 📊 أصواتٌ لم تُقبل بعد ⟵ نعيد السؤال بعد مهلة الساعة (بوّابةٌ رُقّيت دون حدث مصادقة)
+      if (!r.state.webhook?.ok || (!r.state.pollVotes && Date.now() >= r.pollRetryAt)) void ensureWebhook(l.id);
+    }
   }, 2 * 60e3);
   timer.unref?.();
-  console.log(`📱 WA web session monitor started (${state.status}${state.phone ? ` · ${state.phone}` : ''})`);
+}
+
+/** الخطّ الذي يتكلّم برقمٍ ما (رقم الهاتف من حالة الجلسة) — لمعرفة صدى رسائلنا بين الخطوط */
+export function lineIdByPhone(phoneDigits: string): number | null {
+  const p = String(phoneDigits || '').replace(/\D/g, '');
+  if (!p) return null;
+  for (const l of webLinesOrLegacy()) {
+    const s = rt(l).state;
+    if ((s.phone && s.phone === p) || (l.phone && l.phone === p)) return l.id;
+  }
+  return null;
 }

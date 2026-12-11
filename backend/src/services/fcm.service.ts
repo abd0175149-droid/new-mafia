@@ -252,7 +252,7 @@ export async function sendPushToPlayer(
   data: Record<string, any> = {},
 ) {
   const db = getDB();
-  if (!db) return;
+  if (!db) return { id: null, delivered: false };
   // ✂️ نفسُ حدود sendPushToPlayers: الصندوق كاملاً، والجهاز مقصوصاً
   title = clip(title, DB_TITLE_MAX);
   const pushTitle = clip(title, PUSH_TITLE_MAX);
@@ -273,7 +273,7 @@ export async function sendPushToPlayer(
     .from(playerFcmTokens)
     .where(and(eq(playerFcmTokens.playerId, playerId), eq(playerFcmTokens.isActive, true)));
 
-  if (tokens.length === 0) return;
+  if (tokens.length === 0) return { id: insertedNotif?.id ?? null, delivered: false };
 
   const { fcmTokens, webpushSubs } = splitTokens(tokens);
   let isDelivered = false;
@@ -320,6 +320,8 @@ export async function sendPushToPlayer(
       .where(eq(playerNotifications.id, insertedNotif.id));
     console.log(`✅ Push notification #${insertedNotif.id} status updated to isPushSent=true`);
   }
+  // 👨‍👩‍👦 بديل واتساب (العيلة) يحتاج أن يعرف: هل وصل، وأيّ إشعارٍ هو (متابعة الإشعارات ق٩)
+  return { id: insertedNotif?.id ?? null, delivered: isDelivered };
 }
 
 // ── إرسال Push لمجموعة لاعبين ────────────────────────

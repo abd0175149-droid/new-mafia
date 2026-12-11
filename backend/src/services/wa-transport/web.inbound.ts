@@ -7,6 +7,8 @@
 //   ٣) الترجمة إلى حمولة ميتا (text/image/audio/location/…) بمعرّف وسيطٍ داخليّ owa-…
 //   ٤) ingestInbound — فيمرّ بما يمرّ به وارد ميتا حرفيّاً: الإشعار، الأزرار، المتابعة، البوت
 // ويُعالج أيضاً: ما يُكتب من هاتف الرقم (message.sent)، والحالات (ack)، والتفاعلات، وأحداث الجلسة.
+// 👨‍👩‍👦 2026-12-11: كلّ رقم أعمالٍ ببوّابته، وويبهوكه يحمل ?line=<code> (الدون بلا لاحقة كما كان). يُعرف الخطّ
+//    من اللاحقة أو من sessionId، ويُتحقّق التوقيع بسرّ ذلك الخطّ، ويُوسم كلّ وارد بخطّه (wa_messages.line_id).
 
 import crypto from 'crypto';
 import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
@@ -15,12 +17,26 @@ import { env } from '../../config/env.js';
 import { waConversations, waMessages } from '../../schemas/admin.schema.js';
 import { normalizeAnyPhone } from '../../utils/phone.util.js';
 import { transportSettings } from './settings.js';
-import * as gw from './openwa.client.js';
+import { clientFor, lineByCode, lineBySession, resolveWebLine, webhookSecretOf, webLinesOrLegacy, LEGACY_LINE_ID, type WaLine } from './lines.js';
+
+/** الخطّ الأوّل حين لا يُعرف غيره (الاختبارات، ويبهوك الدون القديم) */
+const homeLine = (): WaLine | null => resolveWebLine(null);
+const gwOf = (l?: WaLine | null) => clientFor(l || homeLine()!);
 
 // ── التوقيع ───────────────────────────────────────────
-export function verifyOpenWaSignature(raw: Buffer | undefined, header: string | string[] | undefined): boolean {
-  if (!env.OPENWA_WEBHOOK_SECRET || !raw || typeof header !== 'string') return false;
-  const expected = 'sha256=' + crypto.createHmac('sha256', env.OPENWA_WEBHOOK_SECRET).update(raw).digest('hex');
+/** الخطّ الذي يخاطبنا هذا الويبهوك باسمه: ?line=<code>، وإلّا الأوّل. null = رمزٌ لا نعرفه */
+export function lineForHook(code?: string | null): WaLine | null {
+  const c = String(code || '').trim();
+  if (!c) return homeLine();
+  const l = lineByCode(c);
+  return l && l.kind === 'web' && !l.retired ? l : null;
+}
+/** التوقيع بسرّ الخطّ (الدون: OPENWA_WEBHOOK_SECRET كما كان) */
+export function verifyOpenWaSignature(raw: Buffer | undefined, header: string | string[] | undefined, lineCode?: string | null): boolean {
+  const l = lineForHook(lineCode);
+  const secret = l ? webhookSecretOf(l) : '';
+  if (!secret || !raw || typeof header !== 'string') return false;
+  const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(raw).digest('hex');
   const a = Buffer.from(header), b = Buffer.from(expected);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
@@ -71,7 +87,7 @@ async function rememberIdentity(lid: string, phone: string | null, source: strin
  * من أيّ رقمٍ هذه المحادثة؟ senderPhone يأتي من خوادم واتساب نفسها (RESOLVE_LID_TO_PHONE) فهو موثوق.
  * ما لم يُحلّ يبقى «lid:<digits>» بلا توثيق — لا أداة أدمن ولا كتابة على حساب منه.
  */
-export async function resolveIdentity(chatId: string, senderPhone?: string | null): Promise<WebIdentity | null> {
+export async function resolveIdentity(chatId: string, senderPhone?: string | null, line?: WaLine | null): Promise<WebIdentity | null> {
   const kind = jidKind(chatId);
   if (kind === 'user') {
     const d = jidUser(chatId);
@@ -82,7 +98,7 @@ export async function resolveIdentity(chatId: string, senderPhone?: string | nul
   let phone = String(senderPhone || '').replace(/\D/g, '') || null;
   let source = phone ? 'webhook' : '';
   if (!phone) { phone = await lookupIdentity(lid); if (phone) source = 'table'; }
-  if (!phone) { phone = await gw.resolvePhone(lid); if (phone) source = 'gateway'; }
+  if (!phone) { phone = await gwOf(line).resolvePhone(lid); if (phone) source = 'gateway'; }
   await rememberIdentity(lid, phone, source);
   if (phone) {
     await mergeLidConversation(lid, phone).catch(e => console.warn('⚠️ WA lid merge:', e?.message));
@@ -119,14 +135,14 @@ async function mergeLidConversation(lid: string, phoneDigits: string): Promise<v
 // ── الوسائط ───────────────────────────────────────────
 const mediaIdOf = (msgId: string) => 'owa-' + crypto.createHash('sha256').update(String(msgId)).digest('hex').slice(0, 20);
 
-async function storeMedia(d: any, chatId: string): Promise<{ id: string; mime: string } | null> {
+async function storeMedia(d: any, chatId: string, line?: WaLine | null): Promise<{ id: string; mime: string } | null> {
   if (!d?.media && !d?.hasMedia) return null;
   try {
     let buf: Buffer | null = null;
     let mime = String(d.media?.mimetype || '').split(';')[0].trim();
     if (d.media?.data && !d.media?.omitted) buf = Buffer.from(String(d.media.data), 'base64');
     else {
-      const r = await gw.media(chatId, d.id);
+      const r = await gwOf(line).media(chatId, d.id);
       buf = r.buf; mime = mime || r.mime.split(';')[0].trim();
     }
     if (!buf?.length) return null;
@@ -174,20 +190,20 @@ export function toMetaMessage(d: any, fromKey: string, media: { id: string; mime
 }
 
 // ── الوارد من العميل ───────────────────────────────────
-async function onIncoming(d: any): Promise<string> {
+async function onIncoming(d: any, line: WaLine | null): Promise<string> {
   const chatId = d.chatId || d.from;
   const kind = jidKind(chatId);
   if (d.isGroup || d.isStatusBroadcast || !['user', 'lid'].includes(kind)) return 'ignored';
   if (SYSTEM_TYPES.has(String(d.type || '').toLowerCase())) return 'system-ignored';
-  if (d.fromMe) return onOutgoing(d);
+  if (d.fromMe) return onOutgoing(d, line);
   const db = getDB(); if (!db) return 'no-db';
   // منع التكرار قبل أيّ عمل (تنزيل الوسائط مكلف)
   const [dup] = await db.select({ id: waMessages.id }).from(waMessages).where(eq(waMessages.wamid, String(d.id))).limit(1);
   if (dup) return 'dup';
 
-  const who = await resolveIdentity(chatId, d.senderPhone);
+  const who = await resolveIdentity(chatId, d.senderPhone, line);
   if (!who) return 'no-identity';
-  const media = await storeMedia(d, chatId);
+  const media = await storeMedia(d, chatId, line);
   let msg = toMetaMessage(d, who.key, media);
   if (msg.type === 'text' && !String(msg.text.body).trim()) return 'empty';
 
@@ -205,10 +221,11 @@ async function onIncoming(d: any): Promise<string> {
     phoneVerified: who.verified,
     // الظلّ: الوضع cloud_only أو بوت الجلسة مطفأ — يُخزَّن ويُعرض ويُشعَر، ولا يردّ الدون
     suppressBot: s.mode === 'cloud_only' || !s.webBot,
+    lineId: line && line.id !== LEGACY_LINE_ID ? line.id : undefined,
   });
   await markFirstContact(who.key);
-  // 📇 السجلّ: راسلَنا ⟵ two_way (fire-and-forget)
-  import('./line-roster.js').then(m => m.noteInbound(who.key, who.chatId, pushName)).catch(() => {});
+  // 📇 سجلّ جهات الخطّ الأوّل: راسلَنا ⟵ two_way (fire-and-forget). الخطوط الأخرى دفؤها wa_conv_lines
+  if (!line || line.id === homeLine()?.id) import('./line-roster.js').then(m => m.noteInbound(who.key, who.chatId, pushName)).catch(() => {});
   return 'stored';
 }
 
@@ -221,7 +238,7 @@ async function markFirstContact(key: string): Promise<void> {
 }
 
 // ── الصادر من الرقم: صدى رسائلنا، أو ما كتبه موظّفٌ على الهاتف ──
-async function onOutgoing(d: any): Promise<string> {
+async function onOutgoing(d: any, line: WaLine | null): Promise<string> {
   const chatId = d.chatId || d.to;
   const kind = jidKind(chatId);
   if (d.isGroup || d.isStatusBroadcast || !['user', 'lid'].includes(kind)) return 'ignored';
@@ -235,10 +252,11 @@ async function onOutgoing(d: any): Promise<string> {
     const [own] = await db.select({ id: waMessages.id }).from(waMessages).where(eq(waMessages.wamid, wamid)).limit(1);
     if (own) return 'own';
   }
-  const who = await resolveIdentity(chatId, null);
+  const who = await resolveIdentity(chatId, null, line);
   if (!who) return 'no-identity';
   const norm = who.key.startsWith('lid:') ? { local: who.key } : normalizeAnyPhone(who.key);
   if (!norm) return 'bad-phone';
+  const lineId = line && line.id !== LEGACY_LINE_ID ? line.id : null;
   const [conv] = await db.select().from(waConversations).where(eq(waConversations.phone, norm.local)).limit(1);
 
   // صدىً لم يُكتب معرّفه بعد: صفٌّ صادرٌ حديث بلا معرّف بالنصّ نفسه
@@ -271,7 +289,7 @@ async function onOutgoing(d: any): Promise<string> {
   const { getOrCreateConversation, emitInbox, BOT_PAUSE_AFTER_HUMAN_MS } = await import('../whatsapp-inbox.service.js');
   const c: any = conv || await getOrCreateConversation(who.key, '', { channel: 'web', webChatId: who.chatId, phoneVerified: who.verified });
   if (!c) return 'no-conv';
-  const media = await storeMedia(d, chatId);
+  const media = await storeMedia(d, chatId, line);
   const meta = toMetaMessage(d, who.key, media);
   // ما لا نعرف عرضه لا يُعكس ردّاً بشريّاً: لا يوقف البوت ولا يصفّر غير المقروء على حدثٍ ليس رسالة
   if (meta.type === 'unsupported') return 'unsupported-ignored';
@@ -280,7 +298,8 @@ async function onOutgoing(d: any): Promise<string> {
   const [saved] = await db.insert(waMessages).values({
     conversationId: c.id, wamid: wamid || null, channel: 'web', direction: 'out', source: 'staff',
     msgType: meta.type === 'contacts' ? 'contacts' : meta.type, body: preview,
-    payload: { ...meta, by: 'الهاتف', fromPhone: true }, status: 'sent',
+    payload: { ...meta, by: line && webLinesOrLegacy().length > 1 ? `هاتف ${line.persona.name}` : 'الهاتف', fromPhone: true }, status: 'sent',
+    lineId, kind: 'staff',
   } as any).onConflictDoNothing({ target: waMessages.wamid }).returning();
   if (!saved) return 'dup';
   let pauseMs = BOT_PAUSE_AFTER_HUMAN_MS;
@@ -349,15 +368,15 @@ export async function flushPendingAcks(wamid: string): Promise<void> {
 // ── 📊 أصوات الاستفتاء (خطّة التوحيد م١ج) ──────────────
 // الحدث من رقعة البوّابة: { pollMessageId, chatId, voter, selectedOptions:[نصّ الخيار], at }
 // ومن OpenWA الرسميّ ٠٫٢٦ فأحدث بأسماء قد تختلف — نقبل الشكلين.
-async function onPollVote(d: any): Promise<string> {
+async function onPollVote(d: any, line: WaLine | null): Promise<string> {
   const pollId = String(d.pollMessageId || d.messageId || d.pollId || d.parentMessageId || '');
   const chatId = String(d.chatId || d.from || d.voter || d.senderId || '');
   if (!pollId || !['user', 'lid'].includes(jidKind(chatId))) return 'ignored';
   const voter = String(d.voter || d.senderId || '');
-  if (voter && (await isOwnJid(voter))) return 'own';
+  if (voter && (await isOwnJid(voter, line))) return 'own';
   const raw = Array.isArray(d.selectedOptions) ? d.selectedOptions : Array.isArray(d.selected) ? d.selected : [];
   const selected = raw.map((o: any) => (typeof o === 'string' ? o : o?.name ?? o?.text ?? o?.localId ?? '')).map(String).filter(Boolean);
-  const who = await resolveIdentity(chatId, d.senderPhone);
+  const who = await resolveIdentity(chatId, d.senderPhone, line);
   if (!who) return 'no-identity';
   const { applyPollVote } = await import('./menu-emulation.js');
   const at = Number(d.at) || Date.now();
@@ -370,7 +389,8 @@ async function onPollVote(d: any): Promise<string> {
   if (out.status === 'apply') {
     const s = transportSettings();
     const { ingestInbound } = await import('../whatsapp-inbox.service.js');
-    await ingestInbound(out.msg, [], 'web', { webChatId: who.chatId, phoneVerified: who.verified, suppressBot: s.mode === 'cloud_only' || !s.webBot });
+    await ingestInbound(out.msg, [], 'web', { webChatId: who.chatId, phoneVerified: who.verified, suppressBot: s.mode === 'cloud_only' || !s.webBot,
+      lineId: line && line.id !== LEGACY_LINE_ID ? line.id : undefined });
     return 'vote';
   }
   // ردٌّ قصير واحد: تغيير الصوت بعد اعتماده، أو صوتٌ على خياراتٍ قديمة
@@ -384,35 +404,50 @@ async function onPollVote(d: any): Promise<string> {
 }
 
 // ── التفاعلات ─────────────────────────────────────────
-async function onReaction(d: any): Promise<string> {
+async function onReaction(d: any, line: WaLine | null): Promise<string> {
   const chatId = String(d.chatId || '');
   if (!['user', 'lid'].includes(jidKind(chatId))) return 'ignored';
   // تفاعلُنا نحن (من الهاتف) لا يُعرض كتفاعل عميل
   const sender = String(d.senderId || '');
-  if (sender && (await isOwnJid(sender))) return 'own';
-  const who = await resolveIdentity(chatId, null);
+  if (sender && (await isOwnJid(sender, line))) return 'own';
+  const who = await resolveIdentity(chatId, null, line);
   if (!who) return 'no-identity';
   const rid = 'owa-rx-' + crypto.createHash('sha256').update(`${d.messageId}|${d.senderId}|${d.reaction}|${Date.now()}`).digest('hex').slice(0, 24);
   const msg = { id: rid, from: who.key, timestamp: String(Math.floor(Date.now() / 1000)), type: 'reaction', reaction: { message_id: d.messageId, emoji: d.reaction || '' } };
   const { ingestInbound } = await import('../whatsapp-inbox.service.js');
-  await ingestInbound(msg, [], 'web', { webChatId: who.chatId, phoneVerified: who.verified, suppressBot: true });
+  await ingestInbound(msg, [], 'web', { webChatId: who.chatId, phoneVerified: who.verified, suppressBot: true,
+    lineId: line && line.id !== LEGACY_LINE_ID ? line.id : undefined });
   return 'reaction';
 }
 
-let ownJid: string | null = null;
-async function isOwnJid(jid: string): Promise<boolean> {
-  if (!ownJid) {
-    try { const s = await gw.session(); ownJid = String(s?.phone || '').replace(/\D/g, '') || null; } catch { return false; }
+const ownJids = new Map<number, string>();
+/** رقم الخطّ نفسه؟ (أيّ خطٍّ من العيلة — تفاعلٌ من هاتفٍ لنا ليس تفاعل عميل) */
+async function isOwnJid(jid: string, line: WaLine | null): Promise<boolean> {
+  const u = jidUser(jid);
+  if (!u) return false;
+  if (webLinesOrLegacy().some(l => l.phone && l.phone === u)) return true;
+  const l = line || homeLine();
+  if (!l) return false;
+  if (!ownJids.has(l.id)) {
+    try { const s = await clientFor(l).session(); const p = String(s?.phone || '').replace(/\D/g, ''); if (p) ownJids.set(l.id, p); } catch { return false; }
   }
-  return !!ownJid && jidUser(jid) === ownJid;
+  return ownJids.get(l.id) === u;
 }
 
 // ── المدخل ────────────────────────────────────────────
 export interface OpenWaEnvelope { event: string; timestamp?: string; sessionId?: string; idempotencyKey?: string; deliveryId?: string; data?: any }
 
-export async function handleOpenWaEvent(ev: OpenWaEnvelope): Promise<string> {
+export async function handleOpenWaEvent(ev: OpenWaEnvelope, lineCode?: string | null): Promise<string> {
   if (!ev || typeof ev !== 'object') return 'bad';
-  if (env.OPENWA_SESSION_ID && ev.sessionId && ev.sessionId !== env.OPENWA_SESSION_ID) return 'foreign-session';
+  // 👨‍👩‍👦 الخطّ: من لاحقة الويبهوك، أو من الجلسة. جلسةٌ لا تخصّ الخطّ المخاطِب ⟵ غريبة (التوقيع بسرّ خطٍّ لا يعطي غيره)
+  let line = lineForHook(lineCode);
+  if (!line) return 'unknown-line';
+  if (ev.sessionId) {
+    const bySession = lineBySession(ev.sessionId);
+    if (line.id === LEGACY_LINE_ID) { if (env.OPENWA_SESSION_ID && ev.sessionId !== env.OPENWA_SESSION_ID) return 'foreign-session'; }
+    else if (!bySession || bySession.id !== line.id) return 'foreign-session';
+    else line = bySession;
+  }
   // منع التكرار: المفتاح ثابت عبر محاولات البوّابة (التوقيع بلا طابع زمنيّ فلا حماية من الإعادة غير هذا)
   const key = ev.idempotencyKey || ev.deliveryId;
   if (key) {
@@ -423,15 +458,15 @@ export async function handleOpenWaEvent(ev: OpenWaEnvelope): Promise<string> {
   const d = ev.data || {};
   try {
     const { noteWebEvent } = await import('./web.health.js');
-    noteWebEvent(ev.event);
+    noteWebEvent(ev.event, line.id);
   } catch { /* الصحّة تكميليّة */ }
   switch (ev.event) {
-    case 'message.received': return onIncoming(d);
-    case 'message.sent': return onOutgoing(d);
+    case 'message.received': return onIncoming(d, line);
+    case 'message.sent': return onOutgoing(d, line);
     case 'message.ack': return onAck(d);
     case 'message.failed': return onAck({ ...d, status: 'failed' });
-    case 'message.reaction': return onReaction(d);
-    case 'poll.vote': return onPollVote(d);
+    case 'message.reaction': return onReaction(d, line);
+    case 'poll.vote': return onPollVote(d, line);
     case 'message.revoked': {
       const db = getDB(); if (!db) return 'no-db';
       const ids = [d.revokedId, d.messageId, d.id].filter(Boolean).map(String);
@@ -441,7 +476,7 @@ export async function handleOpenWaEvent(ev: OpenWaEnvelope): Promise<string> {
     default:
       if (String(ev.event).startsWith('session.')) {
         const { onSessionEvent } = await import('./web.health.js');
-        await onSessionEvent(ev.event, d);
+        await onSessionEvent(ev.event, d, line.id);
         return 'session';
       }
       return 'ignored';

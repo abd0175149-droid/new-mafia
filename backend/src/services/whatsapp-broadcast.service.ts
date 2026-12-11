@@ -89,8 +89,13 @@ export async function previewAudience(q: AudienceQuery) {
   //    من آخر وارده على ميتا ونافذته مغلقة يخرج عبر رقم الأعمال — فكان يمرّ بلا فلتر (٧٩٦ بدل من راسلَنا).
   //    الآن: الاستعلام يضيّق (نافذة ميتا مفتوحة أو يجتاز الفلتر)، والحكم النهائيّ بعد pickChannel أدناه.
   const lf = (q.lineFilter || transportSettings().lineDefault) as LineFilter;
-  const lineOk = lf === 'all' ? sql`TRUE` : lineFilterSql(sql`c.phone`, lf, lf === 'two_way' ? lineSinceSql(q.lineSince) : null);
-  const lineGate = lf === 'all' ? sql`TRUE` : sql`(COALESCE(c.cloud_last_inbound_at, c.last_inbound_at) > NOW() - INTERVAL '24 hours' OR ${lineOk})`;
+  // 👨‍👩‍👦 العيلة: الجمهور دافئٌ أصلاً (reachableSql: راسل خطّاً يخرج منه البثّ) — والفلتر «راسلَنا منذ…» على wa_conv_lines
+  const familyMode = transportSettings().mode === 'family';
+  const famSince = familyMode && lf === 'two_way' ? lineSinceSql(q.lineSince) : null;
+  const lineOk = familyMode
+    ? (famSince ? sql`EXISTS (SELECT 1 FROM wa_conv_lines wcl WHERE wcl.conversation_id = c.id AND wcl.last_inbound_at >= ${famSince})` : sql`TRUE`)
+    : lf === 'all' ? sql`TRUE` : lineFilterSql(sql`c.phone`, lf, lf === 'two_way' ? lineSinceSql(q.lineSince) : null);
+  const lineGate = familyMode ? lineOk : lf === 'all' ? sql`TRUE` : sql`(COALESCE(c.cloud_last_inbound_at, c.last_inbound_at) > NOW() - INTERVAL '24 hours' OR ${lineOk})`;
   const extra = f === 'players' ? sql`AND c.player_id IS NOT NULL`
     : f === 'visitors' ? sql`AND c.player_id IS NULL`
     // 🧪 موقع اختبار: حجزٌ هناك لا يُدخل صاحبه في «حجز قادم»
@@ -112,7 +117,9 @@ export async function previewAudience(q: AudienceQuery) {
          WHERE br.conversation_id = c.id AND br.broadcast_id = ANY(${exBLit}::int[]) AND (br.wa_message_id IS NULL OR COALESCE(bm.status, '') <> 'failed'))
        AND NOT EXISTS (SELECT 1 FROM wa_messages m JOIN wa_broadcasts b ON b.id = ANY(${exBLit}::int[]) WHERE m.conversation_id = c.id AND m.source = 'broadcast' AND COALESCE(m.status, '') <> 'failed' AND m.created_at >= b.created_at AND m.created_at <= COALESCE(b.finished_at, NOW()) + INTERVAL '1 minute')` : sql``;
   const r: any = await db.execute(sql`
-    SELECT c.id, c.phone, c.wa_phone, c.channel, c.channel_pin, c.cloud_last_inbound_at, c.web_chat_id,
+    SELECT c.id, c.phone, c.wa_phone, c.channel, c.channel_pin, c.cloud_last_inbound_at, c.web_chat_id, c.primary_line_id, c.last_line_id, c.web_last_inbound_at,
+           ${familyMode ? sql`(SELECT COALESCE(json_agg(json_build_object('lineId', wcl.line_id, 'firstInboundAt', wcl.first_inbound_at, 'lastInboundAt', wcl.last_inbound_at)), '[]'::json)
+              FROM wa_conv_lines wcl WHERE wcl.conversation_id = c.id AND wcl.first_inbound_at IS NOT NULL)` : sql`NULL`} AS conv_lines,
            c.display_name, c.player_id, c.last_inbound_at, p.name AS player_name, p.rank_tier,
            ${lineOk} AS line_ok
       FROM wa_conversations c LEFT JOIN players p ON p.id = c.player_id
@@ -127,13 +134,16 @@ export async function previewAudience(q: AudienceQuery) {
   const ex = new Set((q.excludeIds || []).map(Number));
   // 🔀 القناة التي سيخرج منها كلٌّ — ميتا لمن نافذته عندها مفتوحة، ورقم الأعمال لغيره (بحسب الوضع)
   const rows = rowsOf(r).filter((x: any) => !ex.has(Number(x.id))).map((x: any) => {
-    const via = pickChannel({
+    const pk = pickChannel({
       id: Number(x.id), phone: x.phone, waPhone: x.wa_phone, channel: x.channel, channelPin: x.channel_pin,
       cloudLastInboundAt: x.cloud_last_inbound_at, lastInboundAt: x.last_inbound_at, webChatId: x.web_chat_id,
-    }, 'bulk').channel;
+      primaryLineId: x.primary_line_id, lastLineId: x.last_line_id, webLastInboundAt: x.web_last_inbound_at,
+      lines: Array.isArray(x.conv_lines) ? x.conv_lines : undefined,
+    }, 'bulk');
+    const via = pk.channel;
     return {
       id: Number(x.id), phone: x.phone, name: x.player_name || x.display_name || x.phone, isPlayer: !!x.player_id,
-      rank: x.rank_tier ? (RANK_AR[x.rank_tier] || '') : '', via, lineOk: x.line_ok === true,
+      rank: x.rank_tier ? (RANK_AR[x.rank_tier] || '') : '', via, viaLine: pk.lineId ?? null, lineOk: x.line_ok === true,
       windowClosesAt: via === 'cloud' && x.cloud_last_inbound_at ? new Date(new Date(x.cloud_last_inbound_at).getTime() + 24 * 3600e3).toISOString() : null,
     };
   })
@@ -190,7 +200,10 @@ export async function broadcastTestRecipients(): Promise<Array<{ staff: string; 
 
 /** 🛡️ البثّ يخرج من رقم الأعمال وحده في الوضع النهائيّ — والجماعيّ منه موقوف لحماية الرقم (قرار المالك 2026-12-05) */
 function bulkGuardReason(): string | null {
-  return transportSettings().mode === 'web_final' ? webLaneBlockedReason('bulk') : null;
+  const s = transportSettings();
+  // 👨‍👩‍👦 العيلة: المنع العامّ وحده (webBulk) — مراحل كلّ خطّ يحكم بها الموجِّه لكلّ مستلم
+  if (s.mode === 'family') return s.guard.webBulk ? null : webLaneBlockedReason('bulk');
+  return s.mode === 'web_final' ? webLaneBlockedReason('bulk') : null;
 }
 
 export async function testBroadcast(input: ContentInput & { createdBy: string }): Promise<{ ok: boolean; error?: string; key?: string; at?: number; sentTo?: Array<{ name: string; phone: string; ok: boolean; error?: string }> }> {

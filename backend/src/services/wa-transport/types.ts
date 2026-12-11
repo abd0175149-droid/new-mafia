@@ -21,9 +21,11 @@ export const CHANNELS: Channel[] = ['cloud', 'web'];
  */
 export type Lane = 'reply' | 'timely' | 'bulk' | 'invoice';
 
-/** أوضاع التشغيل — تُبدَّل من «الإدارة ← القنوات» بلا نشر */
-export type TransportMode = 'cloud_only' | 'dual' | 'web_primary' | 'web_final';
-export const TRANSPORT_MODES: TransportMode[] = ['cloud_only', 'dual', 'web_primary', 'web_final'];
+/** أوضاع التشغيل — تُبدَّل من «الإدارة ← القنوات» بلا نشر.
+ *  family (العيلة 2026-12-11): كلّ رقمٍ فرد، ولا رقم يبدأ محادثةً مع من لم يراسله — إلّا فترة الانتقال
+ *  والبارد المحدود. الترتيب: نافذة ميتا (لا للبثّ) ⟵ الأساسيّ ⟵ خطٌّ آخر راسله ⟵ الإشعار ⟵ البارد المحدود ⟵ الموظّف. */
+export type TransportMode = 'cloud_only' | 'dual' | 'web_primary' | 'web_final' | 'family';
+export const TRANSPORT_MODES: TransportMode[] = ['cloud_only', 'dual', 'web_primary', 'web_final', 'family'];
 
 export interface TransportSettings {
   mode: TransportMode;
@@ -65,6 +67,20 @@ export interface TransportSettings {
    *  serviceFrom/To — ساعات غير الردود (المقيّد بوقت والفواتير). ما يأتي بعدها ينتظر الصباح؛ تعبر منتصف الليل (٠٩:٠٠–٠٠:١٥).
    *  replyOnlyDays  — بعد كلّ ربطٍ جديد: أيّامٌ لا يخرج فيها من الرقم إلّا الردود (رمز تأكيد الرقم مستثنى). */
   guard: { webBulk: boolean; serviceFrom: string; serviceTo: string; replyOnlyDays: number };
+  /** 👨‍👩‍👦 العيلة (الأرقام المتعدّدة — context/WA_MULTI_LINE_PLAN.md):
+   *  transition     — فترة الانتقال: رسائل الخدمة (المقيّد بوقت والفواتير) تخرج من الرقم الأساسيّ ولو لم يراسله
+   *                   اللاعب، كما اليوم. auto = تنتهي وحدها حين يبلغ الدفء transitionPct٪ ممّن حجزوا خلال ٣٠ يوماً.
+   *  transitionEndedAt — متى انتهت (auto). يُمسح بإعادتها on/auto من الإعدادات.
+   *  push           — حين لا رقم يصل اللاعب: إشعار التطبيق بدل الرسالة (للمقيّد بوقت والفواتير).
+   *  cold           — البارد المحدود (ق١٠): من رقمٍ ناضج بلا حادثةٍ منذ cleanDays يوماً، base يوميّاً يزيد ١ أسبوعيّاً
+   *                   حتّى max، ورسالةٌ واحدة للشخص كلّ perPersonDays يوماً، تأكيدٌ أو فاتورة فقط.
+   *  reward         — مكافأة «تعرّف على العيلة»: رقائق لمن راسل كلّ الأرقام (مرّة واحدة). */
+  family: {
+    transition: 'auto' | 'on' | 'off'; transitionPct: number; transitionEndedAt: string | null;
+    push: boolean;
+    cold: { enabled: boolean; base: number; max: number; perPersonDays: number; cleanDays: number };
+    reward: { enabled: boolean; chips: number };
+  };
 }
 
 /** فلتر القرب من خطّ الأعمال — مشترَكٌ عبر كلّ الصفحات */
@@ -88,6 +104,12 @@ export const DEFAULT_TRANSPORT_SETTINGS: TransportSettings = {
   lineDefault: 'all',   // يُبدَّل إلى warm من «القنوات» للفترة الحسّاسة
   menus: 'poll',
   guard: { webBulk: false, serviceFrom: '09:00', serviceTo: '00:15', replyOnlyDays: 3 },
+  family: {
+    transition: 'auto', transitionPct: 60, transitionEndedAt: null,
+    push: true,
+    cold: { enabled: true, base: 3, max: 8, perPersonDays: 30, cleanDays: 30 },
+    reward: { enabled: true, chips: 50 },
+  },
 };
 
 /** محتوى رسالة صادرة — نفس حقول SendMessageInput */
@@ -121,6 +143,18 @@ export interface ConvRoutingRow {
   webLastInboundAt?: Date | string | null;
   lastInboundAt?: Date | string | null;
   webChatId?: string | null;
+  /** 👨‍👩‍👦 خطّ آخر وارد (الردّ يخرج منه) والرقم الأساسيّ للاعب */
+  lastLineId?: number | null;
+  primaryLineId?: number | null;
+  /** الخطوط التي راسلها (wa_conv_lines) — يحمّلها sendMessage. غيابها = لا حكم دفء (السلوك القديم) */
+  lines?: ConvLineWarmth[];
+}
+
+/** «راسل هذا الرقم»: صفٌّ لكلّ خطّ أرسل له اللاعب ولو مرّة */
+export interface ConvLineWarmth {
+  lineId: number;
+  firstInboundAt?: Date | string | null;
+  lastInboundAt?: Date | string | null;
 }
 
 export interface PickResult {
@@ -130,6 +164,14 @@ export interface PickResult {
   reason?: string;
   /** اختيرت بديلاً عن القناة الأصليّة */
   failover?: boolean;
+  /** 👨‍👩‍👦 الخطّ: رقم الأعمال الذي يخرج منه (web)، أو صفّ ميتا (cloud) */
+  lineId?: number | null;
+  /** خرجت لمن لم يراسل هذا الخطّ: فترة الانتقال، أو البارد المحدود */
+  transition?: boolean;
+  cold?: boolean;
+  /** لا رقم يصل: يجوز إشعار التطبيق بدلها (sendMessage يقرّر)، ومعه خطّ البارد المحدود إن جاز */
+  push?: boolean;
+  coldLineId?: number | null;
 }
 
 /** أخطاء «تعذّر الوصول» التي يصنّفها المستدعون «تخطّى» لا «فشل» */

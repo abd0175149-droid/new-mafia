@@ -26,7 +26,8 @@ import {
 } from './wa-transport/locks.js';
 import { pickChannel, cloudWindowOpen, webConfigured, isWebReady, webLaneBlockedReason } from './wa-transport/router.js';
 import { transportSettings } from './wa-transport/settings.js';
-import type { Channel, Lane } from './wa-transport/types.js';
+import type { Channel, Lane, ConvLineWarmth, PickResult } from './wa-transport/types.js';
+import { cloudLine, resolveWebLine, lineById, LEGACY_LINE_ID } from './wa-transport/lines.js';
 export { isUnreachable } from './wa-transport/types.js';
 
 /** حدّ ميتا لتعليق الصورة (حرفاً) — يُتحقّق منه عند المعاينة وعند الإرسال */
@@ -197,7 +198,7 @@ export function suspendSending(reason: string, channel: Channel = 'cloud'): void
 export async function loadSendingSuspension(): Promise<void> { await _load(); }
 export async function resumeSending(channel: Channel = 'cloud'): Promise<void> { await _resume(channel); }
 /** بلا قناة: سببٌ إن كانت كلّ قنوات الوضع الحاليّ مقفلة. مع قناة: قفلها وحدها. */
-export function sendingSuspendedReason(channel?: Channel): string | null { return _reason(channel); }
+export function sendingSuspendedReason(channel?: Channel, lineId?: number | null): string | null { return _reason(channel, lineId); }
 
 // ══════════════════════════════════════════════════════
 // إشعار الأدمنية — عبر تطبيق اللاعب (قرار المالك):
@@ -412,6 +413,35 @@ export interface InboundOpts {
   imported?: boolean;
   /** البوت لا يردّ على هذه القناة الآن (الظلّ) */
   suppressBot?: boolean;
+  /** 👨‍👩‍👦 رقم الأعمال الذي وصلت عليه (wa_lines.id) — بلا قيمة: الخطّ الأوّل */
+  lineId?: number;
+}
+
+/** الخطّ الذي وصلت عليه رسالةٌ أو يخرج منه صادر: ميتا ⟵ صفّها، الجلسة ⟵ المحدَّد أو الأوّل. null قبل السجلّ */
+function lineIdFor(channel: Channel, lineId?: number | null): number | null {
+  if (channel === 'cloud') return cloudLine()?.id ?? null;
+  const l = resolveWebLine(lineId);
+  return l && l.id !== LEGACY_LINE_ID ? l.id : null;
+}
+
+/** «راسل هذا الرقم»: يُحدَّث مع كلّ وارد (والمستورد بوقته الأصليّ) — تعريف الدفء في الموجِّه */
+async function noteConvLineInbound(db: any, convId: number, lineId: number | null, at: Date): Promise<void> {
+  if (lineId == null) return;
+  await db.execute(sql`INSERT INTO wa_conv_lines (conversation_id, line_id, first_inbound_at, last_inbound_at, inbound_count)
+    VALUES (${convId}, ${lineId}, ${at}, ${at}, 1)
+    ON CONFLICT (conversation_id, line_id) DO UPDATE SET
+      first_inbound_at = LEAST(COALESCE(wa_conv_lines.first_inbound_at, EXCLUDED.first_inbound_at), EXCLUDED.first_inbound_at),
+      last_inbound_at = GREATEST(COALESCE(wa_conv_lines.last_inbound_at, EXCLUDED.last_inbound_at), EXCLUDED.last_inbound_at),
+      inbound_count = wa_conv_lines.inbound_count + 1`).catch((e: any) => console.warn('⚠️ wa_conv_lines:', e?.message));
+}
+
+/** الخطوط التي راسلها (للموجِّه) */
+export async function loadConvLines(db: any, convId: number): Promise<ConvLineWarmth[]> {
+  try {
+    const r: any = await db.execute(sql`SELECT line_id, first_inbound_at, last_inbound_at FROM wa_conv_lines
+      WHERE conversation_id = ${convId} AND first_inbound_at IS NOT NULL`);
+    return (r?.rows ?? r ?? []).map((x: any) => ({ lineId: Number(x.line_id), firstInboundAt: x.first_inbound_at, lastInboundAt: x.last_inbound_at }));
+  } catch { return []; }
 }
 
 export async function ingestInbound(msg: any, contacts: any[], channel: Channel, opts: InboundOpts = {}): Promise<void> {
@@ -433,6 +463,7 @@ async function handleInboundMessage(db: any, msg: any, contacts: any[], channel:
   if (!conv) return;
 
   const { msgType, body } = extractInbound(msg);
+  const inLine = lineIdFor(channel, opts.lineId);
 
   const [saved] = await db
     .insert(waMessages)
@@ -446,11 +477,14 @@ async function handleInboundMessage(db: any, msg: any, contacts: any[], channel:
       body,
       payload: opts.imported ? { ...msg, imported: true } : msg,
       status: 'received',
+      lineId: inLine,
       ...(opts.imported && msg.timestamp ? { createdAt: new Date(Number(msg.timestamp) * 1000) } : {}),
     } as any)
     .onConflictDoNothing({ target: waMessages.wamid })
     .returning();
   if (!saved) return; // سباق dedupe
+  // 👨‍👩‍👦 راسل هذا الخطّ (التفاعل ليس رسالة — لا يُحسب)
+  if (msgType !== 'reaction') await noteConvLineInbound(db, conv.id, inLine, saved.createdAt ? new Date(saved.createdAt) : new Date());
 
   // 📥 الصور والملصقات والفيديو والملفّات: تُنزَّل الآن لتبقى بعد حذف ميتا لها
   if (channel === 'cloud' && ['image', 'sticker', 'video', 'document'].includes(msgType)) {
@@ -476,6 +510,9 @@ async function handleInboundMessage(db: any, msg: any, contacts: any[], channel:
       lastInboundAt: now,
       // قناة آخر وارد = قناة الردّ (لاصقة)، ونافذة ميتا تُحسب من وارد ميتا وحده
       channel,
+      // 👨‍👩‍👦 خطّ آخر وارد (الردّ منه)، والأساسيّ = أوّل رقم أعمالٍ راسله
+      ...(inLine != null ? { lastLineId: inLine } : {}),
+      ...(inLine != null && channel === 'web' ? { primaryLineId: sql`COALESCE(${waConversations.primaryLineId}, ${inLine})` } : {}),
       ...(channel === 'cloud' ? { cloudLastInboundAt: now } : { webLastInboundAt: now }),
       ...(channel === 'web' && opts.webChatId ? { webChatId: opts.webChatId } : {}),
       lastMessageAt: now,
@@ -853,6 +890,21 @@ export interface SendMessageInput {
   /** يُدمج في `payload` المحفوظ: اسم الموظّف ونصّه قبل الصياغة — كان الاسم
    *  يُمرَّر ولا يُخزَّن، فلا يُعرف لاحقاً مَن كتب الردّ إلّا برقمٍ في عمود. */
   meta?: Record<string, any>;
+  /** 👨‍👩‍👦 الموظّف اختار الرقم الذي تخرج منه (wa_lines.id — رقم أعمال أو صفّ ميتا) */
+  lineId?: number | null;
+  /** نوع الرسالة لـ«رسائل الخدمات»: res_confirm، reminder، invoice، cliq، arrival، … (افتراضاً من المصدر) */
+  kind?: string;
+}
+
+/** أنواعٌ يجوز لها البارد المحدود (ق١٠): تأكيدٌ أو فاتورة — تطلب ردّاً */
+export const COLD_KINDS = ['res_confirm', 'admin_confirm', 'invoice', 'cliq'];
+const COLD_ASK = 'ردّ عليّ بكلمة واحدة حتّى أعرف إنّها وصلتك 🙏';
+
+function kindOf(input: SendMessageInput): string {
+  const k = String(input.kind || input.meta?.kind || '').trim();
+  if (k) return k.slice(0, 24);
+  return input.source === 'bot' ? 'bot' : input.source === 'staff' ? 'staff' : input.source === 'broadcast' ? 'broadcast'
+    : input.source === 'outreach' ? 'outreach' : 'system';
 }
 
 function laneFor(input: SendMessageInput): Lane {
@@ -897,18 +949,51 @@ export async function sendMessage(input: SendMessageInput) {
   // رقم الأعمال (الجلسة): لا قيد ولا شرط (قرار المالك) — الضبط بالطابور وسقوفه.
   const lane = laneFor(input);
   const otp = !!input.meta?.phoneOtp;
-  // 🛡️ حماية الرقم تسري على الإجبار أيضاً: «رقم الأعمال حصراً» لا يتجاوز منع الجماعيّ ولا أيّام الردود فقط
-  const forcedWebBlock = input.forceChannel === 'web' ? webLaneBlockedReason(lane, { otp }) : null;
-  const pick: ReturnType<typeof pickChannel> = input.forceChannel === 'web'
-    ? (forcedWebBlock ? { channel: null, code: 'CHANNEL_UNAVAILABLE', reason: forcedWebBlock }
-      : isWebReady() ? { channel: 'web' } : { channel: null, code: 'CHANNEL_UNAVAILABLE', reason: 'رقم الأعمال غير متّصل الآن' })
-    : input.forceChannel === 'cloud'
-      ? (cloudConfigured() && cloudWindowOpen(conv, 10 * 60e3) ? { channel: 'cloud' } : { channel: null, code: 'WINDOW_EXPIRED', reason: 'نافذة ميتا مغلقة مع هذا الرقم' })
-      : pickChannel(conv, lane, { otp });
-  if (!pick.channel) throw codeErr(pick.code || 'WINDOW_EXPIRED', pick.reason || 'لا قناة متاحة');
-  const channel: Channel = pick.channel;
+  const kind = kindOf(input);
+  const family = transportSettings().mode === 'family';
+  // 👨‍👩‍👦 الخطوط التي راسلها — يحكم بها الموجِّه في وضع العيلة
+  const routingConv = { ...conv, lines: family ? await loadConvLines(db, conv.id) : undefined };
+  const reqLine = input.lineId != null ? Number(input.lineId) : null;
+  let pick: PickResult;
+  if (input.forceChannel === 'web') {
+    if (family) {
+      // رقم الأعمال حصراً: الموجِّه نفسه بلا نافذة ميتا (الدفء والحماية كما هي)
+      pick = pickChannel({ ...routingConv, cloudLastInboundAt: null, channel: 'web' }, lane, { otp, lineId: reqLine });
+      if (pick.channel === 'cloud') pick = { channel: null, code: 'CHANNEL_UNAVAILABLE', reason: 'لا رقم أعمالٍ يصل هذا اللاعب' };
+    } else {
+      // 🛡️ حماية الرقم تسري على الإجبار أيضاً: «رقم الأعمال حصراً» لا يتجاوز منع الجماعيّ ولا أيّام الردود فقط
+      const wl = resolveWebLine(reqLine ?? conv.lastLineId ?? conv.primaryLineId ?? null) || resolveWebLine(null);
+      const forcedWebBlock = webLaneBlockedReason(lane, { otp }, wl?.id);
+      pick = forcedWebBlock ? { channel: null, code: 'CHANNEL_UNAVAILABLE', reason: forcedWebBlock }
+        : isWebReady(wl?.id) ? { channel: 'web', lineId: wl?.id ?? null } : { channel: null, code: 'CHANNEL_UNAVAILABLE', reason: 'رقم الأعمال غير متّصل الآن' };
+    }
+  } else if (input.forceChannel === 'cloud') {
+    pick = cloudConfigured() && cloudWindowOpen(conv, 10 * 60e3) ? { channel: 'cloud', lineId: cloudLine()?.id ?? null } : { channel: null, code: 'WINDOW_EXPIRED', reason: 'نافذة ميتا مغلقة مع هذا الرقم' };
+  } else {
+    pick = pickChannel(routingConv, lane, { otp, lineId: reqLine });
+  }
 
-  const blocked = sendingSuspendedReason(channel);
+  // 👨‍👩‍👦 لا رقم يصل اللاعب: الإشعار ⟵ البارد المحدود ⟵ الموظّف (العيلة وحدها تعيد push)
+  if (!pick.channel && family && (pick.push || pick.coldLineId != null)) {
+    const fb = await familyFallback(db, conv, input, pick, { lane, kind, text, hasImage, caption, hasInteractive, hasLocation, hasVideo });
+    if (fb) return fb;
+  }
+  if (!pick.channel) {
+    if (family && (lane === 'timely' || lane === 'invoice')) await recordUndelivered(db, conv, input, kind, lane, pick.reason || 'لا رقم يصل اللاعب');
+    throw codeErr(pick.code || 'WINDOW_EXPIRED', pick.reason || 'لا قناة متاحة');
+  }
+  const channel: Channel = pick.channel;
+  const lineId = pick.lineId ?? lineIdFor(channel, null);
+  // ⚖️ البثّ المتوازن: ما أُسند لكلّ خطّ اليوم (الموجِّه يختار الأقلّ حملاً)
+  if (family && lane === 'bulk' && channel === 'web' && lineId != null) {
+    const { noteBulkAssigned } = await import('./wa-transport/router.js');
+    noteBulkAssigned(lineId);
+  }
+  const route: 'primary' | 'warm' | 'transition' | 'cold' | undefined = !family || channel !== 'web' ? undefined
+    : pick.cold ? 'cold' : pick.transition ? 'transition'
+    : (lineId === conv.primaryLineId || (conv.primaryLineId == null && lineId === resolveWebLine(null)?.id)) ? 'primary' : 'warm';
+
+  const blocked = sendingSuspendedReason(channel, channel === 'web' ? lineId : undefined);
   if (blocked) throw codeErr('SENDING_SUSPENDED', `الإرسال مقفل: ${blocked}`);
 
   const content: { text: string; interactive?: any; location?: any; image?: any; video?: any } = {
@@ -976,8 +1061,13 @@ export async function sendMessage(input: SendMessageInput) {
         payload: Object.keys(meta).length ? { ...r.storedPayload, ...meta } : r.storedPayload,
         status: 'sent',
         staffId: input.staffId || null,
+        lineId, kind,
       } as any)
       .returning();
+    if (lineId != null) {
+      await db.execute(sql`INSERT INTO wa_conv_lines (conversation_id, line_id, last_outbound_at) VALUES (${conv.id}, ${lineId}, NOW())
+        ON CONFLICT (conversation_id, line_id) DO UPDATE SET last_outbound_at = NOW()`).catch(() => {});
+    }
   } else {
     // ── رقم الأعمال: يُكتب الصفّ أوّلاً (queued) ثمّ يدخل الطابور ──
     // الصفّ قبل الإرسال يمنع ازدواج الصدى (message.sent يصل قبل ردّ الـHTTP أحياناً)
@@ -987,7 +1077,7 @@ export async function sendMessage(input: SendMessageInput) {
     if (!hasInteractive && (input.source === 'bot' || input.source === 'system') && content.text) {
       const { adaptForTextMenus } = await import('./wa-transport/menu-emulation.js');
       const { pollMenusOn } = await import('./wa-transport/web.transport.js');
-      content.text = adaptForTextMenus(content.text, pollMenusOn() ? 'poll' : 'numbers');
+      content.text = adaptForTextMenus(content.text, pollMenusOn(lineId) ? 'poll' : 'numbers');
     }
     const stored = buildWebStoredPayload(conv, content);
     [saved] = await db
@@ -1003,9 +1093,10 @@ export async function sendMessage(input: SendMessageInput) {
         payload: Object.keys(meta).length ? { ...stored, ...meta } : stored,
         status: 'queued',
         staffId: input.staffId || null,
+        lineId, kind,
       } as any)
       .returning();
-    saved = await enqueueWeb(saved, conv, content, lane, input.priority);
+    saved = await enqueueWeb(saved, conv, content, lane, input.priority, lineId, route);
   }
 
   // ── تحديث المحادثة (+ إيقاف البوت 30 دقيقة عند رد بشري) ──
@@ -1038,6 +1129,91 @@ export async function sendMessage(input: SendMessageInput) {
 
   return { message: saved, conversation: updatedConv };
 }
+// ═══════════════════════════════════════════════════════
+// 👨‍👩‍👦 حين لا رقم يصل اللاعب (وضع العيلة): الإشعار ⟵ البارد المحدود ⟵ الموظّف
+// ═══════════════════════════════════════════════════════
+interface FallbackCtx { lane: Lane; kind: string; text: string; hasImage: boolean; caption: string; hasInteractive: boolean; hasLocation: boolean; hasVideo: boolean }
+
+const plainOf = (input: SendMessageInput, ctx: FallbackCtx): string =>
+  String(ctx.hasInteractive ? (input.interactive?.body?.text || '') : ctx.hasImage || ctx.hasVideo ? ctx.caption : ctx.text || '')
+    .replace(/[*_~`]/g, '').trim();
+
+async function familyFallback(db: any, conv: any, input: SendMessageInput, pick: PickResult, ctx: FallbackCtx): Promise<any | null> {
+  // ١) إشعار التطبيق: لاعبٌ مربوط له جهاز — الرسالة تصله في «إشعاراتي» ويُسجَّل الصفّ بقناة push
+  if (pick.push && conv.playerId) {
+    const body = plainOf(input, ctx);
+    if (body) {
+      try {
+        const { sendPushToPlayer } = await import('./fcm.service.js');
+        const home = resolveWebLine(conv.primaryLineId ?? null);
+        const title = home && home.id !== LEGACY_LINE_ID ? `${home.persona.emoji} ${home.persona.name}` : 'نادي المافيا';
+        const r: any = await sendPushToPlayer(Number(conv.playerId), title, body.slice(0, 900), 'wa_fallback', { kind: ctx.kind, conversationId: conv.id });
+        if (r?.delivered) {
+          const [saved] = await db.insert(waMessages).values({
+            conversationId: conv.id, wamid: null, channel: 'push', direction: 'out', source: input.source,
+            msgType: 'text', body: body.slice(0, 1000),
+            payload: { ...(input.meta || {}), push: { notificationId: r.id ?? null, at: new Date().toISOString() }, _lane: ctx.lane },
+            status: 'sent', staffId: input.staffId || null, lineId: null, kind: ctx.kind,
+          } as any).returning();
+          const now = new Date();
+          const [updatedConv] = await db.update(waConversations).set({ updatedAt: now } as any).where(eq(waConversations.id, conv.id)).returning();
+          emitInbox('wa:message:new', { conversation: updatedConv, message: saved });
+          return { message: saved, conversation: updatedConv, push: true };
+        }
+      } catch (e: any) { console.warn('⚠️ WA push fallback:', e?.message); }
+    }
+  }
+  // ٢) البارد المحدود (ق١٠): تأكيدٌ أو فاتورة، من رقمٍ ناضج، مرّةً للشخص كلّ perPersonDays يوماً، ويطلب ردّاً
+  if (pick.coldLineId != null && COLD_KINDS.includes(ctx.kind) && !ctx.hasInteractive) {
+    const days = transportSettings().family.cold.perPersonDays;
+    const r: any = await db.execute(sql`SELECT 1 FROM wa_messages WHERE conversation_id = ${conv.id} AND direction = 'out'
+      AND payload->>'_route' = 'cold' AND created_at > NOW() - make_interval(days => ${days}) LIMIT 1`);
+    if (!(r?.rows ?? r ?? []).length) {
+      const ask = `\n\n${COLD_ASK}`;
+      const patched: SendMessageInput = ctx.hasImage
+        ? { ...input, image: { ...input.image!, caption: (ctx.caption + ask).slice(0, 1024) } }
+        : { ...input, text: ctx.text + ask };
+      return sendColdFromLine(db, conv, patched, ctx, Number(pick.coldLineId));
+    }
+  }
+  return null;
+}
+
+/** صادرٌ بارد من خطٍّ بعينه — الصفّ ثمّ طابور الخطّ بوسم cold (سقفه في الطابور، ق١٠) */
+async function sendColdFromLine(db: any, conv: any, input: SendMessageInput, ctx: FallbackCtx, lineId: number): Promise<any> {
+  const { enqueueWeb, buildWebStoredPayload } = await import('./wa-transport/web.transport.js');
+  const content: any = {
+    text: (input.text || '').trim(),
+    image: ctx.hasImage ? { ...input.image!, caption: (input.image!.caption || '').slice(0, CLOUD_CAPTION_MAX) } : undefined,
+    location: input.location,
+    video: ctx.hasVideo ? { ...input.video! } : undefined,
+  };
+  const stored = buildWebStoredPayload(conv, content);
+  const [row] = await db.insert(waMessages).values({
+    conversationId: conv.id, wamid: null, channel: 'web', direction: 'out', source: input.source,
+    msgType: ctx.hasImage ? 'image' : ctx.hasLocation ? 'location' : ctx.hasVideo ? 'video' : 'text',
+    body: ctx.hasImage ? (content.image.caption || '📷 صورة') : content.text,
+    payload: { ...stored, ...(input.meta || {}) }, status: 'queued', staffId: input.staffId || null, lineId, kind: ctx.kind,
+  } as any).returning();
+  const saved = await enqueueWeb(row, conv, content, ctx.lane, input.priority, lineId, 'cold');
+  const [updatedConv] = await db.update(waConversations).set({ updatedAt: new Date() } as any).where(eq(waConversations.id, conv.id)).returning();
+  emitInbox('wa:message:new', { conversation: updatedConv, message: saved });
+  return { message: saved, conversation: updatedConv, cold: true };
+}
+
+/** رسالة خدمةٍ لم تجد طريقاً: تُسجَّل فاشلةً بسببها — تظهر في المحادثة وفي «رسائل الخدمات» للموظّف */
+async function recordUndelivered(db: any, conv: any, input: SendMessageInput, kind: string, lane: Lane, reason: string): Promise<void> {
+  try {
+    const body = String(input.text || input.image?.caption || input.interactive?.body?.text || '').slice(0, 1000);
+    const [saved] = await db.insert(waMessages).values({
+      conversationId: conv.id, wamid: null, channel: 'web', direction: 'out', source: input.source,
+      msgType: 'text', body, payload: { ...(input.meta || {}), _lane: lane, undelivered: true },
+      status: 'failed', errorMessage: `لم تصل: ${reason}`.slice(0, 300), staffId: input.staffId || null, lineId: null, kind,
+    } as any).returning();
+    emitInbox('wa:status:update', { id: saved.id, conversationId: conv.id, status: 'failed', errorMessage: saved.errorMessage });
+  } catch { /* تكميليّ */ }
+}
+
 // ═══════════════════════════════════════════════════════
 // 🚫 لا يوجد إرسال قوالب — ولا يُعاد
 // ═══════════════════════════════════════════════════════

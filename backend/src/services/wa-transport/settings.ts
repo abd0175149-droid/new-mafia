@@ -82,6 +82,23 @@ export function normalizeSettings(raw: any): TransportSettings {
       serviceTo: hhmm(r.guard?.serviceTo, d.guard.serviceTo),
       replyOnlyDays: num(r.guard?.replyOnlyDays, d.guard.replyOnlyDays, 0, 30),
     },
+    family: {
+      transition: ['auto', 'on', 'off'].includes(r.family?.transition) ? r.family.transition : d.family.transition,
+      transitionPct: num(r.family?.transitionPct, d.family.transitionPct, 1, 100),
+      transitionEndedAt: r.family?.transitionEndedAt && Number.isFinite(Date.parse(r.family.transitionEndedAt)) ? String(r.family.transitionEndedAt) : null,
+      push: typeof r.family?.push === 'boolean' ? r.family.push : d.family.push,
+      cold: {
+        enabled: typeof r.family?.cold?.enabled === 'boolean' ? r.family.cold.enabled : d.family.cold.enabled,
+        base: num(r.family?.cold?.base, d.family.cold.base, 0, 50),
+        max: Math.max(num(r.family?.cold?.base, d.family.cold.base, 0, 50), num(r.family?.cold?.max, d.family.cold.max, 0, 50)),
+        perPersonDays: num(r.family?.cold?.perPersonDays, d.family.cold.perPersonDays, 1, 365),
+        cleanDays: num(r.family?.cold?.cleanDays, d.family.cold.cleanDays, 0, 365),
+      },
+      reward: {
+        enabled: typeof r.family?.reward?.enabled === 'boolean' ? r.family.reward.enabled : d.family.reward.enabled,
+        chips: num(r.family?.reward?.chips, d.family.reward.chips, 0, 1000),
+      },
+    },
   };
 }
 
@@ -115,6 +132,11 @@ export async function saveTransportSettings(patch: Partial<TransportSettings>): 
     cloudRedirect: { ...cached.cloudRedirect, ...(patch.cloudRedirect || {}) },
     outreach: { ...cached.outreach, ...(patch.outreach || {}) },
     guard: { ...cached.guard, ...(patch.guard || {}) },
+    family: {
+      ...cached.family, ...(patch.family || {}),
+      cold: { ...cached.family.cold, ...((patch.family as any)?.cold || {}) },
+      reward: { ...cached.family.reward, ...((patch.family as any)?.reward || {}) },
+    },
   });
   await db.execute(sql`INSERT INTO wa_runtime_flags (key, value, updated_at) VALUES ('transport', ${JSON.stringify(merged)}::jsonb, NOW())
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`);

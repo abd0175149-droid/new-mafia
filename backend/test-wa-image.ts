@@ -37,7 +37,8 @@ console.log('١. بوّابة النافذة');
 {
   // مسار الصورة يمرّ من sendMessage نفسها: الموجِّه (حارس النافذة) ثمّ الإرسال
   const fnStart = inbox.indexOf('export async function sendMessage');
-  const gateAt = inbox.indexOf('if (!pick.channel) throw', fnStart);
+  // 👨‍👩‍👦 2026-12-11: ما لا قناة له يمرّ بالبديل (إشعار/بارد) ثمّ يرمي — الرمي نفسه هو الحارس
+  const gateAt = inbox.indexOf('throw codeErr(pick.code', fnStart);
   const imageBranchAt = inbox.indexOf('const r = await sendCloud(', fnStart);
   check(gateAt > 0 && imageBranchAt > gateAt,
     'بناءُ رسالة الصورة يقع بعد فحص النافذة لا قبله',

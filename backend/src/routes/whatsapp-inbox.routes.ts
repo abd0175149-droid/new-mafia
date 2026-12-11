@@ -111,13 +111,15 @@ router.get('/webhook', (req: Request, res: Response) => {
 // (انقطاعٌ أطول من محاولات البوّابة) يُسترجع من سجلّ المحادثات عند عودة الجلسة.
 router.post('/hooks/openwa', async (req: Request, res: Response) => {
   const { verifyOpenWaSignature, handleOpenWaEvent } = await import('../services/wa-transport/web.inbound.js');
-  if (!verifyOpenWaSignature((req as any).rawBody, req.headers['x-openwa-signature'])) {
-    console.warn('🚫 WA web hook: توقيع غير صالح — تم الرفض');
+  // 👨‍👩‍👦 كلّ رقم أعمالٍ يخاطبنا بلاحقته ?line=<code> وبسرّه (الدون بلا لاحقة كما كان)
+  const lineCode = typeof req.query.line === 'string' ? req.query.line.slice(0, 24) : '';
+  if (!verifyOpenWaSignature((req as any).rawBody, req.headers['x-openwa-signature'], lineCode)) {
+    console.warn(`🚫 WA web hook${lineCode ? `[${lineCode}]` : ''}: توقيع غير صالح — تم الرفض`);
     return res.sendStatus(403);
   }
   res.sendStatus(200);
-  handleOpenWaEvent(req.body).catch((err: any) =>
-    console.error(`❌ WA web hook (${req.body?.event}):`, err?.message || err),
+  handleOpenWaEvent(req.body, lineCode).catch((err: any) =>
+    console.error(`❌ WA web hook${lineCode ? `[${lineCode}]` : ''} (${req.body?.event}):`, err?.message || err),
   );
 });
 
