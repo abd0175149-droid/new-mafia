@@ -142,6 +142,18 @@ export async function scheduleOpen(locId: number, activityId: number, playerId: 
   return r[0]?.id ?? null;
 }
 
+/**
+ * 🔁 تغيّر المال في ملفٍّ وصل اللاعبَ على واتساب (إلغاء طلب، إسقاط دخوليّة أو حدّ، خصم) ⟵ تحديثٌ بعد دقيقة الهدوء.
+ * من لم تصله فاتورةٌ الليلة لا يُراسَل بسبب تعديلٍ داخليّ (قرار المالك 2026-12-11).
+ */
+export async function scheduleUpdateIfSent(locId: number, activityId: number, playerId: number, staffId: number | null): Promise<number | null> {
+  const db = getDB(); if (!db) return null;
+  const [s] = rows(await db.execute(sql`SELECT 1 FROM invoice_wa_jobs WHERE activity_id = ${activityId} AND player_id = ${playerId}
+    AND status = 'sent' AND kind IN ('open', 'auto', 'bot', 'manual') LIMIT 1`));
+  if (!s) return null;
+  return scheduleOpen(locId, activityId, playerId, { staffId });
+}
+
 /** «حصّل» ⟵ الختم بعد مهلة التراجع */
 export async function schedulePaidStamp(locId: number, activityId: number, playerId: number, invoiceId: number, staffId: number | null): Promise<void> {
   const db = getDB(); if (!db) return;
@@ -193,17 +205,25 @@ export function openCaption(kind: string, d: InvoiceData, no: number, opts: { up
   let head: string;
   if (kind === 'auto') {
     head = `🕵️ ${first}، هذا ملفّك الليلة ${file} — المطلوب ${total} د.أ.`;
-    if (d.minTopup > 0) head += `\nفيه ${f2(d.minTopup)} د.أ تكملةُ حدٍّ أدنى يفرضه المكان على كلّ لاعب. اطلب الآن من التطبيق وتُستبدل بطلبك.`;
+    // 💬 بالعامّية (قرار المالك 2026-12-11): النبرة في الجملة نفسها، بلا «يفرضه المكان»
+    if (d.minTopup > 0) head += `\nفيها ${f2(d.minTopup)} د.أ تكملة حدّ الطلب. اطلب من التطبيق بـ${f2(d.minTopup)} أو أكثر وبتنشال من فاتورتك.`;
   } else if (kind === 'bot' || kind === 'manual') {
     const paid = (opts.paidBefore || []).map(paidLine);
     head = paid.length
       ? `حسابك الليلة يا ${first}:\n${paid.join('\n')}\n• الباقي ${total} د.أ — ملفّ ${file}`
       : `ملفّك الليلة ${file} — المطلوب ${total} د.أ.`;
-  } else if (opts.updated) {
-    head = `حدّثنا ملفّك ${file} بعد طلبك الجديد.\nالمطلوب الآن ${total} د.أ${d.gameFeeApplied ? ' (الدخوليّة محسوبة مرّة واحدة)' : ''}.`;
   } else {
-    head = `🕵️ ${first}، طلبك وصل الطاولة.\nملفّك ${file} — المطلوب ${total} د.أ`;
+    // 🔁 التحديث قد يكون طلباً أو إلغاءً أو خصماً ⟵ «حدّثنا ملفّك» وحدها. وما حُصّل قبله الليلة يُذكر
+    //    قبل «المطلوب الآن» كي لا يظنّ أنّ المبلغ كلّ حسابه (2026-12-11)
+    const paid = (opts.paidBefore || []).map(paidLine);
+    const lead = opts.updated ? `حدّثنا ملفّك ${file}.` : `🕵️ ${first}، طلبك وصل الطاولة.`;
+    const fee = d.gameFeeApplied && opts.updated ? ' (الدخوليّة محسوبة مرّة واحدة)' : '';
+    head = paid.length
+      ? `${lead}\n${paid.join('\n')}\nالمطلوب الآن ${total} د.أ — ملفّك ${file}${fee}`
+      : opts.updated ? `${lead}\nالمطلوب الآن ${total} د.أ${fee}.` : `${lead}\nملفّك ${file} — المطلوب ${total} د.أ`;
   }
+  // 💳 تكملةٌ دفعها قبل وطلب بعدها ⟵ انخصمت من طلبه
+  if ((d.minCredit || 0) > 0) head += `\nانخصم منه ${f2(d.minCredit)} د.أ من تكملة حدّ الطلب اللي دفعتها قبل.`;
   // 🧾 ضريبة الخدمة داخلةٌ في المطلوب — تُذكر بنسبتها كي لا يستغرب الفرق عن مجموع طلبه
   if ((d.serviceAmount || 0) > 0) head += `\nيشمل ضريبة خدمة ${Math.round((d.serviceRate || 0) * 100) / 100}% (${f2(d.serviceAmount)} د.أ).`;
   const pay = paymentText(d.payment);
@@ -353,8 +373,13 @@ export async function processJob(job: any): Promise<any> {
       if (o) return finish(id, 'skipped', { reason: 'طلب في الأثناء' });
     }
     const no = await issueInvoiceNumber(db, data, (job.staff_id ?? null) as any);
-    const [prev] = rows(await db.execute(sql`SELECT 1 FROM invoice_wa_jobs WHERE activity_id = ${activityId} AND player_id = ${playerId}
-      AND invoice_no = ${no} AND status = 'sent' AND kind IN ('open', 'auto', 'bot', 'manual') AND id <> ${id} LIMIT 1`));
+    const [prev] = rows(await db.execute(sql`SELECT total FROM invoice_wa_jobs WHERE activity_id = ${activityId} AND player_id = ${playerId}
+      AND invoice_no = ${no} AND status = 'sent' AND kind IN ('open', 'auto', 'bot', 'manual') AND id <> ${id} ORDER BY id DESC LIMIT 1`));
+    // 🔁 (2026-12-11) آخر ما وصله من هذا الملفّ بالمبلغ نفسه ⟵ لا رسالة ثانية بالرقم ذاته (التحديث للتغيير فقط).
+    //    البوت و«أعد الإرسال» طلبٌ صريح فيُرسلان دائماً
+    if (prev && job.kind === 'open' && prev.total != null && Math.abs(n(prev.total) - data.grandTotal) < 0.005) {
+      return finish(id, 'skipped', { reason: 'لم يتغيّر المبلغ عمّا وصله', invoiceNo: no, total: data.grandTotal });
+    }
     const paidBefore = rows(await db.execute(sql`SELECT i.invoice_no AS no, i.grand_total AS total,
         CASE WHEN vp.payer_player_id IS DISTINCT FROM i.player_id THEN vp.payer_name END AS payer
       FROM order_invoices i LEFT JOIN venue_payments vp ON vp.id = i.payment_id

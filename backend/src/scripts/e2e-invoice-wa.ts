@@ -163,6 +163,12 @@ async function main() {
     ok('نفس رقم الملفّ', Number(jr.invoice_no) === invNo);
     ok('المطلوب 8.50 (الدخوليّة مرّة واحدة)', Number(jr.total) === 8.5, String(jr.total));
     ok('التعليق «حدّثنا ملفّك»', !!sent.find(x => x.kind === 'image' && x.body.includes('حدّثنا ملفّك') && x.body.includes('8.50')));
+    // 🔁 (2026-12-11) تحديثٌ لم يغيّر المبلغ عمّا وصله ⟵ لا رسالة ثانية بالرقم نفسه
+    const j2b = await W.scheduleOpen(LOC, act.id, p1.id, {});
+    sent.length = 0;
+    await W.processJob(await claim(j2b!));
+    jr = await job(j2b!);
+    ok('المبلغ لم يتغيّر ⟵ لا رسالة', jr.status === 'skipped' && sent.length === 0, `${jr.status} ${jr.reason}`);
 
     // ══ ٥ · التحصيل والختم والتراجع ══
     section('٥ · الختم بعد التحصيل');
@@ -290,7 +296,7 @@ async function main() {
     jr = await job(autos[0].id);
     ok('الملفّ التلقائيّ: دخوليّة 3 + حدّ أدنى 2 = 5', jr.status === 'sent' && Number(jr.total) === 5, `${jr.status} ${jr.total} ${jr.reason}`);
     const aimg = sent.find(x => x.kind === 'image');
-    ok('تعليقه يشرح الحدّ الأدنى ويقترح الطلب', !!aimg && aimg.body.includes('حدٍّ أدنى') && aimg.body.includes('اطلب الآن'), aimg?.body);
+    ok('تعليقه يشرح التكملة بالعامّية ويقترح الطلب', !!aimg && aimg.body.includes('تكملة حدّ الطلب') && aimg.body.includes('وبتنشال') && !aimg.body.includes('يفرضه'), aimg?.body);
     const p2ord = await addOrder(p2.id, p2.name, (await q(sql`SELECT id FROM bookings WHERE player_id = ${p2.id} AND activity_id = ${act.id}`))[0].id, 'عصير', 2.5);
     d = await buildInvoiceData(db, LOC, act.id, p2.id);
     ok('طلبٌ بعده يُسقط الحدّ: 2.50 + 3 = 5.50', d.grandTotal === 5.5 && d.minTopup === 0, `${d.grandTotal} ${d.minTopup}`);

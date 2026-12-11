@@ -933,6 +933,12 @@ venueRouter.put('/orders/:id/status', authenticate, requireVenuePermission('orde
         .then(m => m.scheduleOpen(locId, existing.activityId, existing.playerId, { staffId: req.venueStaff!.id }))
         .catch(e => console.warn('⚠️ invoice-wa schedule:', e?.message));
     }
+    if (status === 'cancelled') {
+      // 🔁 تغيّر المال في ملفٍّ وصله على واتساب ⟵ تحديثٌ بعد دقيقة الهدوء (لمن وصلته فاتورة الليلة فقط)
+      import('../services/invoice-wa.service.js')
+        .then(m => m.scheduleUpdateIfSent(locId, existing.activityId, existing.playerId, req.venueStaff!.id))
+        .catch(e => console.warn('⚠️ invoice-wa update:', e?.message));
+    }
 
     // إشعار اللاعب بحالة طلبه (بوش + جرس)
     const push = PLAYER_STATUS_PUSH[status];
@@ -1708,6 +1714,10 @@ venueRouter.post('/invoices/:activityId/:playerId/waive-fee', authenticate, requ
       }
     }
 
+    // 🔁 تغيّر المال في ملفٍّ وصله على واتساب ⟵ تحديثٌ بعد دقيقة الهدوء (لمن وصلته فاتورة الليلة فقط)
+    import('../services/invoice-wa.service.js')
+      .then(m => m.scheduleUpdateIfSent(locId, activityId, playerId, req.venueStaff!.id))
+      .catch(e => console.warn('⚠️ invoice-wa update:', e?.message));
     res.json({ success: true, waived: waive });
   } catch (err: any) { res.status(500).json({ error: err.message }); }
 });
@@ -1755,6 +1765,10 @@ venueRouter.post('/invoices/:activityId/:playerId/waive-min', authenticate, requ
       }
     }
 
+    // 🔁 تغيّر المال في ملفٍّ وصله على واتساب ⟵ تحديثٌ بعد دقيقة الهدوء (لمن وصلته فاتورة الليلة فقط)
+    import('../services/invoice-wa.service.js')
+      .then(m => m.scheduleUpdateIfSent(locId, activityId, playerId, req.venueStaff!.id))
+      .catch(e => console.warn('⚠️ invoice-wa update:', e?.message));
     res.json({ success: true, waived: waive });
   } catch (err: any) { res.status(500).json({ error: err.message }); }
 });
@@ -1822,6 +1836,10 @@ venueRouter.post('/invoices/:activityId/:playerId/venue-discount', authenticate,
       } as any);
     } catch {}
 
+    // 🔁 تغيّر المال في ملفٍّ وصله على واتساب ⟵ تحديثٌ بعد دقيقة الهدوء (لمن وصلته فاتورة الليلة فقط)
+    import('../services/invoice-wa.service.js')
+      .then(m => m.scheduleUpdateIfSent(locId, activityId, playerId, req.venueStaff!.id))
+      .catch(e => console.warn('⚠️ invoice-wa update:', e?.message));
     res.json({
       success: true, invoiceNo, venueDiscount: 'error' in data ? amount : data.venueDiscount,
       grandTotal: 'error' in data ? null : data.grandTotal,
@@ -2600,6 +2618,10 @@ playerFnbRouter.post('/orders/:id/cancel', authenticatePlayer, async (req: Reque
     const io = req.app.get('io');
     if (io) io.to(`location:${o.locationId}`).emit('fnb:order-updated', { orderId: o.id, status: 'cancelled', activityId: o.activityId });
 
+    // 🔁 تغيّر المال في ملفٍّ وصله على واتساب ⟵ تحديثٌ بعد دقيقة الهدوء (لمن وصلته فاتورة الليلة فقط)
+    import('../services/invoice-wa.service.js')
+      .then(m => m.scheduleUpdateIfSent(o.locationId, o.activityId, playerId, null))
+      .catch(e => console.warn('⚠️ invoice-wa update:', e?.message));
     res.json({ success: true });
   } catch (err: any) { res.status(500).json({ error: err.message }); }
 });
