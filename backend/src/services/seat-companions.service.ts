@@ -32,34 +32,43 @@ export async function companionsActiveFor(state: any): Promise<boolean> {
   } catch { return false; }
 }
 
-// ── ظهورات آخر ٢٠ مباراة لكلّ مدينة (٠ = كلّ الحضوريّ) ──
-const appsCache = new Map<number, { rows: Array<{ matchId: number; playerId: number }>; at: number }>();
-const APPS_TTL_MS = 10 * 60_000;
+// ── ظهورات آخر ٢٠ مباراة لكلّ مدينة (٠ = كلّ الحضوريّ) + أوقات الوصول في جلساتها ──
+type History = { appearances: Array<{ matchId: number; playerId: number }>; arrivals: Array<{ sessionId: number; playerId: number; atMs: number }> };
+const histCache = new Map<number, { v: History; at: number }>();
+const HIST_TTL_MS = 10 * 60_000;
 
-async function recentAppearances(cityId: number | null): Promise<Array<{ matchId: number; playerId: number }>> {
+async function recentHistory(cityId: number | null): Promise<History> {
   const key = cityId && cityId > 0 ? cityId : 0;
-  const hit = appsCache.get(key);
-  if (hit && Date.now() - hit.at < APPS_TTL_MS) return hit.rows;
-  const db = getDB(); if (!db) return [];
-  const res = await db.execute(sql`
-    WITH last AS (
-      SELECT m.id FROM matches m
-        JOIN sessions s ON s.id = m.session_id
-        LEFT JOIN locations lo ON lo.id = s.location_id
-       WHERE m.deleted_at IS NULL AND m.ended_at IS NOT NULL
-         AND COALESCE(s.is_remote, false) = false
-         AND COALESCE(lo.is_test_location, false) = false
-         AND (${key} = 0 OR m.city_id = ${key})
-       ORDER BY m.created_at DESC
-       LIMIT ${COMPANION_DEFAULTS.windowMatches}
-    )
-    SELECT DISTINCT mp.match_id, mp.player_id
-      FROM match_players mp JOIN last ON last.id = mp.match_id
-     WHERE mp.player_id IS NOT NULL
-  `);
-  const rows = rowsOf(res).map(r => ({ matchId: Number(r.match_id), playerId: Number(r.player_id) }));
-  appsCache.set(key, { rows, at: Date.now() });
-  return rows;
+  const hit = histCache.get(key);
+  if (hit && Date.now() - hit.at < HIST_TTL_MS) return hit.v;
+  const db = getDB(); if (!db) return { appearances: [], arrivals: [] };
+  const last = rowsOf(await db.execute(sql`
+    SELECT m.id, m.session_id FROM matches m
+      JOIN sessions s ON s.id = m.session_id
+      LEFT JOIN locations lo ON lo.id = s.location_id
+     WHERE m.deleted_at IS NULL AND m.ended_at IS NOT NULL
+       AND COALESCE(s.is_remote, false) = false
+       AND COALESCE(lo.is_test_location, false) = false
+       AND (${key} = 0 OR m.city_id = ${key})
+     ORDER BY m.created_at DESC
+     LIMIT ${COMPANION_DEFAULTS.windowMatches}
+  `));
+  const matchIds = last.map(r => Number(r.id)).filter(Number.isInteger);
+  const sessionIds = [...new Set(last.map(r => Number(r.session_id)).filter(Number.isInteger))];
+  if (!matchIds.length) return { appearances: [], arrivals: [] };
+  const apps = rowsOf(await db.execute(sql.raw(`
+    SELECT DISTINCT match_id, player_id FROM match_players
+     WHERE player_id IS NOT NULL AND match_id IN (${matchIds.join(',')})`)));
+  const arr = sessionIds.length ? rowsOf(await db.execute(sql.raw(`
+    SELECT session_id, player_id, EXTRACT(EPOCH FROM MIN(joined_at)) * 1000 AS ms FROM session_players
+     WHERE player_id IS NOT NULL AND joined_at IS NOT NULL AND session_id IN (${sessionIds.join(',')})
+     GROUP BY session_id, player_id`))) : [];
+  const v: History = {
+    appearances: apps.map(r => ({ matchId: Number(r.match_id), playerId: Number(r.player_id) })),
+    arrivals: arr.map(r => ({ sessionId: Number(r.session_id), playerId: Number(r.player_id), atMs: Number(r.ms) })),
+  };
+  histCache.set(key, { v, at: Date.now() });
+  return v;
 }
 
 /** أزواج «لا يُفصلان» السارية (عالميّة أو لهذه الفعاليّة) */
@@ -93,12 +102,12 @@ export async function loadCompanionIndex(
 ): Promise<CompanionIndex> {
   try {
     const ids = [...new Set(people.map(p => Number(p.playerId)).filter(x => Number.isInteger(x) && x > 0))];
-    const [appearances, together, newAccounts] = await Promise.all([
-      recentAppearances(scope.cityId ?? null).catch(() => []),
+    const [hist, together, newAccounts] = await Promise.all([
+      recentHistory(scope.cityId ?? null).catch((): History => ({ appearances: [], arrivals: [] })),
       togetherPairs(scope.activityId ?? null).catch(() => []),
       newAccountsAmong(ids).catch(() => []),
     ]);
-    return buildCompanionIndex({ appearances, together, newAccounts });
+    return buildCompanionIndex({ ...hist, together, newAccounts });
   } catch (e: any) {
     console.warn('⚠️ companions: index skipped:', e.message);
     return emptyCompanionIndex();
@@ -203,8 +212,7 @@ export async function companionsOverview(cityId?: number | null) {
     const [r] = rowsOf(await db.execute(sql`SELECT city_id FROM matches WHERE deleted_at IS NULL AND ended_at IS NOT NULL AND city_id IS NOT NULL ORDER BY created_at DESC LIMIT 1`));
     city = Number(r?.city_id) || 0;
   }
-  const appearances = await recentAppearances(city || null);
-  const idx = buildCompanionIndex({ appearances });
+  const idx = buildCompanionIndex(await recentHistory(city || null));
   const ids = [...(idx.apps?.keys() || [])].map(k => Number(k.slice(1))).filter(Number.isInteger);
   const names = new Map<number, string>();
   if (ids.length) for (const r of rowsOf(await db.execute(sql.raw(`SELECT id, name FROM players WHERE id IN (${ids.join(',')})`)))) names.set(Number(r.id), r.name || '');

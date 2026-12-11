@@ -2,7 +2,7 @@
 
 // ══════════════════════════════════════════════════════
 // 🤝 الأصحاب لا يتلاصقون — رأس تبويب «قيود الجلوس»
-//   • من يُفصَل تلقائيّاً: دائمو آخر ٢٠ مباراة، واللصيقان (قراءة فقط — يحسبها النظام)
+//   • من يُفصَل تلقائيّاً: دائمو آخر ٢٠ مباراة، واللصيقان الواصلان معاً (قراءة فقط — يحسبها النظام)
 //   • «لا يُفصلان»: الاستثناء الذي يقرّره المالك — يجلسان متجاورين
 //   GET /api/seating/companions · POST /api/seating/together · DELETE /api/seating/together/:id
 // ══════════════════════════════════════════════════════
@@ -157,7 +157,7 @@ export default function SeatCompanions({ players, showToast }: {
 
       {data.close.length > 0 && (
         <div className="wa-field">
-          <label>اللصيقان — يأتيان معاً في أغلب مبارياتهما (<span className="ltr">{data.close.length}</span>)</label>
+          <label>اللصيقان — وصلا معاً (بفارق دقيقتين) في ليلتين أو أكثر (<span className="ltr">{data.close.length}</span>)</label>
           <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
             {data.close.map(c => (
               <span key={`${c.aId}-${c.bId}`} className="pl-partner" style={{ padding: '3px 10px' }}>

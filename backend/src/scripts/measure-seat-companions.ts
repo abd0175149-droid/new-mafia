@@ -10,7 +10,7 @@
 
 import { connectDB, getDB } from '../config/db.js';
 import { sql } from 'drizzle-orm';
-import { buildCompanionIndex, companionTouches, COMPANION_DEFAULTS } from '../game/seating/companions.js';
+import { companionTouches } from '../game/seating/companions.js';
 
 const arg = (k: string) => process.argv.find(a => a.startsWith(`--${k}=`))?.split('=')[1];
 const rowsOf = (r: any): any[] => r?.rows ?? r ?? [];
@@ -30,11 +30,8 @@ async function main() {
        AND COALESCE(s.is_remote, false) = false AND COALESCE(lo.is_test_location, false) = false
        AND (${city} = 0 OR m.city_id = ${city})
      ORDER BY m.created_at DESC`;
-  const window = rowsOf(await db.execute(sql`${lastSql} LIMIT ${COMPANION_DEFAULTS.windowMatches}`));
-  const apps = rowsOf(await db.execute(sql.raw(`SELECT DISTINCT match_id, player_id FROM match_players WHERE player_id IS NOT NULL AND match_id IN (${window.map(r => Number(r.id)).join(',') || 0})`)));
-  const together = rowsOf(await db.execute(sql`SELECT person_a, person_b FROM seat_pair_rules WHERE kind = 'together' AND (expires_at IS NULL OR expires_at > NOW())`))
-    .map(r => [String(r.person_a), String(r.person_b)] as [string, string]);
-  const idx = buildCompanionIndex({ appearances: apps.map(r => ({ matchId: Number(r.match_id), playerId: Number(r.player_id) })), together });
+  const { loadCompanionIndex } = await import('../services/seat-companions.service.js');
+  const idx = await loadCompanionIndex({ cityId: city || null }, []);
   console.log(`🏙️ مدينة ${city || 'الكلّ'} · دائمون ${idx.regulars.size} · لصيقان ${idx.close.size} · لا يُفصلان ${idx.together.size}`);
 
   const recent = rowsOf(await db.execute(sql`${lastSql} LIMIT ${n}`));

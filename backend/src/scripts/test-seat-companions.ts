@@ -60,13 +60,22 @@ section('1) من هم الأصحاب');
       ...Array.from({ length: 6 }, (_, m) => ({ matchId: m + 10, playerId: 5 })),
       ...Array.from({ length: 6 }, (_, m) => ({ matchId: m + 12, playerId: 6 })),
     ],
+    // ٣ و٤ وصلا معاً ليلتين (بفارق دقيقة ثمّ ٩٠ ثانية) ⇒ لصيقان
+    // ٥ و٦ معاً ليلةً واحدة، وفي الثانية بفارق ٥ دقائق ⇒ ليسا لصيقين
+    arrivals: [
+      { sessionId: 1, playerId: 3, atMs: t0 }, { sessionId: 1, playerId: 4, atMs: t0 + 60_000 },
+      { sessionId: 2, playerId: 4, atMs: t0 }, { sessionId: 2, playerId: 3, atMs: t0 + 90_000 },
+      { sessionId: 1, playerId: 5, atMs: t0 + 30 * 60_000 }, { sessionId: 1, playerId: 6, atMs: t0 + 31 * 60_000 },
+      { sessionId: 2, playerId: 5, atMs: t0 + 30 * 60_000 }, { sessionId: 2, playerId: 6, atMs: t0 + 35 * 60_000 },
+    ],
     together: [['p20', 'p21']],
     newAccounts: [{ playerId: 30, createdAtMs: t0 }, { playerId: 31, createdAtMs: t0 + 8 * 60_000 }, { playerId: 32, createdAtMs: t0 + 19 * 60_000 }],
   });
   check('٩ ظهورات وأكثر ⇒ دائمان', companionKind(idx, P(1), P(2)) === 'REGULAR');
   check('٨ ظهورات ليس دائماً', !idx.regulars.has('p3'));
-  check('معاً ٥ من ٥ ⇒ لصيقان', companionKind(idx, P(3), P(4)) === 'CLOSE');
-  check('معاً ٤ من ٦ (أقلّ من ٨٠٪) ليسا لصيقين', companionKind(idx, P(5), P(6)) === null);
+  check('وصلا معاً ليلتين ⇒ لصيقان', companionKind(idx, P(3), P(4)) === 'CLOSE');
+  check('معاً ليلةً واحدة فقط ليسا لصيقين', companionKind(idx, P(5), P(6)) === null);
+  check('الحضور في المباريات نفسها لا يصنع لصيقين', companionKind(idx, P(1), P(3)) === null);
   check('حسابان بفارق ٨ دقائق ⇒ جديدان معاً', companionKind(idx, P(30), P(31)) === 'NEW_TOGETHER');
   check('بفارق ١١ دقيقة ليسا صاحبين', companionKind(idx, P(31), P(32)) === null);
   check('«لا يُفصلان» ليسا صاحبين', companionKind(idx, P(20), P(21)) === null && isTogether(idx, P(20), P(21)));

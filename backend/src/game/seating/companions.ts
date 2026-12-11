@@ -3,7 +3,9 @@
 // ══════════════════════════════════════════════════════
 // من هم الأصحاب:
 //   • الدائمون: ≥٩ ظهوراً في آخر ٢٠ مباراة منتهية حضوريّة في مدينة الفعاليّة — كلّ اثنين منهم صاحبان.
-//   • اللصيقان: معاً ≥٤ مرّات وفي ≥٨٠٪ من مباريات أقلّهما حضوراً.
+//   • اللصيقان: وصلا معاً (بفارق ≤دقيقتين) في ليلتين أو أكثر من ليالي تلك المباريات.
+//     (كان «معاً ≥٤ مباريات وفي ≥٨٠٪» — لكنّ مباريات الليلة الواحدة يحضرها الناس أنفسهم،
+//      فصار كلّ من حضر ليلةً «لصيقاً» لكلّ الحاضرين: ٢٨٢ زوجاً بدل ١٣. القياس 2026-12-11)
 //   • الجديدان معاً: حسابان بلا أيّ مباراة أُنشئا بفارق ≤١٠ دقائق.
 //   • «لا يُفصلان» (استثناء المالك): يُعفيان من الفصل بينهما ويجلسان متجاورين.
 // القاعدة: لا يتلاصق صاحبان (البُعد ١) إلّا مثبَّتَين في كرسيّيهما؛ ثمّ أبعد ما يمكن.
@@ -17,8 +19,8 @@ import { personKey, pairKey, circularDistance, normalizeSeatPhone } from './type
 export const COMPANION_DEFAULTS = {
   windowMatches: 20,
   regularMinApps: 9,
-  closeMinTogether: 4,
-  closeMinShare: 0.8,
+  closeArriveSec: 120,
+  closeMinNights: 2,
   newWindowMin: 10,
 };
 
@@ -48,6 +50,7 @@ export function emptyCompanionIndex(): CompanionIndex {
 /** يبني الفهرس من صفوف آخر المباريات + قواعد «لا يُفصلان» + الحسابات الجديدة */
 export function buildCompanionIndex(input: {
   appearances: Array<{ matchId: number; playerId: number }>;
+  arrivals?: Array<{ sessionId: number; playerId: number; atMs: number }>;
   together?: Array<[string, string]>;
   newAccounts?: Array<{ playerId: number; createdAtMs: number }>;
   opts?: Partial<typeof COMPANION_DEFAULTS>;
@@ -67,21 +70,30 @@ export function buildCompanionIndex(input: {
   idx.apps = new Map([...apps].map(([id, n]) => [`p${id}`, n]));
   for (const [id, n] of apps) if (n >= o.regularMinApps) idx.regulars.add(`p${id}`);
 
-  const co = new Map<string, number>();
-  for (const set of byMatch.values()) {
-    const ids = [...set].filter(id => (apps.get(id) || 0) >= o.closeMinTogether).sort((a, b) => a - b);
-    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
-      const k = `${ids[i]}|${ids[j]}`;
-      co.set(k, (co.get(k) || 0) + 1);
+  // اللصيقان: وصولٌ معاً في ليالٍ متعدّدة — أوّل دخولٍ لكلٍّ في كلّ جلسة
+  const nights = new Map<string, Set<number>>();
+  const bySession = new Map<number, Map<number, number>>();
+  for (const r of input.arrivals || []) {
+    if (!r.playerId || !Number.isFinite(r.atMs)) continue;
+    if (!bySession.has(r.sessionId)) bySession.set(r.sessionId, new Map());
+    const m = bySession.get(r.sessionId)!;
+    const cur = m.get(r.playerId);
+    if (cur === undefined || r.atMs < cur) m.set(r.playerId, r.atMs);
+  }
+  for (const [sid, m] of bySession) {
+    const arr = [...m].sort((x, y) => x[1] - y[1]);
+    for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) {
+      if (arr[j][1] - arr[i][1] > o.closeArriveSec * 1000) break;
+      const k = pairKey(`p${arr[i][0]}`, `p${arr[j][0]}`);
+      if (!nights.has(k)) nights.set(k, new Set());
+      nights.get(k)!.add(sid);
     }
   }
-  for (const [k, n] of co) {
-    const [a, b] = k.split('|').map(Number);
-    const fewer = Math.min(apps.get(a) || 0, apps.get(b) || 0);
-    if (n >= o.closeMinTogether && fewer > 0 && n >= o.closeMinShare * fewer) {
-      idx.close.add(pairKey(`p${a}`, `p${b}`));
-      idx.pairMembers.add(`p${a}`); idx.pairMembers.add(`p${b}`);
-    }
+  for (const [k, set] of nights) {
+    if (set.size < o.closeMinNights) continue;
+    idx.close.add(k);
+    const [a, b] = k.split('|');
+    idx.pairMembers.add(a); idx.pairMembers.add(b);
   }
   for (const [a, b] of input.together || []) {
     if (!a || !b || a === b) continue;
