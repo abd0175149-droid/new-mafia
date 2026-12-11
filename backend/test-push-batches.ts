@@ -26,7 +26,7 @@ function ok(cond: boolean, name: string, extra = '') {
   ok(/messaging\.sendEach\(batch\.map\(r => \{/.test(fn) && /dataFor\(r\.playerId\)/.test(fn), 'FCM: رسالة لكلّ جهاز تحمل رقم إشعار لاعبه');
   ok(!/sendEachForMulticast/.test(fn), 'لا حمولة واحدة للكلّ في الجماعيّ (كانت بلا رقم إشعار)');
   ok(/sendWebPush\(wp\.token\.slice\(9\), pushTitle, pushBody, type, dataFor\(wp\.playerId\)\)/.test(fn), 'الويب/آيفون: حمولة لكلّ اشتراك برقم لاعبه');
-  ok(/opts\.source === 'admin' \|\| playerIds\.length > 1/.test(fn), 'صفّ إرسالة لكلّ جماعيّ، ولما يرسله المدير ولو للاعبٍ واحد — لا لرسالة محادثةٍ فرديّة');
+  ok(/opts\.source === 'admin' \|\| \(playerIds\.length > 1 && !collapseTag\)/.test(fn), 'صفّ إرسالة لكلّ جماعيّ، ولما يرسله المدير ولو للاعبٍ واحد — لا لرسالة فرديّة ولا لتنبيهٍ مدموجٍ بالوسم (محادثة واتساب للإدارة)');
   ok((fn.match(/finishBatch\(/g) || []).length >= 2, 'الإرسالة تُغلق بأعدادها في المسارين (بلا أجهزة، وبعد الإرسال)');
   const preAt = fn.indexOf('recordSentMany(db, devicePlayers'), sendAt = fn.indexOf('messaging.sendEach('), dropAt = fn.indexOf('dropUnsent(db, devicePlayers.filter(pid => !successfulPlayerIds.has(pid))');
   ok(preAt > 0 && sendAt > preAt, 'الإيصال يُكتب قبل الإرسال — ردّ «وصل» أثناء إرسالةٍ طويلة لا يضيع (أوّل إرسالة: ٣ من ٦١١)', `${preAt} ${sendAt}`);

@@ -401,8 +401,9 @@ export async function sendPushToPlayers(
   const nidOf = new Map<number, number>();
   for (const r of insertedRows) if (r.playerId && !nidOf.has(r.playerId)) nidOf.set(r.playerId, r.id);
   const dataFor = (pid: number | null) => ({ ...data, ...ackFields(pid ? nidOf.get(pid) : null) });
-  // إشعارٌ تلقائيٌّ للاعبٍ واحد (رسالة محادثة مثلاً) ليس «إرسالة»: إيصاله يُحفظ ويُحسب في نوعه، بلا صفّ إرسالة
-  const batchId = opts.source === 'admin' || playerIds.length > 1
+  // إشعارٌ تلقائيٌّ للاعبٍ واحد ليس «إرسالة»، ولا المدموجُ بالوسم (تنبيه محادثة واتساب لثلاثةٍ من الإدارة
+  // كان يفتح صفّاً مع كلّ رسالة فيُغرق القائمة): إيصاله يُحفظ ويُحسب في نوعه، بلا صفّ إرسالة
+  const batchId = opts.source === 'admin' || (playerIds.length > 1 && !collapseTag)
     ? await startBatch(db, { type, title, body, recipients: playerIds.length, ...opts })
     : null;
 
