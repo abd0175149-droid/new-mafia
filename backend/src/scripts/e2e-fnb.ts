@@ -919,6 +919,9 @@ async function main() {
   r = await api(vURL(`/api/venue/invoices/${act15.id}/${gV.id}/pay`), { method: 'POST', headers: A, body: JSON.stringify({ expectedTotal: 5.7 }) });
   const [p15] = await q(sql`SELECT is_paid, venue_discount, grand_total, game_fee_amount FROM order_invoices WHERE activity_id = ${act15.id} AND player_id = ${gV.id}`);
   ok('التحصيل يجمّد الخصم والمبلغ، والدخوليّة كاملة (حصّة النادي لا تتأثّر)', r.body?.success === true && p15?.is_paid === true && p15?.venue_discount === '2.00' && p15?.grand_total === '5.70' && p15?.game_fee_amount === '3.00', JSON.stringify(p15));
+  // 🏷️ (2026-12-11) الخصم يتحمّله المكان ⟵ يُطرح من حصّته، فيبقى المحصَّل = المكان + النادي
+  const t15 = (await api(vURL(`/api/venue/money/night?activityId=${act15.id}`), { headers: A })).body?.totals;
+  ok('حساب الليلة: المكان 4.50 − 2.00 + خدمة 0.20 = 2.70، النادي 3، والمحصَّل 5.70 = مجموعهما', t15?.venue === 2.7 && t15?.club === 3 && t15?.collected === 5.7 && t15?.venueDiscount === 2, JSON.stringify(t15 && { v: t15.venue, c: t15.club, col: t15.collected, d: t15.venueDiscount }));
   r = await disc(1, 'بعد التحصيل');
   ok('لا خصم على فاتورةٍ محصَّلة', r.status === 400 || r.status === 409, JSON.stringify({ s: r.status, e: r.body?.error }));
   r = await api(vURL(`/api/venue/invoices/unpay/${(await q(sql`SELECT id FROM order_invoices WHERE activity_id = ${act15.id} AND player_id = ${gV.id}`))[0].id}`), { method: 'POST', headers: A });

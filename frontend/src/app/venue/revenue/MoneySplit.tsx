@@ -11,6 +11,8 @@ export interface SplitTotals {
   orders: number; topup: number; water: number; loyalty: number; feeCount: number;
   /** 🧾 ضريبة الخدمة المحصَّلة — للمكان كاملةً (داخلةٌ في venue) */
   service?: number;
+  /** 🏷️ خصم المكان — يتحمّله المكان (مطروحٌ من venue) */
+  venueDiscount?: number;
 }
 
 export function MoneySplit({ t, emptyText = 'لا شيء محصَّل في هذه الفترة بعد' }: { t: SplitTotals; emptyText?: string }) {
@@ -41,6 +43,7 @@ export function MoneySplit({ t, emptyText = 'لا شيء محصَّل في هذ�
               طلبات <span className="vc-num">{f2(t.orders)}</span> + تكملة حدّ أدنى <span className="vc-num">{f2(t.topup)}</span>
               {t.water > 0 && <> + ماء <span className="vc-num">{f2(t.water)}</span></>}
               {(t.service ?? 0) > 0 && <> + ضريبة خدمة <span className="vc-num">{f2(t.service ?? 0)}</span></>}
+              {(t.venueDiscount ?? 0) > 0 && <> − خصم <span className="vc-num">{f2(t.venueDiscount ?? 0)}</span></>}
             </div>
           </div>
           <Amount value={f2(t.venue)} size={20} unit={false} />

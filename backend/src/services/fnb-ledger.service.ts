@@ -495,9 +495,10 @@ export async function moneySummary(db: Database, locId: number, period: string, 
     nights.push({
       activityId: Number(x.id), activityName: x.name, activityDate: isoUtc(x.date),
       collected: r2(n(x.collected)),
-      venue: r2(n(x.orders) - n(x.comp) + n(x.topup) + n(x.water) + n(x.service)),
+      // 🏷️ خصم المكان يتحمّله المكان ⟵ يُطرح من حصّته (2026-12-11) — فيبقى المحصَّل = المكان + النادي
+      venue: r2(n(x.orders) - n(x.comp) + n(x.topup) + n(x.water) + n(x.service) - n(x.venue_discount)),
       club: r2(n(x.fees) - n(x.loyalty)),
-      orders: r2(n(x.orders)), topup: r2(n(x.topup)), water: r2(n(x.water)), service: r2(n(x.service)),
+      orders: r2(n(x.orders)), topup: r2(n(x.topup)), water: r2(n(x.water)), service: r2(n(x.service)), venueDiscount: r2(n(x.venue_discount)),
       fees: r2(n(x.fees)), loyalty: r2(n(x.loyalty)),
       feeCount: Number(x.fee_count) || 0, paidCount: Number(x.paid_count) || 0, freeCount: Number(x.free_count) || 0,
       due: L?.totals.due ?? 0, dueCount: L?.totals.dueCount ?? 0,
@@ -506,7 +507,7 @@ export async function moneySummary(db: Database, locId: number, period: string, 
   const sum = (k: string) => r2(nights.reduce((s, x: any) => s + (x[k] as number), 0));
   const totals = {
     collected: sum('collected'), venue: sum('venue'), club: sum('club'),
-    orders: sum('orders'), topup: sum('topup'), water: sum('water'), service: sum('service'), fees: sum('fees'), loyalty: sum('loyalty'),
+    orders: sum('orders'), topup: sum('topup'), water: sum('water'), service: sum('service'), venueDiscount: sum('venueDiscount'), fees: sum('fees'), loyalty: sum('loyalty'),
     feeCount: nights.reduce((s, x) => s + x.feeCount, 0), paidCount: nights.reduce((s, x) => s + x.paidCount, 0),
     freeCount: nights.reduce((s, x) => s + x.freeCount, 0),
   };
@@ -593,7 +594,7 @@ export async function nightAccount(db: Database, locId: number, activityId: numb
   const played = (await playersWhoPlayed(db, activityId)).length;
 
   const ordersT = r2(n(p?.orders)), topup = r2(n(p?.topup)), water = r2(n(p?.water)), comp = r2(n(p?.comp));
-  const service = r2(n(p?.service));
+  const service = r2(n(p?.service)), venueDiscount = r2(n(p?.venue_discount));
   const fees = r2(n(p?.fees)), loyalty = r2(n(p?.loyalty));
   // 💵 كيف دُفع المحصَّل (2026-11-01) — كم يجب أن يكون في الدرج نقداً. «غير مسجَّل» = حُصّل قبل تسجيل الطريقة
   const [bm] = rows(await db.execute(sql`SELECT
@@ -619,8 +620,8 @@ export async function nightAccount(db: Database, locId: number, activityId: numb
       autoWaterEnabled: L.autoWaterEnabled, waterPrice: L.waterPrice, serviceRate: L.serviceRate,
     },
     totals: {
-      collected: r2(n(p?.collected)), venue: r2(ordersT - comp + topup + water + service), club: r2(fees - loyalty),
-      orders: r2(ordersT - comp), comp, topup, water, service, fees, loyalty,
+      collected: r2(n(p?.collected)), venue: r2(ordersT - comp + topup + water + service - venueDiscount), club: r2(fees - loyalty),
+      orders: r2(ordersT - comp), comp, topup, water, service, venueDiscount, fees, loyalty,
       feeCount: Number(p?.fee_count) || 0, paidCount: Number(p?.paid_count) || 0,
       due: L.totals.due, dueCount: L.totals.dueCount,
     },
@@ -695,7 +696,7 @@ export async function settlementsOverview(db: Database, from: string, to: string
     const account = await clubAccount(db, locId);
     const nightsDetail = acts.map((x: any) => ({
       activityId: Number(x.id), activityName: x.name, activityDate: isoUtc(x.date),
-      collected: r2(n(x.collected)), venue: r2(n(x.orders) - n(x.comp) + n(x.topup) + n(x.water) + n(x.service)), club: r2(n(x.fees) - n(x.loyalty)),
+      collected: r2(n(x.collected)), venue: r2(n(x.orders) - n(x.comp) + n(x.topup) + n(x.water) + n(x.service) - n(x.venue_discount)), club: r2(n(x.fees) - n(x.loyalty)),
       service: r2(n(x.service)),
       feeCount: Number(x.fee_count) || 0, paidCount: Number(x.paid_count) || 0, freeCount: Number(x.free_count) || 0,
     }));
