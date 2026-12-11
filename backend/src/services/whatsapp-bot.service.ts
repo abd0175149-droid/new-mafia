@@ -36,6 +36,7 @@ import { pollMenusOn } from './wa-transport/web.transport.js';
 import { transportSettings } from './wa-transport/settings.js';
 import { claimsHandoff } from './wa-handoff-guard.js';
 import { withGeminiResilience } from './gemini-resilience.js';
+import { aiAliasFor, aliasContents, aliasDeep, geminiBlockReason } from './wa-ai-alias.js';
 import { emitStateSanitized } from '../sockets/broadcast.util.js';
 import { sendPushToStaffByPermission, sendPushToPlayers } from './fcm.service.js';
 import { EXT_TOOLS_DEFAULTS, EXT_ALWAYS_ADMIN_ONLY, extToolDeclarations, execExtTool, handleExtButton, transcribePendingAudio, alertAdminsWA, auditBot, offerFreedSeat, captureSurveyNote, type ExtHelpers } from './wa-bot-ext.service.js';
@@ -706,8 +707,10 @@ async function geminiCallOnce(settings: any, model: string, timeoutMs: number, s
     const data: any = await res.json().catch(() => ({}));
     if (!res.ok) { const e: any = new Error(data?.error?.message || `Gemini HTTP ${res.status}`); e.status = res.status; throw e; }
     const parts = data?.candidates?.[0]?.content?.parts || [];
+    // 🚫 رفضُ المرشّح يصل HTTP 200 بلا أجزاء — كان يُقرأ ردّاً فارغاً فيصمت البوت (لين #1766، 2026-12-11)
+    const blockReason = geminiBlockReason(data);
     // 📊 usageMetadata: أعداد التوكنز الفعلية لهذا النداء (أساس التكلفة الحقيقية)
-    return { parts, usage: data?.usageMetadata || {} };
+    return { parts, usage: data?.usageMetadata || {}, blockReason };
   } finally {
     clearTimeout(timer);
   }
@@ -3482,7 +3485,7 @@ export async function runAgent(opts: {
   //    فتنكسر البادئة بعد الموجّه مباشرة وتُفوتَر قاعدة المعرفة (≈نصف التوكنز) كاملةً مع كلّ نداء.
   // 🎭 العيلة: قسم الهويّة بصوت الرقم الذي يردّ (الدون كما كتبه المالك، وغيره من شخصيّته)
   const { personaPrompt } = await import('./wa-transport/persona.js');
-  const systemText = [
+  const rawSystemText = [
     personaPrompt(settings.systemPrompt || '', conv),
     '\n───── قاعدة معرفة النادي ─────\n' + settings.knowledgeBase,
     '\n───── حقائق حيّة من النظام (تتقدّم على قاعدة المعرفة عند التعارض) ─────\n' + (opts.liveFacts || ''),
@@ -3490,9 +3493,12 @@ export async function runAgent(opts: {
     '\n───── بطاقة العميل الحالي ─────\n' + opts.customerCard,
     channelNote(conv),
   ].join('\n');
+  // 🪪 اسمٌ بديل لهذه المحادثة (wa-ai-alias.ts): ما يذهب للنموذج وحده، والقاعدة كما هي
+  const alias = await aiAliasFor(conv);
+  const systemText = alias ? alias(rawSystemText) : rawSystemText;
 
   const ctx: ToolCtx = { conv, dryRun, interactives: [], settings };
-  const contents = [...opts.history];
+  const contents = alias ? aliasContents(opts.history, alias) : [...opts.history];
   const toolTrace: Array<{ name: string; args: any; result: any }> = [];
   const toolNames = toolDecls.map((d: any) => d.name);
   let finalText = '';
@@ -3520,6 +3526,15 @@ export async function runAgent(opts: {
     usageAcc.cachedTokens += Number(usage?.cachedContentTokenCount || 0);
     const fnCalls = parts.filter((p: any) => p.functionCall);
     const textPart = parts.filter((p: any) => typeof p.text === 'string').map((p: any) => p.text).join('\n').trim();
+
+    // 🚫 رفضه المرشّح: لا ردّ ولا أداة. كان يُرسَل «لا شيء» فيصمت البوت بلا أثر —
+    //    الآن خطأٌ غير عابر ⟵ مسار الفشل المعتاد (اعتذارٌ للعميل + تحويلٌ للإدارة + تنبيه)
+    if (fnCalls.length === 0 && !textPart && (gen as any).blockReason) {
+      const e: any = new Error(`AI_BLOCKED ${(gen as any).blockReason} — رفض مرشّح النموذج المحادثة (غالباً اسمٌ فيها؛ أضِف له اسماً بديلاً)`);
+      e.blocked = (gen as any).blockReason;
+      e.toolsRan = toolTrace.filter(t => !t.name.startsWith('🛡️')).length;
+      throw e;
+    }
 
     if (fnCalls.length === 0) {
       // 🛡️ حارس التسريب: اسم أداة/كود بالنص ⟵ محاولة تصحيح واحدة يستدعيها فيها فعلياً
@@ -3550,7 +3565,7 @@ export async function runAgent(opts: {
       const { name, args } = fc.functionCall;
       const result = await execTool(name, args || {}, ctx);
       toolTrace.push({ name, args: args || {}, result });
-      responseParts.push({ functionResponse: { name, response: { result } } });
+      responseParts.push({ functionResponse: { name, response: { result: alias ? aliasDeep(result, alias) : result } } });
     }
     contents.push({ role: 'user', parts: responseParts });
 
@@ -4038,10 +4053,14 @@ ${rows.length} حجزاً: ${dueBreakdown(rows)} = *${total2} د.أ*
       // الفشل الآمن: اعتذار + تحويل حسب الإعدادات
       const failMsg = settings.failMessage || DEFAULT_FAIL_MESSAGE;
       try { await sendMessage({ conversationId: convId, text: failMsg, source: 'system' }); } catch { /* تجاهل */ }
-      if (settings.failHandoff) {
+      // 🚫 رفضُ المرشّح يتكرّر مع كلّ رسالة من المحادثة نفسها ⟵ الإدارة تعرف دائماً، ولو أُطفئ التحويل
+      if (settings.failHandoff || err?.blocked) {
         await db.update(waConversations).set({ needsAttention: true, botPausedUntil: new Date(Date.now() + 3600e3), updatedAt: new Date() } as any)
           .where(eq(waConversations.id, convId));
-        void alertAdminsWA(`botfail:${convId}:${Math.floor(Date.now() / 3600e3)}`, `خلل بالبوت: ${conv.displayName || conv.phone} بانتظار ردّ بشريّ (${String(err?.message || '').slice(0, 80)}).`, { exceptConvId: convId });
+        const why = err?.blocked
+          ? `نموذج الذكاء رفض المحادثة (${err.blocked}) — غالباً كلمةٌ في الاسم؛ ردّوا يدويّاً`
+          : String(err?.message || '').slice(0, 80);
+        void alertAdminsWA(`botfail:${convId}:${Math.floor(Date.now() / 3600e3)}`, `خلل بالبوت: ${conv.displayName || conv.phone} بانتظار ردّ بشريّ (${why}).`, { exceptConvId: convId });
         notifyAdmins('⚠️ خلل بالبوت — عميل بانتظار رد', conv.displayName || conv.phone, { conversationId: convId, url: `/admin/whatsapp?conv=${convId}`, tag: `wa-conv-${convId}` }).catch(() => {});
       }
     }
