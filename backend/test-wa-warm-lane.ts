@@ -13,8 +13,15 @@ let pass = 0, fail = 0;
 const ok = (c: boolean, n: string, x = '') => { if (c) pass++; else { fail++; console.log('  ✗', n, x); } };
 
 (async () => {
+  // الفحص الثابت: الأحزمة الثلاثة تحكم الحكم نفسه — الموجّه، وبوّابة الطابور، والعامل
+  const fs = await import('fs');
+  const wt = fs.readFileSync('src/services/wa-transport/web.transport.ts', 'utf8');
+  ok(/webLaneBlockedReason\(lane, \{ otp: !!saved\?\.payload\?\.phoneOtp, recentInbound \}, line\.id\)/.test(wt), 'بوّابة الطابور (enqueueWeb) تمرّر «راسل للتوّ» — كانت تُسقط التثبيت بعد أن أخرجه الموجّه');
+  ok(/if \(onlyReplyDays\) jobSql = warmLaneJob\(lane, l, mineO\)/.test(wt), 'العامل: أيّام الردود ⟵ طابور من راسل للتوّ لا التوقّف');
+  const ib = fs.readFileSync('src/services/whatsapp-inbox.service.ts', 'utf8');
+  ok(/enqueueWeb\(saved, routingConv,/.test(ib), 'sendMessage يمرّر المحادثة بخطوطها');
   const url = process.env.TEST_PG_URL;
-  if (!url) { console.log('⏭️  TEST_PG_URL غير مضبوط — تخطّي'); process.exit(0); }
+  if (!url) { console.log(`⏭️  TEST_PG_URL غير مضبوط — تخطّي جزء القاعدة (${pass}/${pass + fail} ثابت)`); process.exit(fail ? 1 : 0); }
   const pool = new pg.Pool({ connectionString: url });
   const db = drizzle(pool);
   const { warmLaneJob } = await import('./src/services/wa-transport/web.transport.js');

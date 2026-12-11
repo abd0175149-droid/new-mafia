@@ -1120,7 +1120,7 @@ export async function sendMessage(input: SendMessageInput) {
         lineId, kind,
       } as any)
       .returning();
-    saved = await enqueueWeb(saved, conv, content, lane, input.priority, lineId, route);
+    saved = await enqueueWeb(saved, routingConv, content, lane, input.priority, lineId, route);   // بخطوطه: حكم «راسل هذا الخطّ» كالموجّه
   }
 
   // ── تحديث المحادثة (+ إيقاف البوت 30 دقيقة عند رد بشري) ──

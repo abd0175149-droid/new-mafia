@@ -21,7 +21,7 @@ import { waMessages, waConversations } from '../../schemas/admin.schema.js';
 import { buildCloudBody, WA_CAPTION_MAX } from './cloud.transport.js';
 import { transportSettings } from './settings.js';
 import { channelSuspendedReason } from './locks.js';
-import { isLineReady, webConfigured, webLaneBlockedReason, replyOnlyUntil } from './router.js';
+import { isLineReady, webConfigured, webLaneBlockedReason, replyOnlyUntil, wroteRecently } from './router.js';
 import { renderInteractive, renderPoll, saveMenu } from './menu-emulation.js';
 import { pollVotesReady } from './web.health.js';
 import * as gw from './openwa.client.js';
@@ -127,7 +127,10 @@ export async function enqueueWeb(saved: any, conv: any, c: OutboundContent, lane
     const err: any = new Error('رقم الأعمال غير مهيّأ'); err.code = 'CHANNEL_UNAVAILABLE'; throw err;
   }
   // 🛡️ حماية الرقم (المنفذ الوحيد إلى الطابور): الموجِّه وsendMessage يفحصانها قبل كتابة الصفّ — هذا حزامٌ ثانٍ
-  const block = webLaneBlockedReason(lane, { otp: !!saved?.payload?.phoneOtp }, line.id);
+  //    من راسل هذا الخطّ خلال ٢٤ ساعة: الحكم نفسه الذي أخرجه الموجّه (تثبيت حجزٍ طلبه للتوّ — 2026-12-11)
+  const recentInbound = !!conv && wroteRecently({ ...conv, webLastInboundAt: conv.webLastInboundAt ?? conv.web_last_inbound_at,
+    lastLineId: conv.lastLineId ?? conv.last_line_id }, line.id);
+  const block = webLaneBlockedReason(lane, { otp: !!saved?.payload?.phoneOtp, recentInbound }, line.id);
   if (block) {
     await db.update(waMessages).set({ status: 'failed', errorMessage: block.slice(0, 300) } as any).where(eq(waMessages.id, saved.id)).catch(() => {});
     const err: any = new Error(block); err.code = 'CHANNEL_UNAVAILABLE'; throw err;
