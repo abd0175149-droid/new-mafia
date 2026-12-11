@@ -26,6 +26,8 @@ export interface Persona {
   likes: string; bans: string;
   /** رقم ميتا: عُرفه أنّه لا يرسل لأحد من نفسه (قيد نافذة ٢٤ ساعة جزءٌ من قصّته) */
   noInitiate?: boolean;
+  /** صورة الشخصيّة (رابط /personas/… أو https) — البطاقة تعرض الرمز إن غابت */
+  image?: string;
 }
 
 export interface WaLine {

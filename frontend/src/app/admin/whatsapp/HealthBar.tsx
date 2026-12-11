@@ -14,7 +14,7 @@ const ago = (iso: string) => { const m = Math.round((Date.now() - new Date(iso).
 
 // رقم الأعمال (جلسة OpenWA) — يظهر حين تكون القناة مهيّأة. التفاصيل والربط في «الإدارة ← القنوات»
 const WEB_STATUS_AR: Record<string, string> = { ready: 'يعمل', qr_ready: 'ينتظر الربط', disconnected: 'مفصول', created: 'غير مربوط', unreachable: 'البوّابة لا تستجيب', failed: 'فشل', initializing: 'يبدأ…', authenticating: 'يتحقّق…' };
-const MODE_AR: Record<string, string> = { cloud_only: 'ميتا وحدها', dual: 'مزدوج', web_primary: 'الجلسة أوّلاً', web_final: 'الجلسة + ميتا للتحويل' };
+const MODE_AR: Record<string, string> = { cloud_only: 'ميتا وحدها', dual: 'مزدوج', web_primary: 'الجلسة أوّلاً', web_final: 'الجلسة + ميتا للتحويل', family: 'العيلة' };
 
 export function useWaHealth(apiFetch: Fetcher, onOpenChannels: () => void): { strip: ReactNode; panel: ReactNode; webIssue: string | null; webReady: boolean } {
   const [h, setH] = useState<any>(null);
@@ -32,8 +32,13 @@ export function useWaHealth(apiFetch: Fetcher, onOpenChannels: () => void): { st
   }, [apiFetch]);
 
   const web = c?.configured?.web ? (c.web || {}) : null;
-  const webOk = web ? web.ready && !web.locked : true;
-  const webIssue = web && !webOk ? `رقم الأعمال ${web.locked ? 'مقفل' : (WEB_STATUS_AR[web.status] || web.status)}` : null;
+  // 👨‍👩‍👦 العيلة: كلّ رقم أعمال على حدة — المعطَّل منها يُسمّى باسم شخصيّته
+  const lines: any[] = c?.settings?.mode === 'family' && Array.isArray(c?.webLines) && c.webLines.length > 1 ? c.webLines.filter((x: any) => x.configured) : [];
+  const badLines = lines.filter((x: any) => !x.ready || x.locked);
+  const webOk = lines.length ? !badLines.length : web ? web.ready && !web.locked : true;
+  const webIssue = lines.length
+    ? (badLines.length ? badLines.map((x: any) => `«${x.persona?.name || x.lineCode}» ${x.locked ? 'مقفل' : (WEB_STATUS_AR[x.status] || x.status)}`).join(' · ') : null)
+    : web && !webOk ? `رقم الأعمال ${web.locked ? 'مقفل' : (WEB_STATUS_AR[web.status] || web.status)}` : null;
   const queued = c?.outbox ? c.outbox.queued.reply + c.outbox.queued.timely + c.outbox.queued.bulk : 0;
 
   const webReady = !!web && !!web.ready && !web.locked;
@@ -55,7 +60,8 @@ export function useWaHealth(apiFetch: Fetcher, onOpenChannels: () => void): { st
       <i className={`wa-dot${lvl === 'off' ? '' : ` ${lvl}`}`} />
       <span className="trunc grow">
         <b>{locked ? 'الإرسال من رقم ميتا مقفل' : h ? h.summary : 'رقم ميتا: لا بيانات'}</b>
-        {web && <span className="wa-only-desk"> · رقم الأعمال: {WEB_STATUS_AR[web.status] || web.status}{web.locked ? ' — مقفل' : ''}</span>}
+        {lines.length ? <span className="wa-only-desk"> · {lines.map((x: any) => `${x.persona?.emoji || ''} ${x.persona?.name || x.lineCode}: ${x.locked ? 'مقفل' : (WEB_STATUS_AR[x.status] || x.status)}`).join(' · ')}</span>
+          : web && <span className="wa-only-desk"> · رقم الأعمال: {WEB_STATUS_AR[web.status] || web.status}{web.locked ? ' — مقفل' : ''}</span>}
       </span>
       <span className="end">{h?.checkedAt && <span className="wa-only-desk">{ago(h.checkedAt)}</span>}<ChevronLeft /></span>
     </button>

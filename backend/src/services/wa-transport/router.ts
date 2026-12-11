@@ -28,6 +28,8 @@ export interface PickOpts {
   otp?: boolean;
   /** الموظّف اختار الخطّ (أو مستدعٍ يفرضه) */
   lineId?: number | null;
+  /** معاينة البثّ: توزيعٌ محلّيّ يُضاف لحمل اليوم — يحاكي التوازن بلا تحريك العدّاد الحقيقيّ */
+  bulkLoad?: Map<number, number>;
 }
 
 /** بلا خطّ: هل يوجد رقم أعمالٍ مهيّأ؟ مع خطّ: هذا الخطّ وحده */
@@ -283,7 +285,8 @@ function familyPick(conv: ConvRoutingRow, lane: Lane, opts: PickOpts): PickResul
   if (lane === 'bulk') {
     const open = warmLines.filter(l => ['ok', 'down'].includes(states.get(l.id)!.st));
     if (open.length) {
-      const pick = open.reduce((a, b) => (loadOf(b.id) < loadOf(a.id) ? b : a));
+      const ld = (id: number) => loadOf(id) + (opts.bulkLoad?.get(id) || 0);
+      const pick = open.reduce((a, b) => (ld(b.id) < ld(a.id) ? b : a));
       return web(pick);
     }
     const why = warmLines.length ? states.get(warmLines[0].id)!.reason : null;

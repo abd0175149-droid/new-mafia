@@ -21,7 +21,7 @@ import { Banner, Chip, Field, Meter, PageHead, Pop, Seg, Setting, Toggle } from 
 type Fetcher = (path: string, opts?: RequestInit) => Promise<any>;
 type Filter = 'all' | 'players' | 'visitors' | 'booked_upcoming' | 'activity' | 'not_booked_activity' | 'played';
 interface Tpl { id: number; name: string; body: string; usedCount: number }
-interface Target { id: number; phone: string; name: string; isPlayer: boolean; rank: string; windowClosesAt: string | null; via?: 'cloud' | 'web' | null }
+interface Target { id: number; phone: string; name: string; isPlayer: boolean; rank: string; windowClosesAt: string | null; via?: 'cloud' | 'web' | null; viaLine?: number | null }
 
 const FILTERS: Array<{ key: Filter; label: string }> = [
   { key: 'all', label: 'الكلّ' },
@@ -87,6 +87,13 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
   const [lineSince, setLineSince] = useState('');
   const since = line === 'two_way' ? lineSince : '';
   const [aud, setAud] = useState<any>(null);
+  // 👨‍👩‍👦 العيلة: هويّة كلّ رقم — لعرض توزيع البثّ عليها
+  const [famLines, setFamLines] = useState<Map<number, any>>(new Map());
+  useEffect(() => {
+    apiFetch('/api/whatsapp/lines/brief')
+      .then((d: any) => { if (d?.mode === 'family') setFamLines(new Map((d.lines || []).map((l: any) => [Number(l.id), l]))); })
+      .catch(() => {});
+  }, [apiFetch]);
   const [activityId, setActivityId] = useState<number | null>(null);
   // 🎲 «لعبوا معنا»: الفعاليّات السابقة المختارة، و«ولم يحجزوا بعد في» الفعاليّة القادمة (activityId)
   const [playedIds, setPlayedIds] = useState<number[]>([]);
@@ -754,7 +761,10 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
             <SummaryRow label="العدد">
               <b className="ltr" style={{ fontSize: 20, color: 'var(--gold)' }}>{targets.length}</b> <span style={{ color: 'var(--ink-2)' }}>مستلماً</span>
               {excluded.size > 0 && <span className="muted"> · استبعدت {excluded.size}</span>}
-              {aud?.byChannel && <div className="muted" style={SMALL}>ميتا <bdi className="ltr">{aud.byChannel.cloud}</bdi> · رقم الأعمال <bdi className="ltr">{aud.byChannel.web}</bdi></div>}
+              {aud?.byChannel && (famLines.size && aud.byLine && Object.keys(aud.byLine).length
+                ? <div className="muted" style={SMALL}>يتوزّع على العيلة: {Object.entries(aud.byLine).map(([id, n]) => { const l = famLines.get(Number(id)); return <span key={id} style={{ whiteSpace: 'nowrap' }}>{l ? `${l.emoji} ${l.name}` : `#${id}`} <bdi className="ltr">{String(n)}</bdi>{'  '}</span>; })}
+                    · كلّ رقمٍ بطابوره وفاصله، لمن راسله وحده</div>
+                : <div className="muted" style={SMALL}>ميتا <bdi className="ltr">{aud.byChannel.cloud}</bdi> · رقم الأعمال <bdi className="ltr">{aud.byChannel.web}</bdi></div>)}
               {aud?.capped && <div style={{ ...SMALL, color: 'var(--warn)' }}>الجمهور أكبر من السقف — يُرسل لأوّل {aud.maxTargets}</div>}
               {aud?.estimate && <div style={{ ...SMALL, color: 'var(--ch-web)' }}>نحو {aud.estimate.minutesFirstDay} دقيقة اليوم{aud.estimate.days > 1 ? ` — تكتمل خلال ${aud.estimate.days} أيّام (${aud.estimate.perDay} يوميّاً)` : ''}</div>}
             </SummaryRow>
@@ -790,7 +800,9 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
                           <span className="trunc" style={{ display: 'block', font: '500 14px/20px var(--font-sans)' }}>{r.name}</span>
                           <span className="muted" style={{ display: 'block', ...SMALL }}><span className="ltr">{r.phone}</span>{r.rank ? ` · ${r.rank}` : r.isPlayer ? '' : ' · زائر'}</span>
                         </span>
-                        {r.via === 'web'
+                        {r.via === 'web' && famLines.get(Number(r.viaLine))
+                          ? <span className="wa-badge web" title={`يصله من ${famLines.get(Number(r.viaLine)).name}`} style={{ color: famLines.get(Number(r.viaLine)).color }}>{famLines.get(Number(r.viaLine)).emoji}</span>
+                          : r.via === 'web'
                           ? <span className="wa-badge web" title="يصله من رقم الأعمال — بلا نافذة"><Smartphone aria-label="رقم الأعمال" /></span>
                           : <span className="row muted" style={{ ...SMALL, gap: 4, whiteSpace: 'nowrap' }} title="الوقت المتبقّي قبل إغلاق نافذته"><Hourglass className="s" aria-hidden /> {r.windowClosesAt ? hoursLeft(r.windowClosesAt) : '—'}</span>}
                       </label>

@@ -16,7 +16,7 @@ import { cloudConfigured } from '../services/wa-transport/cloud.transport.js';
 import { TRANSPORT_MODES, type Channel } from '../services/wa-transport/types.js';
 
 const router = Router();
-const MODE_AR: Record<string, string> = { cloud_only: 'ميتا وحدها', dual: 'مزدوج', web_primary: 'الجلسة أوّلاً', web_final: 'الجلسة + ميتا للتحويل' };
+const MODE_AR: Record<string, string> = { cloud_only: 'ميتا وحدها', dual: 'مزدوج', web_primary: 'الجلسة أوّلاً', web_final: 'الجلسة + ميتا للتحويل', family: 'العيلة' };
 
 async function audit(req: Request, action: string, labelAr: string, details: any) {
   try {
@@ -27,7 +27,7 @@ async function audit(req: Request, action: string, labelAr: string, details: any
 }
 
 async function snapshot() {
-  const { getWebHealth } = await import('../services/wa-transport/web.health.js');
+  const { getWebHealth, getAllWebHealth } = await import('../services/wa-transport/web.health.js');
   const { outboxStats } = await import('../services/wa-transport/web.transport.js');
   const { getWaHealth } = await import('../services/wa-health.service.js');
   const { getDB: g } = await import('../config/db.js');
@@ -44,6 +44,8 @@ async function snapshot() {
     configured: { cloud: cloudConfigured(), web: webConfigured() },
     locks: allLocks(),
     web: getWebHealth(),
+    // 👨‍👩‍👦 كلّ أرقام الأعمال (العيلة) — الشريط يقول أيّها تعطّل
+    webLines: getAllWebHealth(),
     cloud: getWaHealth(),
     outbox: webConfigured() ? await outboxStats().catch(() => null) : null,
     historyImport: imp,

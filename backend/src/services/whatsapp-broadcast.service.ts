@@ -132,6 +132,7 @@ export async function previewAudience(q: AudienceQuery) {
      ORDER BY COALESCE(c.last_inbound_at, c.last_message_at, c.created_at) DESC LIMIT ${maxTargets() + 50}
   `);
   const ex = new Set((q.excludeIds || []).map(Number));
+  const previewLoad = new Map<number, number>();   // 👨‍👩‍👦 التوازن كما سيحدث عند الإرسال (بلا تحريك العدّاد)
   // 🔀 القناة التي سيخرج منها كلٌّ — ميتا لمن نافذته عندها مفتوحة، ورقم الأعمال لغيره (بحسب الوضع)
   const rows = rowsOf(r).filter((x: any) => !ex.has(Number(x.id))).map((x: any) => {
     const pk = pickChannel({
@@ -139,7 +140,8 @@ export async function previewAudience(q: AudienceQuery) {
       cloudLastInboundAt: x.cloud_last_inbound_at, lastInboundAt: x.last_inbound_at, webChatId: x.web_chat_id,
       primaryLineId: x.primary_line_id, lastLineId: x.last_line_id, webLastInboundAt: x.web_last_inbound_at,
       lines: Array.isArray(x.conv_lines) ? x.conv_lines : undefined,
-    }, 'bulk');
+    }, 'bulk', { bulkLoad: previewLoad });
+    if (pk.channel === 'web' && pk.lineId != null) previewLoad.set(pk.lineId, (previewLoad.get(pk.lineId) || 0) + 1);
     const via = pk.channel;
     return {
       id: Number(x.id), phone: x.phone, name: x.player_name || x.display_name || x.phone, isPlayer: !!x.player_id,
@@ -152,7 +154,10 @@ export async function previewAudience(q: AudienceQuery) {
   void WINDOW_MARGIN;
   const cap = maxTargets();
   const byChannel = { cloud: rows.filter((x: any) => x.via === 'cloud').length, web: rows.filter((x: any) => x.via === 'web').length };
-  return { total: rows.length, rows: rows.slice(0, cap), capped: rows.length > cap, byChannel, maxTargets: cap, estimate: estimateWeb(Math.min(byChannel.web, cap)) };
+  // 👨‍👩‍👦 كم يخرج من كلّ رقم (العيلة)
+  const byLine: Record<string, number> = {};
+  for (const x of rows.slice(0, cap)) if (x.via === 'web' && x.viaLine != null) byLine[x.viaLine] = (byLine[x.viaLine] || 0) + 1;
+  return { total: rows.length, rows: rows.slice(0, cap), capped: rows.length > cap, byChannel, byLine, maxTargets: cap, estimate: estimateWeb(Math.min(byChannel.web, cap)) };
 }
 
 // ══════════════════════════════════════════════════════

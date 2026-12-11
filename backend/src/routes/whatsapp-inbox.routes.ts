@@ -31,9 +31,9 @@ const router = Router();
 
 // 🔀 من أيّ رقمٍ سيخرج الردّ الآن، وهل يمكن الردّ أصلاً — يغني الواجهة عن حساب النافذة بنفسها
 //    (على رقم الأعمال لا نافذة، فحسابها من lastInboundAt في المتصفّح يكذب)
-function routeInfo(c: any): { windowOpen: boolean; sendVia: 'cloud' | 'web' | null; cloudWindowOpen: boolean } {
+function routeInfo(c: any): { windowOpen: boolean; sendVia: 'cloud' | 'web' | null; cloudWindowOpen: boolean; sendLineId: number | null } {
   const p = pickChannel(c, 'reply');
-  return { windowOpen: p.channel !== null, sendVia: p.channel, cloudWindowOpen: cloudWindowOpen(c) };
+  return { windowOpen: p.channel !== null, sendVia: p.channel, cloudWindowOpen: cloudWindowOpen(c), sendLineId: p.lineId ?? null };
 }
 
 // 🔀 تعابير العرض لكلّ رقم: غير المقروء، آخر وارد (النافذة)، آخر رسالة.
@@ -453,9 +453,12 @@ router.get('/conversations/:id/messages', authenticate, adminOnly, async (req: R
       playerName = pl?.name || null;
     }
 
+    // 👨‍👩‍👦 الأرقام التي راسلها (منتقي الموظّف) والرقم الذي سيخرج منه الردّ
+    const { loadConvLines } = await import('../services/whatsapp-inbox.service.js');
+    const warmLines = await loadConvLines(db, conv.id);
     res.json({
       success: true,
-      conversation: { ...conv, avatarUrl, playerName, botActive: isBotActive(conv), ...routeInfo(conv) },
+      conversation: { ...conv, avatarUrl, playerName, botActive: isBotActive(conv), ...routeInfo({ ...conv, lines: warmLines }), warmLines },
       messages, // الأحدث أولاً
       pending,  // في الطابور — الأقدم أولاً
       hasMore: messages.length === limit,
