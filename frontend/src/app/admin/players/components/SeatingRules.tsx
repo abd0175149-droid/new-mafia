@@ -12,6 +12,7 @@ import { swalConfirm } from '@/lib/swal';
 import { Banner, Empty, Field, Skel } from '../../whatsapp/wa-ui';
 import { Avatar } from './PlayerBits';
 import { apiFetch } from './shared';
+import SeatCompanions from './SeatCompanions';
 
 const GENDER_OPTIONS = [
   { value: 'NONE', label: 'لا قيود' },
@@ -194,6 +195,7 @@ export default function SeatingRules({ players, setPlayers, showToast, onLoadPla
 
   return (
     <div className="stack" style={{ gap: 16 }}>
+      <SeatCompanions players={players} showToast={showToast} />
       <div className={`wa-card pl-seatadd${globalDropdownOpen ? ' open' : ''}`}>
         <div className="grow">
           <b className="pl-seat-title">قيود الجلوس الذكيّ</b>

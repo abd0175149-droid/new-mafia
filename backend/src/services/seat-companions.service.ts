@@ -193,3 +193,36 @@ export async function companionIssuesFor(state: any, index?: CompanionIndex): Pr
       .map(t => ({ ...t, aName: bySeat.get(t.a)?.name || '', bName: bySeat.get(t.b)?.name || '' }));
   } catch { return []; }
 }
+
+/** صفحة المالك: الدائمون واللصيقون في المدينة، وأزواج «لا يُفصلان»، وحالة المفتاح */
+export async function companionsOverview(cityId?: number | null) {
+  const db = getDB();
+  if (!db) return null;
+  let city = Number(cityId) || 0;
+  if (!city) {
+    const [r] = rowsOf(await db.execute(sql`SELECT city_id FROM matches WHERE deleted_at IS NULL AND ended_at IS NOT NULL AND city_id IS NOT NULL ORDER BY created_at DESC LIMIT 1`));
+    city = Number(r?.city_id) || 0;
+  }
+  const appearances = await recentAppearances(city || null);
+  const idx = buildCompanionIndex({ appearances });
+  const ids = [...(idx.apps?.keys() || [])].map(k => Number(k.slice(1))).filter(Number.isInteger);
+  const names = new Map<number, string>();
+  if (ids.length) for (const r of rowsOf(await db.execute(sql.raw(`SELECT id, name FROM players WHERE id IN (${ids.join(',')})`)))) names.set(Number(r.id), r.name || '');
+  const nameOf = (k: string) => names.get(Number(k.slice(1))) || k;
+  const regulars = [...idx.regulars]
+    .map(k => ({ playerId: Number(k.slice(1)), name: nameOf(k), apps: idx.apps?.get(k) || 0 }))
+    .sort((a, b) => b.apps - a.apps);
+  const close = [...idx.close].map(pk => { const [a, b] = pk.split('|'); return { aId: Number(a.slice(1)), bId: Number(b.slice(1)), aName: nameOf(a), bName: nameOf(b) }; });
+  const together = rowsOf(await db.execute(sql`
+    SELECT id, person_a, person_b, name_a, name_b, scope, created_at FROM seat_pair_rules
+     WHERE kind = 'together' AND (expires_at IS NULL OR expires_at > NOW()) ORDER BY created_at DESC
+  `)).map(r => ({ id: Number(r.id), a: String(r.person_a), b: String(r.person_b), aName: r.name_a || r.person_a, bName: r.name_b || r.person_b }));
+  const cities = rowsOf(await db.execute(sql`SELECT id, name FROM cities ORDER BY id`)).map(r => ({ id: Number(r.id), name: r.name }));
+  const { readVenueFlag } = await import('./venue-flags.js');
+  const flag = await readVenueFlag(COMPANIONS_FLAG);
+  const locs = flag.locations.length
+    ? rowsOf(await db.execute(sql.raw(`SELECT id, name FROM locations WHERE id IN (${flag.locations.join(',')})`))).map(r => ({ id: Number(r.id), name: r.name }))
+    : [];
+  return { cityId: city || null, cities, window: COMPANION_DEFAULTS.windowMatches, minApps: COMPANION_DEFAULTS.regularMinApps,
+    flag: { enabled: flag.enabled, locations: locs }, regulars, close, together };
+}

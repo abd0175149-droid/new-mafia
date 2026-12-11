@@ -3,7 +3,7 @@
 // ══════════════════════════════════════════════════════
 
 import { Router, type Request, type Response } from 'express';
-import { authenticate, leaderOrAbove } from '../middleware/auth.js';
+import { authenticate, leaderOrAbove, managerOrAbove } from '../middleware/auth.js';
 import { CONSTRAINT_TYPES } from '../game/seating/constraint-registry.js';
 import { reshuffleSeating } from '../game/seating/engine.js';
 import type { PlayerSeatData, EvaluationContext, SeatingConfig, ConstraintConfig } from '../game/seating/types.js';
@@ -545,6 +545,62 @@ router.delete('/blocked-pairs/:id', authenticate, leaderOrAbove, async (req: Req
     const { sql } = await import('drizzle-orm');
     await db.execute(sql`DELETE FROM blocked_pairs WHERE id = ${pairId}`);
 
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ══════════════════════════════════════════════════════
+// 🤝 الأصحاب لا يتلاصقون — صفحة المالك (2026-12-11)
+// الدائمون واللصيقون يُحسبون من آخر ٢٠ مباراة (قراءة فقط)؛ «لا يُفصلان» استثناءٌ يُدار هنا.
+// ══════════════════════════════════════════════════════
+
+router.get('/companions', authenticate, leaderOrAbove, async (req: Request, res: Response) => {
+  try {
+    const { companionsOverview } = await import('../services/seat-companions.service.js');
+    const data = await companionsOverview(Number(req.query.cityId) || null);
+    if (!data) return res.status(503).json({ error: 'قاعدة البيانات غير متوفرة' });
+    res.json(data);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/together', authenticate, managerOrAbove, async (req: Request, res: Response) => {
+  const a = Number(req.body?.aPlayerId), b = Number(req.body?.bPlayerId);
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a <= 0 || b <= 0) return res.status(400).json({ error: 'اختر لاعبَين' });
+  if (a === b) return res.status(400).json({ error: 'اختر لاعبَين مختلفين' });
+  try {
+    const { getDB } = await import('../config/db.js');
+    const { sql } = await import('drizzle-orm');
+    const db = getDB();
+    if (!db) return res.status(503).json({ error: 'قاعدة البيانات غير متوفرة' });
+    const r: any = await db.execute(sql`SELECT id, name FROM players WHERE id IN (${a}, ${b})`);
+    const rows: any[] = r.rows || r || [];
+    const na = rows.find(x => Number(x.id) === a)?.name, nb = rows.find(x => Number(x.id) === b)?.name;
+    if (!na || !nb) return res.status(404).json({ error: 'أحد اللاعبَين غير موجود' });
+    const { upsertPairRule } = await import('../services/seat-affinity.service.js');
+    const ok = await upsertPairRule({
+      kind: 'together', personA: `p${a}`, personB: `p${b}`, nameA: na, nameB: nb,
+      scope: 'global', source: 'admin', reason: 'لا يُفصلان', createdBy: (req as any).user?.id ?? null,
+    });
+    if (!ok) return res.status(500).json({ error: 'تعذّر الحفظ' });
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/together/:id', authenticate, managerOrAbove, async (req: Request, res: Response) => {
+  const id = parseInt(req.params.id);
+  if (!id) return res.status(400).json({ error: 'معرّف غير صالح' });
+  try {
+    const { getDB } = await import('../config/db.js');
+    const { sql } = await import('drizzle-orm');
+    const db = getDB();
+    if (!db) return res.status(503).json({ error: 'قاعدة البيانات غير متوفرة' });
+    await db.execute(sql`DELETE FROM seat_pair_rules WHERE id = ${id} AND kind = 'together'`);
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
