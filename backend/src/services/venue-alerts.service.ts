@@ -99,7 +99,7 @@ async function liveSeats(db: Database, locId: number): Promise<Map<number, { act
     FROM sessions s JOIN activities a ON a.id = s.activity_id
     JOIN session_players sp ON sp.session_id = s.id
     WHERE s.status = 'active' AND s.created_at >= ${since}::timestamptz AND s.deleted_at IS NULL
-      AND a.location_id = ${locId} AND a.deleted_at IS NULL AND COALESCE(a.status, '') <> 'cancelled'
+      AND a.location_id = ${locId} AND a.deleted_at IS NULL AND (a.status IS NULL OR a.status <> 'cancelled')
       AND a.menu_ordering_enabled = true
     ORDER BY sp.joined_at`));
   const out = new Map<number, { activityId: number; activityName: string; bySeat: Map<number, any> }>();
@@ -205,11 +205,12 @@ async function minFigures(db: Database, locId: number, activityId: number, playe
 export async function pendingForPlayer(db: Database, io: any, playerId: number): Promise<null | { id: number; sentAt: string; copy: ReminderCopy }> {
   let rs: any[] = [];
   try {
+    // آخر تذكيرٍ وحده: الثاني يحلّ محلّ الأوّل، فقراءته تُنهي الاثنين
     rs = rowsOf(await db.execute(sql`SELECT * FROM venue_alerts WHERE player_id = ${playerId} AND kind = 'min_reminder'
-      AND ack_at IS NULL AND cancelled_at IS NULL AND sent_at >= ${new Date(Date.now() - PENDING_MAX_AGE_MS).toISOString()}::timestamptz
+      AND sent_at >= ${new Date(Date.now() - PENDING_MAX_AGE_MS).toISOString()}::timestamptz
       ORDER BY id DESC LIMIT 1`));
   } catch { return null; }
-  const x = rs[0]; if (!x) return null;
+  const x = rs[0]; if (!x || x.ack_at || x.cancelled_at) return null;
   const a = toAlert(x); const locId = Number(x.location_id);
   if (!(await reminderActiveFor(locId))) return null;
   const f = await minFigures(db, locId, a.activityId, playerId);
