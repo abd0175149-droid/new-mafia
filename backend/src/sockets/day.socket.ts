@@ -17,6 +17,8 @@ import {
   handleTieBreaker,
   TieBreakerAction,
   unNarrowVoting,
+  trackTieElimination,
+  trackTieBackfire,
 } from '../game/vote-engine.js';
 import { checkWinCondition, WinResult } from '../game/win-checker.js';
 import { checkWinConditionDynamic, checkNeutralVoteWin } from '../game/dynamic-win-checker.js';
@@ -1687,6 +1689,18 @@ export function registerDayEvents(io: Server, socket: Socket) {
               const isProphecy = candidate.type === 'DEAL' && isProphecyDeal(candidate);
               if (isProphecy) recordProphecyPassed(state as any, isMafiaRole(target.role as any));
               const ownerSeat = isProphecy ? prophecyOwnerSeat(state as any) : candidate.initiatorPhysicalId;
+
+              // 📒 دفترُ النقاط — هذا المسار كان يُقصي ولا يسجّل شيئاً: صفقةُ مواطنٍ ناجحة على الساحرة
+              //    (مباراة 1075، 2026-12-11) لم تُحسب لصاحبها، ولم يدخل سقوطُ المتعادلين سجلَّ الإقصاء
+              //    (فاتت مكافأةُ إقصاء الخصم وجولاتُ البقاء، ولا يرى فاحصُ الفوز المهرّجَ مُقصىً بيد المدينة).
+              //    القواعد نفسُها في vote-engine (المسار العاديّ) — لو اختلفا لاختلفت النقاط باختلاف المسار.
+              trackTieElimination(state as any, {
+                targetPhysicalId: target.physicalId,
+                viaDeal: candidate.type === 'DEAL',
+                ownerSeat: candidate.type === 'DEAL' ? ownerSeat ?? null : null,
+                prophecy: isProphecy,
+              });
+
               if (candidate.type === 'DEAL' && ownerSeat) {
                 if (teamOfRole(target.role) === 'CITIZEN') {
                   const initiator = state.players.find((p: any) => p.physicalId === ownerSeat);
@@ -1695,6 +1709,8 @@ export function registerDayEvents(io: Server, socket: Socket) {
                     eliminated.push(initiator.physicalId);
                     revealedRoles.push({ physicalId: initiator.physicalId, role: initiator.role || 'UNKNOWN' });
                     dealBackfireIds.add(initiator.physicalId);
+                    // 🃏 كما في vote-engine: سقوطُ صاحب صفقةٍ خابت ليس إقصاءً بالتصويت (لا يفوز به مهرّج)
+                    trackTieBackfire(state as any, initiator.physicalId);
                   }
                 }
               }

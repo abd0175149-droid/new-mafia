@@ -557,6 +557,48 @@ export async function resolveVoting(roomId: string): Promise<VoteResolution> {
   return { type: winner.type === CandidateType.DEAL ? 'DEAL_ELIMINATION' : 'ELIMINATION', eliminated, revealedRoles, causes, deal, winResult, neutralWin, cup };
 }
 
+// ── 📒 دفترُ «إقصاء المتعادلين» ──────────────────
+// مسارُ إقصاء الكلّ (day.socket) كان يُقصي ولا يسجّل شيئاً: صفقةُ مواطنٍ ناجحة على الساحرة
+// (مباراة 1075، 2026-12-11) لم تُحسب لصاحبها، ولم يدخل سقوطُ المتعادلين سجلَّ الإقصاء — ففاتت
+// مكافأةُ إقصاء الخصم وجولاتُ البقاء، ولا يرى فاحصُ الفوز المهرّجَ مُقصىً بيد المدينة.
+// القواعد نفسُها في resolveVoting أعلاه — لو اختلفا لاختلفت النقاط باختلاف المسار.
+
+function ensureTracking(state: GameState) {
+  if (!state.performanceTracking) state.performanceTracking = { dealOutcomes: [], abilityResults: [], eliminationLog: [] } as any;
+  return state.performanceTracking!;
+}
+function logEliminationOnce(state: GameState, physicalId: number, eliminatedBy: string): void {
+  const t = ensureTracking(state);
+  if (t.eliminationLog.some(e => e.physicalId === physicalId)) return;   // النبض سجّل خاسره قبلنا
+  const p = state.players.find(x => x.physicalId === physicalId);
+  t.eliminationLog.push({ physicalId, eliminatedBy, round: state.round || 1, team: teamOfRole(p?.role) });
+}
+
+/** متعادلٌ سقط بإقصاء الكلّ: سجلُّ الإقصاء، ونتيجةُ صفقته إن كان هدفَ صفقة (لا صفقة النبوءة — قرار ٤) */
+export function trackTieElimination(state: GameState, opts: { targetPhysicalId: number; viaDeal: boolean; ownerSeat?: number | null; prophecy?: boolean }): void {
+  const target = state.players.find(p => p.physicalId === opts.targetPhysicalId);
+  if (!target) return;
+  logEliminationOnce(state, target.physicalId, opts.viaDeal ? 'DEAL' : 'DAY_VOTE');
+  if (!opts.viaDeal || !opts.ownerSeat || opts.prophecy) return;
+  const t = ensureTracking(state);
+  if (t.dealOutcomes.some(d => d.initiatorPhysicalId === opts.ownerSeat && d.targetPhysicalId === target.physicalId)) return;
+  const owner = state.players.find(p => p.physicalId === opts.ownerSeat);
+  const ownerIsMafia = owner?.role ? isMafiaRole(owner.role) : false;
+  const targetIsMafia = target.role ? isMafiaRole(target.role) : false;
+  t.dealOutcomes.push({
+    initiatorPhysicalId: opts.ownerSeat,
+    targetPhysicalId: target.physicalId,
+    targetRole: target.role || 'UNKNOWN',
+    success: !ownerIsMafia && (targetIsMafia || teamOfRole(target.role) === 'NEUTRAL'),
+    initiatorRole: owner?.role ?? null,
+  });
+}
+
+/** صاحبُ صفقةٍ خابت سقط معها — ليس إقصاءً بالتصويت فلا يفوز به مهرّج */
+export function trackTieBackfire(state: GameState, initiatorPhysicalId: number): void {
+  logEliminationOnce(state, initiatorPhysicalId, 'DEAL_BACKFIRE');
+}
+
 // ── كسر التعادل ──────────────────────────────────
 
 export enum TieBreakerAction {

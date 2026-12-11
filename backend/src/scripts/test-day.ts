@@ -6,7 +6,7 @@
 // ══════════════════════════════════════════════════════
 import { primeTestDefs } from './_game-fixtures.js';
 import { setGameState, getGameState } from '../config/redis.js';
-import { resolveVoting, handleTieBreaker, TieBreakerAction } from '../game/vote-engine.js';
+import { resolveVoting, handleTieBreaker, TieBreakerAction, trackTieElimination, trackTieBackfire } from '../game/vote-engine.js';
 import { WinResult } from '../game/win-checker.js';
 import { Role } from '../game/roles.js';
 import { initTwinState } from '../game/twin-engine.js';
@@ -233,6 +233,35 @@ async function main() {
     const s = await getGameState(R);
     check('إقصاء الجميع: الثلاثة (7,12,13) ماتوا', isAlive(s, 7) === false && isAlive(s, 12) === false && isAlive(s, 13) === false);
     check('غير المتعادل (#14) نجا', isAlive(s, 14) === true);
+  }
+
+  section('12ب) إقصاء الكلّ بصفقتين متعادلتين — الدفتر يسجّل الصفقة والإقصاء (مباراة 1075)');
+  {
+    // مواطن #1 صفقته على الساحرة #30، ومواطن #2 صفقته على مواطن #25 — تعادل 5/5 ⟵ «إقصاء الكلّ»
+    const R = 'd12b';
+    await setup(R, [P(1, Role.CITIZEN), P(2, Role.CITIZEN), P(25, Role.CITIZEN), P(30, Role.WITCH), P(19, Role.GODFATHER), P(7, Role.CITIZEN)],
+      [dc('a', 1, 30, 5), dc('b', 2, 25, 5)]);
+    const r = await resolveVoting(R);
+    check('تعادل صفقتين: TIE', r.type === 'TIE' && r.tiedCandidates?.length === 2);
+    await handleTieBreaker(R, TieBreakerAction.ELIMINATE_ALL, r.tiedCandidates!);
+    const s: any = await getGameState(R);
+    // ما يفعله مسار day.socket بعد handleTieBreaker لكلّ متعادل
+    trackTieElimination(s, { targetPhysicalId: 30, viaDeal: true, ownerSeat: 1 });
+    trackTieElimination(s, { targetPhysicalId: 25, viaDeal: true, ownerSeat: 2 });
+    trackTieBackfire(s, 2);
+    const outs = s.performanceTracking.dealOutcomes;
+    const log = s.performanceTracking.eliminationLog;
+    check('صفقة #1 على الساحرة ناجحة', outs.some((d: any) => d.initiatorPhysicalId === 1 && d.targetPhysicalId === 30 && d.success === true && d.targetRole === 'WITCH'));
+    check('صفقة #2 على مواطن خائبة', outs.some((d: any) => d.initiatorPhysicalId === 2 && d.targetPhysicalId === 25 && d.success === false));
+    check('سجلّ الإقصاء: الساحرة بالصفقة (فريق المافيا)', log.some((e: any) => e.physicalId === 30 && e.eliminatedBy === 'DEAL' && e.team === 'MAFIA'));
+    check('سجلّ الإقصاء: صاحب الصفقة الخائبة DEAL_BACKFIRE', log.some((e: any) => e.physicalId === 2 && e.eliminatedBy === 'DEAL_BACKFIRE'));
+    trackTieElimination(s, { targetPhysicalId: 30, viaDeal: true, ownerSeat: 1 });
+    check('لا تكرار عند النداء مرّتين', s.performanceTracking.dealOutcomes.length === 2 && log.filter((e: any) => e.physicalId === 30).length === 1);
+    trackTieElimination(s, { targetPhysicalId: 7, viaDeal: false });
+    check('مرشّحٌ عاديّ: DAY_VOTE بلا صفقة', log.some((e: any) => e.physicalId === 7 && e.eliminatedBy === 'DAY_VOTE') && s.performanceTracking.dealOutcomes.length === 2);
+    const s2: any = { players: [P(3, Role.CITIZEN), P(9, Role.WITCH)], round: 3 };
+    trackTieElimination(s2, { targetPhysicalId: 9, viaDeal: true, ownerSeat: 3, prophecy: true });
+    check('صفقة النبوءة لا تدخل صفقات اللاعب', s2.performanceTracking.dealOutcomes.length === 0 && s2.performanceTracking.eliminationLog.length === 1);
   }
 
   section('13) رابط الأخوين عبر التصويت — إقصاء الأصغر يُقصي الأكبر في نفس الملخص');
