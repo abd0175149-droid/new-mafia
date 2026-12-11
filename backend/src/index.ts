@@ -2237,6 +2237,12 @@ async function main() {
       await db.execute(sql`INSERT INTO wa_runtime_flags (key, value, updated_at) VALUES ('transport', '{"mode":"cloud_only"}'::jsonb, NOW())
         ON CONFLICT (key) DO NOTHING`).catch(() => {});
       console.log('✅ WhatsApp dual-channel columns ensured');
+      // 👨‍👩‍👦 سجلّ الخطوط «العيلة» (context/WA_MULTI_LINE_PLAN.md ق١): الجدول والأعمدة والبذر وتعبئة التاريخ
+      try {
+        const { ensureLinesSchema } = await import('./services/wa-transport/lines.js');
+        await ensureLinesSchema(db);
+        console.log('✅ WhatsApp lines registry ensured');
+      } catch (e: any) { console.error('❌ WhatsApp lines registry:', e?.message || e); }
 
       // ── 📱 تهيئة التطبيق الأصليّ (Flutter) ──
       // منصّة التوكن: كل الصفوف القائمة توكنات ويب، فالافتراضيّ web صحيح أثريّاً.
