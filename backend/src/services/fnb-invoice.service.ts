@@ -98,6 +98,17 @@ export function venueDiscountOf(requested: unknown, ordersTotal: number, waterCh
   return Math.round(Math.min(v, cap) * 100) / 100;
 }
 
+/**
+ * 💳 خصم التكملة المدفوعة (قرار المالك 2026-12-11) — المصدر الوحيد (الفاتورة والدفتر يناديانها):
+ *   ما حُصّل تكملةً للحدّ الأدنى ثمّ صار زائداً (لأنّه طلب بعدها) يُخصم من طلباته اللاحقة في الليلة نفسها.
+ *   الزائد = المحصَّل فعلاً (لا دين ولا خسارة) − ما زال الحدّ يحتاجه الآن − ما خُصم في فواتير سابقة،
+ *   وسقفه قيمة المكان في هذه الفاتورة — فلا يصير نقداً مردوداً أبداً.
+ */
+export function minCreditOf(collectedTopup: number, nightRequired: number, priorCredit: number, cap: number): number {
+  const spare = Math.max(0, Math.max(0, collectedTopup - nightRequired) - priorCredit);
+  return Math.round((Math.min(spare, Math.max(0, cap)) + Number.EPSILON) * 100) / 100;
+}
+
 /** طرق الدفع من صفّ المكان — كليك يُعرض فقط مفعّلاً وبقيمةٍ مكتوبة */
 export function paymentInfoOf(loc: any): PaymentInfo {
   const value = String(loc?.cliqValue || '').trim();
