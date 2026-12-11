@@ -187,6 +187,17 @@ function runOf(lineId: number): LineRun {
   return r;
 }
 /** شرط «صفوف هذا الخطّ» على جدولٍ له عمود line_id: الأوّل يأخذ ما بلا خطّ أيضاً، والموروث كلّ شيء */
+/** طابور مسارٍ مقيّد بوقت في أيّام «الردود فقط»: رسائل من راسل هذا الخطّ خلال ٢٤ ساعة (ورمز تأكيد الرقم في الفواتير).
+ *  نفس حكم الموجّه wroteRecently: صفّ الخطّ في wa_conv_lines، وإلّا آخر واردٍ على رقم الأعمال إن كان من هذا الخطّ */
+export function warmLaneJob(lane: Lane, l: WaLine, mineO: ReturnType<typeof sql>): ReturnType<typeof sql> {
+  const otp = lane === 'invoice' ? sql`m.payload->>'phoneOtp' = 'true' OR ` : sql``;
+  return sql`SELECT o.* FROM wa_outbox o JOIN wa_messages m ON m.id = o.message_id JOIN wa_conversations c ON c.id = m.conversation_id
+    WHERE o.lane = ${lane} AND ${mineO} AND o.not_before <= NOW() AND (o.lease_until IS NULL OR o.lease_until < NOW())
+      AND (${otp}EXISTS (SELECT 1 FROM wa_conv_lines cl WHERE cl.conversation_id = c.id AND cl.line_id = ${l.id} AND cl.last_inbound_at > NOW() - INTERVAL '24 hours')
+        OR ((c.last_line_id = ${l.id} OR c.last_line_id IS NULL) AND c.web_last_inbound_at > NOW() - INTERVAL '24 hours'))
+    ORDER BY o.priority ASC, o.message_id ASC LIMIT 1`;
+}
+
 function lineCond(l: WaLine, alias = ''): ReturnType<typeof sql> {
   const col = sql.raw(alias ? `${alias}.line_id` : 'line_id');
   if (l.id === LEGACY_LINE_ID) return sql`TRUE`;
@@ -474,8 +485,12 @@ async function step(l: WaLine): Promise<void> {
             ORDER BY o.priority ASC, o.message_id ASC LIMIT 1`;
       if (lane === 'bulk' && webLaneBlockedReason('bulk', {}, l.id)) continue;
       if ((lane === 'timely' || lane === 'invoice') && (replyOnlyUntil(l.id) || webLaneBlockedReason(lane, {}, l.id))) {
-        if (lane === 'timely') continue;
-        jobSql = otpOnly;
+        // 💬 أيّام «الردود فقط» وحدها (لا مرحلة تسخين ولا غيرها): يخرج ما كان لمن راسل هذا الخطّ خلال ٢٤ ساعة —
+        //    تثبيت حجزٍ طلبه للتوّ امتدادٌ للحديث (الموجّه يسمح به؛ كان ينتظر هنا حتّى تنتهي الأيّام الثلاثة)
+        const onlyReplyDays = replyOnlyUntil(l.id) > 0 && !webLaneBlockedReason(lane, { recentInbound: true }, l.id);
+        if (onlyReplyDays) jobSql = warmLaneJob(lane, l, mineO);
+        else if (lane === 'timely') continue;
+        else jobSql = otpOnly;
       }
       // 🕘 ساعات الخدمة: المقيّد بوقت والفواتير بعد ٠٠:١٥ تنتظر الصباح (رمز التأكيد يخرج دائماً — صاحبه ينتظره الآن)
       if ((lane === 'timely' || lane === 'invoice') && serviceWindowDelayMs() > 0) {
