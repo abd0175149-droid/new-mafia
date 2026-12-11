@@ -72,6 +72,8 @@ export interface AllocateParams {
   closedSeats?: number[];
   /** 🔒 مكافأة كراسٍ بعينها (المتفرّج ⟵ مقاعد الدفعات غير المفتوحة) */
   seatBonus?: Record<number, number>;
+  /** 🤝 الأصحاب لا يتلاصقون (companions.ts) — حين يُضبط يعمل المحرّك الذكيّ دائماً */
+  companions?: EvaluationContext['companions'];
 }
 
 // ── دالة الجوار الدائري (مربع) ──
@@ -106,7 +108,8 @@ export function allocateSeat(params: AllocateParams): { seat: number; constraint
     params.penaltyNeighborHistory ||
     (params.pinnedSeats && params.pinnedSeats.length > 0) ||
     (params.doorSeats && params.doorSeats.length > 0) ||
-    !!params.photoZone;
+    !!params.photoZone ||
+    !!params.companions;
 
   if (useNewEngine) {
     // تحويل بيانات اللاعبين للصيغة الجديدة
@@ -164,6 +167,7 @@ export function allocateSeat(params: AllocateParams): { seat: number; constraint
       photoZone: params.photoZone,
       closedSeats: params.closedSeats,
       seatBonus: params.seatBonus,
+      companions: params.companions,
     };
 
     const result = allocateSeatWithConstraints({

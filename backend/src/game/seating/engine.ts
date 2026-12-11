@@ -15,7 +15,8 @@ import type {
   ConstraintConfig,
   PinnedSeat,
 } from './types.js';
-import { getCircularNeighborSeats, minCircularDistance } from './types.js';
+import { getCircularNeighborSeats, minCircularDistance, personKey } from './types.js';
+import { seatCompanionScore, lookAheadCost, isRelated, KIND_AR } from './companions.js';
 import { zoneRank, segmentsOf, noPhotoSeatsOf } from './photo-zone.js';
 
 // ── تطبيع رقم الهاتف ──
@@ -140,7 +141,8 @@ export function allocateSeatWithConstraints(params: {
 
   // إذا لا قيود مفعّلة → عشوائي (إلّا إن كانت زاوية التصوير مفعّلة: الجمع ليس قيداً في القائمة)
   const zone = context.photoZone;
-  if (activeConstraints.length === 0 && !zone) {
+  const comp = context.companions;
+  if (activeConstraints.length === 0 && !zone && !comp) {
     if (preferredSeat && allEmpty.includes(preferredSeat)) {
       return { seat: preferredSeat, constraintViolation: false, violations: [], score: 1.0 };
     }
@@ -148,6 +150,23 @@ export function allocateSeatWithConstraints(params: {
     const top = Math.max(...allEmpty.map(bonusOf));
     const pool = top > 0 ? allEmpty.filter(s => bonusOf(s) === top) : allEmpty;
     return { seat: shuffle(pool)[0], constraintViolation: false, violations: [], score: 1.0 };
+  }
+
+  // ── 🤝 الأصحاب: كرسيّ العائد السابق أوّلاً إن كان سليماً، ثمّ المتوقَّعون ──
+  const pins = context.pinnedSeats || [];
+  let expected: PlayerSeatData[] = [];
+  if (comp) {
+    const prev = comp.previousSeat;
+    if (prev && allEmpty.includes(prev)) {
+      const ev = evaluateSeat(occupiedSeats, prev, newPlayer, activeConstraints, context);
+      const sc = seatCompanionScore(comp.index, prev, newPlayer, occupiedSeats, maxPlayers, pins);
+      if (!ev.hardFail && sc.cost === 0) {
+        return { seat: prev, constraintViolation: false, violations: ev.violations, score: ev.totalScore };
+      }
+    }
+    const here = new Set<string>([personKey(newPlayer)]);
+    for (const p of occupiedSeats.values()) here.add(personKey(p));
+    expected = (comp.expected || []).filter(e => !here.has(personKey(e)) && isRelated(comp.index, e));
   }
 
   // ── حساب نطاق المقاعد المؤخرة ──
@@ -158,15 +177,23 @@ export function allocateSeatWithConstraints(params: {
   const frontFull = frontSeats.length === 0;
 
   // ── تقييم كل مقعد فارغ ──
-  type ScoredSeat = { seat: number; totalScore: number; hardFail: boolean; hardScore: number; violations: string[]; spread: number; zone: number };
+  type ScoredSeat = { seat: number; totalScore: number; hardFail: boolean; hardScore: number; violations: string[]; spread: number; zone: number;
+    otherHardFail: boolean; compCost: number; virt: number; near: number };
   const scored: ScoredSeat[] = [];
 
   // 🎲 ترتيبٌ عشوائيّ للمدخلات: فرزُ JS مستقرّ، فالمقاعد المتساوية تماماً في كلّ
   //    شيء تبقى بترتيبها العشوائيّ بدل أن تُحسم دوماً لصالح الرقم الأصغر.
   for (const seat of shuffle(allEmpty)) {
-    let { totalScore, hardFail, violations, hardScore } = evaluateSeat(
+    let { totalScore, hardFail, violations, hardScore, otherHardFail } = evaluateSeat(
       occupiedSeats, seat, newPlayer, activeConstraints, context
     );
+    let compCost = 0, virt = 0, near = Infinity;
+    if (comp) {
+      const sc = seatCompanionScore(comp.index, seat, newPlayer, occupiedSeats, maxPlayers, pins);
+      compCost = sc.cost; near = sc.near;
+      if (sc.touching.length) violations = [...violations, ...sc.touching.map(t => `بجانب صاحبه على ${t.seat} (${KIND_AR[t.kind]})`)];
+      if (expected.length) virt = lookAheadCost(comp.index, seat, newPlayer, occupiedSeats, expected, allEmpty, maxPlayers, pins);
+    }
 
     // مقاعد المؤخرة: خصمٌ للاعب العاديّ (تُملأ الأماميّة أوّلاً)،
     // ومكافأةٌ للمتفرّج المتأخّر (القرار المقفل ١ — يجلس في الحلقة لكن بعيداً).
@@ -184,7 +211,39 @@ export function allocateSeatWithConstraints(params: {
       violations,
       spread: minCircularDistance(seat, context.spreadFromSeats, maxPlayers),
       zone: zone ? zoneRank(seat, newPlayer.noPhoto === true, occupiedSeats, zone, maxPlayers) : 0,
+      otherHardFail, compCost, virt, near,
     });
+  }
+
+  // ── 🤝 بالأصحاب: ترتيبٌ خاصّ (المستند §٥.٢)، والقديم يبقى حرفيّاً بدونهم ──
+  if (comp) {
+    const nearFirst = !context.preferTailSeats; // المتفرّج المتأخّر: الذيل (قرار مقفل ١) قبل البُعد
+    scored.sort((a, b) => {
+      if (a.otherHardFail !== b.otherHardFail) return a.otherHardFail ? 1 : -1;
+      if (a.compCost !== b.compCost) return a.compCost - b.compCost;
+      if (a.hardFail !== b.hardFail) return a.hardFail ? 1 : -1;
+      if (a.hardFail && b.hardFail && a.hardScore !== b.hardScore) return b.hardScore - a.hardScore;
+      if (a.virt !== b.virt) return a.virt - b.virt;
+      if (a.zone !== b.zone) return a.zone - b.zone;
+      if (nearFirst && a.near !== b.near) return b.near - a.near;
+      if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
+      if (!nearFirst && a.near !== b.near) return b.near - a.near;
+      if (b.spread !== a.spread) return b.spread - a.spread;
+      return 0;
+    });
+    if (preferredSeat && allEmpty.includes(preferredSeat)) {
+      const pref = scored.find(s => s.seat === preferredSeat);
+      if (pref && !pref.hardFail && pref.compCost === 0) {
+        return { seat: preferredSeat, constraintViolation: false, violations: pref.violations, score: pref.totalScore };
+      }
+    }
+    const best = scored[0];
+    const bad = best.hardFail || best.compCost > 0;
+    if (bad) console.warn(`⚠️ Seating: no clean seat for ${newPlayer.name} — least harm #${best.seat} (companions ${best.compCost})`);
+    if (bad && best.hardFail && (seatingConfig?.strictness || 'relaxed') === 'strict' && best.compCost === 0) {
+      return { seat: shuffle(allEmpty)[0], constraintViolation: true, violations: ['CONSTRAINTS_UNSATISFIABLE'], score: 0 };
+    }
+    return { seat: best.seat, constraintViolation: bad, violations: best.violations, score: best.totalScore };
   }
 
   // ترتيب: الأفضل أولاً (غير الفاشلين → الأعلى نقاطاً → الأبعد عن مقاعد التباعد)
@@ -297,6 +356,12 @@ export function reshuffleSeating(params: {
     ? list
     : [...list].sort((a, b) => degOf(b) - degOf(a)); // فرزٌ مستقرّ: يبقى ترتيب المحاولة داخل كلّ درجة
   sortedPlayers.splice(0, sortedPlayers.length, ...pairsFirst(sortedPlayers));
+  // 🤝 الأصحاب أوّلاً (فرزٌ مستقرّ): يتوزّعون والطاولة فارغة فيتّسع التناوب
+  const rComp = context.companions;
+  if (rComp) {
+    const rel = (p: PlayerSeatData) => Number(isRelated(rComp.index, p));
+    sortedPlayers.sort((a, b) => rel(b) - rel(a));
+  }
 
   let bestArrangement: Map<number, PlayerSeatData> | null = null;
   let bestScore = -Infinity;
@@ -304,6 +369,7 @@ export function reshuffleSeating(params: {
   // 📸 عدد قطع الكتلة يسبق مجموع النقاط في المفاضلة بين المحاولات
   const zone = context.photoZone;
   let bestSegments = Infinity;
+  let bestComp = Infinity;   // 🤝 مجموع كلفة تلاصق الأصحاب في المحاولة — يسبق كلّ شيء
   const zoneFirst = (list: PlayerSeatData[]) => zone
     ? [...list.filter(p => p.noPhoto === true), ...list.filter(p => p.noPhoto !== true)]
     : list;
@@ -315,7 +381,13 @@ export function reshuffleSeating(params: {
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     // 📸 الرافضون أوّلاً: تُبنى الكتلة عند مرساتها ثمّ يُوزَّع الباقون حولها
-    const candidatePlayers = zoneFirst(attempt === 0 ? sortedPlayers : pairsFirst(shuffle(sortedPlayers)));
+    const reordered = attempt === 0 ? sortedPlayers : pairsFirst(shuffle(sortedPlayers));
+    if (rComp && attempt > 0) {
+      const rel = (p: PlayerSeatData) => Number(isRelated(rComp.index, p));
+      reordered.sort((a, b) => rel(b) - rel(a));
+    }
+    const candidatePlayers = zoneFirst(reordered);
+    let compTotal = 0;
     // المقاعد المقفلة تدخل التقييم شاغلةً منذ البداية ولا تُمنح لأحد
     const arrangement = new Map<number, PlayerSeatData>(lockedSeats);
     let totalScore = 0;
@@ -355,6 +427,8 @@ export function reshuffleSeating(params: {
       let bestSeatZone = Infinity;
       let bestSeatHardFail = true;
       let bestSeatHardScore = -Infinity;
+      let bestKey: number[] | null = null;   // 🤝 مفتاح المقارنة حين يُضبط الأصحاب
+      let bestSeatComp = 0;
 
       // ترتيب عشوائيّ + مقارنة صارمة ⇒ التعادل يُحسم عشوائيّاً لا بأصغر رقم
       // داخل رتبة الزاوية نفسها: المقعد السليم من الصلبة أوّلاً، ثمّ الأخفّ مخالفةً لها،
@@ -362,6 +436,17 @@ export function reshuffleSeating(params: {
       for (const seat of shuffle(allEmpty)) {
         const result = evaluateSeat(arrangement, seat, player, constraints, context);
         const zr = zone ? zoneRank(seat, player.noPhoto === true, arrangement, zone, maxPlayers) : 0;
+        if (rComp) {
+          const sc = seatCompanionScore(rComp.index, seat, player, arrangement, maxPlayers, pins);
+          const key = [result.otherHardFail ? 1 : 0, sc.cost, result.hardFail ? 1 : 0,
+            result.hardFail ? -result.hardScore : 0, zr, -Math.min(sc.near, maxPlayers), -result.totalScore];
+          if (!bestKey || lexLess(key, bestKey)) {
+            bestKey = key; bestSeatComp = sc.cost;
+            bestSeatZone = zr; bestSeatHardFail = result.hardFail; bestSeatHardScore = result.hardScore;
+            bestSeatScore = result.totalScore; bestSeat = seat; bestSeatViolations = result.violations;
+          }
+          continue;
+        }
         const better = zr !== bestSeatZone ? zr < bestSeatZone
           : result.hardFail !== bestSeatHardFail ? !result.hardFail
           : (result.hardFail && result.hardScore !== bestSeatHardScore) ? result.hardScore > bestSeatHardScore
@@ -377,12 +462,17 @@ export function reshuffleSeating(params: {
       }
 
       arrangement.set(bestSeat, { ...player, physicalId: bestSeat, originSeat: player.physicalId });
+      compTotal += bestSeatComp;
       totalScore += bestSeatScore;
       violations.push(...bestSeatViolations);
     }
 
     const segs = zone ? segmentsOf(noPhotoSeatsOf(arrangement), maxPlayers).length : 0;
-    if (success && (segs < bestSegments || (segs === bestSegments && totalScore > bestScore))) {
+    const betterAttempt = rComp
+      ? (compTotal < bestComp || (compTotal === bestComp && (segs < bestSegments || (segs === bestSegments && totalScore > bestScore))))
+      : (segs < bestSegments || (segs === bestSegments && totalScore > bestScore));
+    if (success && betterAttempt) {
+      bestComp = compTotal;
       bestSegments = segs;
       bestScore = totalScore;
       bestArrangement = arrangement;
@@ -437,6 +527,11 @@ export function reshuffleSeating(params: {
 // 🔧 دوال مساعدة
 // ══════════════════════════════════════════════════════
 
+function lexLess(a: number[], b: number[]): boolean {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return false;
+}
+
 /**
  * تقييم مقعد معين حسب كل القيود المفعّلة
  */
@@ -446,9 +541,10 @@ function evaluateSeat(
   player: PlayerSeatData,
   constraints: SeatingConstraint[],
   context: EvaluationContext,
-): { totalScore: number; hardFail: boolean; violations: string[]; hardScore: number } {
+): { totalScore: number; hardFail: boolean; violations: string[]; hardScore: number; otherHardFail: boolean } {
   let totalScore = 0;
   let hardFail = false;
+  let otherHardFail = false; // صلبٌ غير الأزواج الممنوعة (الجنس، جار المعاقَب) — يسبق الأصحاب
   let hardScore = 0; // مجموع نقاط القيود الصلبة وحدها — يحسم «أقلّ مخالفة» حين تخالف كلّ المقاعد
   const violations: string[] = [];
 
@@ -458,6 +554,7 @@ function evaluateSeat(
     // القيود ذات الأولوية ≤ 2 → صارمة (Hard)
     if (!result.satisfied && constraint.priority <= 2) {
       hardFail = true;
+      if (constraint.type !== 'NO_ADJACENT_PAIRS') otherHardFail = true;
     }
 
     if (!result.satisfied && result.violation) {
@@ -470,7 +567,7 @@ function evaluateSeat(
     if (constraint.priority <= 2) hardScore += result.score * weight;
   }
 
-  return { totalScore, hardFail, violations, hardScore };
+  return { totalScore, hardFail, violations, hardScore, otherHardFail };
 }
 
 /**

@@ -89,6 +89,17 @@ export interface EvaluationContext {
   closedSeats?: number[];
   /** 🔒 نقاطٌ تُضاف لكراسٍ بعينها — للمتفرّج: مقاعد الدفعات التي لم تُفتح، الأخيرة أعلاها */
   seatBonus?: Record<number, number>;
+
+  /**
+   * 🤝 الأصحاب لا يتلاصقون (2026-12-11، companions.ts): حين يُضبط يتقدّم منعُ تلاصق الأصحاب
+   * على الأزواج الممنوعة وكلّ ما بعدها، ويُحسب حساب من حجز ولم يصل (expected)، ويُفضَّل
+   * كرسيّ العائد السابق (previousSeat) إن كان سليماً. غيابه = السلوك القديم حرفيّاً.
+   */
+  companions?: {
+    index: import('./companions.js').CompanionIndex;
+    expected?: PlayerSeatData[];
+    previousSeat?: number;
+  };
 }
 
 // ── واجهة القيد (Strategy Pattern) ─────────────────
