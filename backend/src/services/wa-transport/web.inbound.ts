@@ -369,21 +369,34 @@ export async function flushPendingAcks(wamid: string): Promise<void> {
 // الحدث من رقعة البوّابة: { pollMessageId, chatId, voter, selectedOptions:[نصّ الخيار], at }
 // ومن OpenWA الرسميّ ٠٫٢٦ فأحدث بأسماء قد تختلف — نقبل الشكلين.
 async function onPollVote(d: any, line: WaLine | null): Promise<string> {
+  // 🔎 أثرُ كلّ صوتٍ يوماً كاملاً (aux:pollvote:*): سجلّ الخادم يضيع مع كلّ نشر، والبوّابة لا تحفظ الحمولة —
+  //    فلمّا لم تُقرأ ثلاث ضغطات (2026-12-11) لم يبقَ دليلٌ على السبب
+  const raw = Array.isArray(d.selectedOptions) ? d.selectedOptions : Array.isArray(d.selected) ? d.selected : [];
+  const trace = async (status: string): Promise<string> => {
+    try {
+      const { setAux } = await import('../../config/redis.js');
+      await setAux(`pollvote:${Date.now()}-${crypto.randomBytes(3).toString('hex')}`, {
+        at: new Date().toISOString(), line: line?.code || null, status,
+        poll: String(d.pollMessageId || d.messageId || '').slice(-24), chat: jidKind(String(d.chatId || '')), voter: jidKind(String(d.voter || d.senderId || '')),
+        shape: raw.slice(0, 3).map((o: any) => (typeof o === 'string' ? `s:${o.slice(0, 40)}` : `o:${Object.keys(o || {}).join('+')}`)), n: raw.length,
+      });
+    } catch { /* أثرٌ تكميليّ */ }
+    return status;
+  };
   const pollId = String(d.pollMessageId || d.messageId || d.pollId || d.parentMessageId || '');
   const chatId = String(d.chatId || d.from || d.voter || d.senderId || '');
-  if (!pollId || !['user', 'lid'].includes(jidKind(chatId))) return 'ignored';
+  if (!pollId || !['user', 'lid'].includes(jidKind(chatId))) return trace('ignored');
   const voter = String(d.voter || d.senderId || '');
-  if (voter && (await isOwnJid(voter, line))) return 'own';
-  const raw = Array.isArray(d.selectedOptions) ? d.selectedOptions : Array.isArray(d.selected) ? d.selected : [];
+  if (voter && (await isOwnJid(voter, line))) return trace('own');
   const selected = raw.map((o: any) => (typeof o === 'string' ? o : o?.name ?? o?.text ?? o?.localId ?? '')).map(String).filter(Boolean);
   const who = await resolveIdentity(chatId, d.senderPhone, line);
-  if (!who) return 'no-identity';
+  if (!who) return trace('no-identity');
   const { applyPollVote } = await import('./menu-emulation.js');
   const at = Number(d.at) || Date.now();
   const vid = 'owa-pv-' + crypto.createHash('sha256').update(`${pollId}|${voter}|${selected.join('|')}|${at}`).digest('hex').slice(0, 24);
   const out = await applyPollVote(who.key, pollId, selected, { id: vid, from: who.key, timestamp: String(Math.floor(at / 1000)) });
-  if (out.status === 'ignore') return 'vote-ignored';
-  const db = getDB(); if (!db) return 'no-db';
+  if (out.status === 'ignore') return trace('vote-ignored');
+  const db = getDB(); if (!db) return trace('no-db');
   const norm = who.key.startsWith('lid:') ? { local: who.key } : normalizeAnyPhone(who.key);
   const [conv] = norm ? await db.select().from(waConversations).where(eq(waConversations.phone, norm.local)).limit(1) : [];
   if (out.status === 'apply') {
@@ -391,17 +404,35 @@ async function onPollVote(d: any, line: WaLine | null): Promise<string> {
     const { ingestInbound } = await import('../whatsapp-inbox.service.js');
     await ingestInbound(out.msg, [], 'web', { webChatId: who.chatId, phoneVerified: who.verified, suppressBot: s.mode === 'cloud_only' || !s.webBot,
       lineId: line && line.id !== LEGACY_LINE_ID ? line.id : undefined });
-    return 'vote';
+    return trace('vote');
+  }
+  if (!conv) return trace('vote-noconv');
+  const { sendMessage } = await import('../whatsapp-inbox.service.js');
+  if (out.status === 'unreadable') {
+    // 🗳️ ضغط ولم يُقرأ خياره ⟵ مرّةً لكلّ استفتاء: «اكتب رقمه». بعد ثوانٍ، فالحدث يأتي أزواجاً:
+    //    إن قُرئ صوتٌ بعده (اعتُمد) لا يُقال له شيء
+    const { getAux, setAux } = await import('../../config/redis.js');
+    if (await getAux(`wapoll-unread:${pollId}`)) return trace('vote-unreadable-again');
+    await setAux(`wapoll-unread:${pollId}`, 1);
+    const convId = (conv as any).id;
+    setTimeout(() => {
+      void (async () => {
+        if (await getAux(`wapoll:${pollId}`)) return;
+        await sendMessage({ kind: 'system_ack', conversationId: convId,
+          text: 'وصلتني ضغطتك على الاستفتاء بس ما قدرت أقرأ اختيارك 🙏 اكتبلي رقم الخيار اللي بدك ياه (مثلاً 1) وبكمّل معك فوراً.', source: 'system' });
+      })().catch(() => {});
+    }, UNREADABLE_VOTE_WAIT_MS);
+    return trace('vote-unreadable');
   }
   // ردٌّ قصير واحد: تغيير الصوت بعد اعتماده، أو صوتٌ على خياراتٍ قديمة
-  if (!conv) return 'vote-noconv';
   const text = out.status === 'first'
     ? `اعتمدنا اختيارك الأوّل «${out.title}» 👍 إذا بدك تغيّره اكتبلي «عدّل».`
     : 'هاي خيارات قديمة 🙏 اختار من آخر رسالة.';
-  const { sendMessage } = await import('../whatsapp-inbox.service.js');
   await sendMessage({ kind: 'system_ack', conversationId: (conv as any).id, text, source: 'system' }).catch(() => {});
-  return out.status === 'first' ? 'vote-changed' : 'vote-old';
+  return trace(out.status === 'first' ? 'vote-changed' : 'vote-old');
 }
+/** مهلة قبل «ما قدرت أقرأ اختيارك» — صوتٌ مقروءٌ قد يلحق الحدث الفارغ بثانية */
+export const UNREADABLE_VOTE_WAIT_MS = 6000;
 
 // ── التفاعلات ─────────────────────────────────────────
 async function onReaction(d: any, line: WaLine | null): Promise<string> {

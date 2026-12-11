@@ -29,7 +29,8 @@ async function main() {
   const short = renderPoll({ type: 'button', body: { text: '🔔 بتحب أذكّرك قبل لعبتك بساعة؟' }, action: { buttons: [{ reply: { id: 'rem_on', title: '🔔 ذكّرني' } }, { reply: { id: 'rem_off', title: 'لا، شكراً' } }] } })!;
   ok('رسالة قصيرة ⟵ استفتاءٌ واحد سؤاله الرسالة', short?.pre === null && short.name.startsWith('🔔'));
   const one = renderPoll({ type: 'button', body: { text: 'x' }, action: { buttons: [{ reply: { id: 'a', title: 'وحيد' } }] } });
-  ok('خيارٌ واحد ⟵ لا استفتاء (أرقام)', one === null);
+  ok('خيارٌ واحد ⟵ استفتاءٌ بخيارٍ ثانٍ «لا، بدّي إشي تاني» (كان يصل أرقاماً — 2026-12-11)',
+    !!one && one.options.length === 2 && one.options[1] === '2️⃣ لا، بدّي إشي تاني' && one.menu.items[1].id === '__other', JSON.stringify(one?.options));
   const rows = Array.from({ length: 13 }, (_, i) => ({ id: `r${i}`, title: `خيار ${i + 1}` }));
   ok('١٣ خياراً ⟵ لا استفتاء', renderPoll({ type: 'list', body: { text: 'اختار' }, action: { button: 'القائمة', sections: [{ rows }] } }) === null);
   const list = renderPoll({ type: 'list', body: { text: 'هاي الفعاليّات الجاية — اختار وحدة:' }, action: { button: 'الفعاليّات', sections: [{ rows: [{ id: 'act:413', title: 'الأحد 22 — The hub', description: '7 مساءً · 3 د.أ' }, { id: 'act:414', title: 'الثلاثاء 24 — The hub', description: '7 مساءً · 3 د.أ' }] }] } })!;
@@ -45,7 +46,8 @@ async function main() {
   ok('… مرّةً واحدة فقط', v3.status === 'ignore');
   await saveMenu(KEY, short.menu, 'POLL-2');
   const v4 = await applyPollVote(KEY, 'POLL-2', [], base);
-  ok('سحب الصوت ⟵ لا أثر', v4.status === 'ignore');
+  ok('صوتٌ بلا خيار على الاستفتاء الحيّ ⟵ «لم يُقرأ» (لا صمت)', v4.status === 'unreadable', v4.status);
+  ok('… ونصّ خيارٍ لا يُعرف ⟵ «لم يُقرأ»', (await applyPollVote(KEY, 'POLL-2', ['خيار غريب'], base)).status === 'unreadable');
   const v5 = await applyPollVote(KEY, 'POLL-OLD', ['1️⃣ 🔔 ذكّرني'], base);
   ok('استفتاءٌ أقدم ⟵ «خيارات قديمة»', v5.status === 'old');
   const v6 = await applyPollVote(KEY, 'POLL-2', ['🔔 ذكّرني'], base);
@@ -56,6 +58,22 @@ async function main() {
   ok('«‏٢» بعلامة اتّجاه خفيّة ⟵ الخيار الثاني', typed.type === 'interactive' && typed.interactive?.button_reply?.id === 'rem_off', JSON.stringify(typed).slice(0, 140));
   const v7 = await applyPollVote(KEY, 'POLL-3', ['1️⃣ 🔔 ذكّرني'], base);
   ok('… وصوتٌ بعدها ⟵ «اعتمدنا اختيارك الأوّل»', v7.status === 'first');
+
+  // الخيار الوحيد + «إشي تاني»
+  await saveMenu(KEY, one!.menu, 'POLL-ONE');
+  const vo = await applyPollVote(KEY, 'POLL-ONE', ['2️⃣ لا، بدّي إشي تاني'], base);
+  ok('صوت «لا، بدّي إشي تاني» ⟵ نصٌّ للبوت', vo.status === 'apply' && vo.msg.type === 'text' && vo.msg.text?.body === 'لا، بدّي إشي تاني', JSON.stringify(vo).slice(0, 160));
+  ok('… وسحب الصوت بعدها ⟵ لا أثر', (await applyPollVote(KEY, 'POLL-ONE', [], base)).status === 'ignore');
+  await saveMenu(KEY, one!.menu, 'POLL-ONE-2');
+  const vo1 = await applyPollVote(KEY, 'POLL-ONE-2', ['1️⃣ وحيد'], base);
+  ok('… والخيار الوحيد نفسه ⟵ ضغطة زرّه', vo1.status === 'apply' && vo1.msg.interactive?.button_reply?.id === 'a', JSON.stringify(vo1).slice(0, 140));
+  await saveMenu(KEY, one!.menu, 'POLL-ONE-3');
+  const to = await applyMenuReply(KEY, { id: 'm9', from: KEY, type: 'text', text: { body: '2' } });
+  ok('كتابة «2» على القائمة الوحيدة ⟵ نصّ «إشي تاني»', to.type === 'text' && to.text?.body === 'لا، بدّي إشي تاني', JSON.stringify(to).slice(0, 140));
+  // رقم الخيار المحلّيّ بدل نصّه
+  await saveMenu(KEY, short.menu, 'POLL-LID');
+  const vl = await applyPollVote(KEY, 'POLL-LID', ['1'], base);
+  ok('«1» رقمٌ محلّيّ (من صفر) ⟵ الخيار الثاني', vl.status === 'apply' && vl.msg.interactive?.button_reply?.id === 'rem_off', JSON.stringify(vl).slice(0, 140));
 
   console.log('\n③ الأرقام والكلمات');
   ok('«‏1» يُقرأ ١', parseChoiceNumber('‏1') === 1);

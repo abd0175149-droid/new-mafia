@@ -108,6 +108,16 @@ const conv = (o: any = {}) => ({ id: 1, phone: '0790000000', waPhone: '962790000
   ok(pickChannel(conv({ channel: 'web' }), 'invoice', { otp: true }).channel === 'web', 'أيّام الردود: رمز تأكيد الرقم يخرج');
   ok(pickChannel(conv({ channel: 'web' }), 'invoice').channel === null, 'أيّام الردود: الفاتورة بلا نافذة ميتا ⇒ غير متاحة');
   ok(pickChannel(conv({ channel: 'web' }), 'bulk', { otp: true }).channel === null, 'رمز التأكيد لا يفتح الجماعيّ');
+  // 💬 حديثٌ قائم (راسل الرقم خلال ٢٤ ساعة): رسالة الخدمة له امتدادٌ للردّ — تثبيت حجزٍ طلبه للتوّ (2026-12-11)
+  const tw = pickChannel(conv({ channel: 'web', webLastInboundAt: ago(1) }), 'timely');
+  ok(tw.channel === 'web' && !tw.failover, 'أيّام الردود: التثبيت لمن راسل الرقم قبل ساعة ⇒ من الرقم نفسه', JSON.stringify(tw));
+  ok(pickChannel(conv({ channel: 'web', webLastInboundAt: ago(1) }), 'invoice').channel === 'web', 'أيّام الردود: فاتورة من راسل للتوّ ⇒ تخرج');
+  ok(pickChannel(conv({ channel: 'web', webLastInboundAt: ago(30) }), 'timely').channel === null, 'أيّام الردود: آخر رسالةٍ منه قبل ٣٠ ساعة ⇒ ما زال محجوباً');
+  ok(pickChannel(conv({ channel: 'web', webLastInboundAt: ago(1) }), 'bulk').channel === null, 'الحديث القائم لا يفتح الجماعيّ');
+  __setTransportSettingsForTest({ mode: 'web_final', guard: { webBulk: true } });
+  ok(!!webLaneBlockedReason('bulk', { recentInbound: true }), 'ولو سُمح الجماعيّ: الحديث القائم لا يتخطّى أيّام الردود للبثّ');
+  ok(webLaneBlockedReason('timely', { recentInbound: true }) === null, 'والخدمة لمن راسل للتوّ تخرج');
+  __setTransportSettingsForTest({ mode: 'web_final' });
   setWebLinkedAt(new Date(Date.now() - 4 * 24 * H).toISOString());
   ok(replyOnlyUntil() === 0 && pickChannel(conv({ channel: 'web' }), 'timely').channel === 'web', 'بعد ثلاثة أيّام ⇒ يعود المقيّد بوقت');
   __setTransportSettingsForTest({ mode: 'web_final', guard: { replyOnlyDays: 0 } });

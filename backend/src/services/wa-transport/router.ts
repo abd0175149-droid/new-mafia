@@ -30,6 +30,8 @@ export interface PickOpts {
   lineId?: number | null;
   /** معاينة البثّ: توزيعٌ محلّيّ يُضاف لحمل اليوم — يحاكي التوازن بلا تحريك العدّاد الحقيقيّ */
   bulkLoad?: Map<number, number>;
+  /** (داخليّ) العميل راسل هذا الخطّ خلال ٢٤ ساعة — يحسبه الموجّه لكلّ خطّ، لا يمرّره المستدعي */
+  recentInbound?: boolean;
 }
 
 /** بلا خطّ: هل يوجد رقم أعمالٍ مهيّأ؟ مع خطّ: هذا الخطّ وحده */
@@ -90,14 +92,16 @@ const nameOf = (l: WaLine | null) => (l && webLinesOrLegacy().length > 1 ? `«${
 
 /** لماذا لا يخرج هذا المسار من رقم الأعمال (الخطّ المحدَّد أو الأوّل) الآن؟ null = يخرج.
  *  otp: رمز تأكيد الرقم مستثنى من أيّام الردود فقط */
-export function webLaneBlockedReason(lane: Lane, opts: { otp?: boolean } = {}, lineId?: number | null): string | null {
+export function webLaneBlockedReason(lane: Lane, opts: { otp?: boolean; recentInbound?: boolean } = {}, lineId?: number | null): string | null {
   if (lane === 'reply') return null;
   const g = transportSettings().guard;
   const l = resolveWebLine(lineId);
   if (lane === 'bulk' && !g.webBulk) return 'الرسائل الجماعيّة من رقم الأعمال موقوفة لحماية الرقم — الترويج من قناة واتساب أو قوالب ميتا';
   if (opts.otp) return null;
   const until = replyOnlyUntil(lineId);
-  if (until) return `${nameOf(l)} رُبط حديثاً: الردود فقط حتّى ${joStamp(until)} بتوقيت عمّان (حماية الرقم)`;
+  // 💬 من راسل الخطّ خلال ٢٤ ساعة في حديثٍ قائم: رسالة الخدمة له (تثبيت حجزٍ طلبه، فاتورته) امتدادٌ للردّ لا مبادرة —
+  //    كان التثبيت يسقط «لا قناة متاحة» لمن حجز عبر البوت للتوّ (قرار المالك 2026-12-11). البثّ يبقى محجوباً فوق.
+  if (until && !(opts.recentInbound && lane !== 'bulk')) return `${nameOf(l)} رُبط حديثاً: الردود فقط حتّى ${joStamp(until)} بتوقيت عمّان (حماية الرقم)`;
   // 🌱 مراحل التسخين تخصّ وضع العيلة وحده (الأوضاع القديمة على حمايتها كما كانت)
   if (l && transportSettings().mode === 'family') { const st = stageGuard(lane, l.id); if (st) return st; }
   return null;
@@ -115,10 +119,18 @@ export function cloudWindowOpen(conv: Pick<ConvRoutingRow, 'cloudLastInboundAt' 
 // 📌 أيّ رقم أعمال؟ (حالة كلّ خطّ لهذا المسار)
 // ══════════════════════════════════════════════════════
 type LineSt = 'ok' | 'down' | 'blocked' | 'locked';
-function lineState(l: WaLine, lane: Lane, opts: PickOpts): { st: LineSt; reason?: string } {
+const DAY_MS = 24 * 3600e3;
+/** راسل العميلُ هذا الخطّ خلال ٢٤ ساعة؟ (من wa_conv_lines إن حُمّلت، وإلّا آخر واردٍ على رقم الأعمال إن كان من هذا الخطّ) */
+export function wroteRecently(conv: ConvRoutingRow, lineId: number): boolean {
+  let at = 0;
+  if (Array.isArray(conv.lines)) at = ts(conv.lines.find(x => Number(x.lineId) === Number(lineId))?.lastInboundAt);
+  if (!at && (conv.lastLineId == null || Number(conv.lastLineId) === Number(lineId))) at = ts(conv.webLastInboundAt);
+  return !!at && Date.now() - at < DAY_MS;
+}
+function lineState(l: WaLine, lane: Lane, opts: PickOpts, conv?: ConvRoutingRow): { st: LineSt; reason?: string } {
   const lock = channelSuspendedReason('web', l.id);
   if (lock) return { st: 'locked', reason: lock };
-  const b = webLaneBlockedReason(lane, opts, l.id);
+  const b = webLaneBlockedReason(lane, { ...opts, recentInbound: !!conv && wroteRecently(conv, l.id) }, l.id);
   if (b) return { st: 'blocked', reason: b };
   return { st: isLineReady(l.id) ? 'ok' : 'down' };
 }
@@ -185,7 +197,7 @@ function legacyPick(conv: ConvRoutingRow, lane: Lane, opts: PickOpts): PickResul
       ? { channel: null, code: 'WINDOW_EXPIRED', reason: 'لا توجد نافذة خدمة مفتوحة مع هذا الرقم — لا نبدأ محادثة مع أحد. انتظر أن يراسلك العميل، فتُفتح نافذة الـ24 ساعة.' }
       : { channel: null, code: 'CHANNEL_UNAVAILABLE', reason: 'لا قناة متاحة لهذه المحادثة الآن (نافذة ميتا مغلقة ورقم الأعمال غير متاح).' };
   }
-  const webBlock = wl ? webLaneBlockedReason(lane, opts, wl.id) : null;
+  const webBlock = wl ? webLaneBlockedReason(lane, { ...opts, recentInbound: wroteRecently(conv, wl.id) }, wl.id) : null;
   const ok = (ch: Channel) => usable(ch) && !(ch === 'web' && webBlock);
   const first = candidates[0];
   if (ok(first)) return result(first);
@@ -255,7 +267,7 @@ function familyPick(conv: ConvRoutingRow, lane: Lane, opts: PickOpts): PickResul
     }
     const l = lines.find(x => x.id === Number(opts.lineId));
     if (!l) return unavailable('هذا الرقم غير متاح');
-    const st = lineState(l, lane, opts);
+    const st = lineState(l, lane, opts, conv);
     if (st.st === 'locked') return unavailable(`${l.persona.name}: الإرسال مقفل — ${st.reason}`);
     if (st.st === 'blocked') return unavailable(st.reason!);
     if (!warm.has(l.id) && !(service && transitionActive() && l.id === home?.id)) {
@@ -269,7 +281,7 @@ function familyPick(conv: ConvRoutingRow, lane: Lane, opts: PickOpts): PickResul
     if ((conv.channel || 'cloud') === 'cloud' && cloudOpen && (conv.lastLineId == null || conv.lastLineId === cloudId)) return cloud();
     const sticky = lines.find(l => l.id === conv.lastLineId) || (conv.channel === 'web' ? home : null);
     if (sticky && warm.has(sticky.id)) {
-      const st = lineState(sticky, lane, opts);
+      const st = lineState(sticky, lane, opts, conv);
       if (st.st === 'ok' || st.st === 'down') return web(sticky);
     }
   }
@@ -281,7 +293,7 @@ function familyPick(conv: ConvRoutingRow, lane: Lane, opts: PickOpts): PickResul
   const lastIn = new Map<number, number>((conv.lines || []).map(x => [Number(x.lineId), ts(x.lastInboundAt || x.firstInboundAt)]));
   const warmLines = lines.filter(l => warm.has(l.id))
     .sort((a, b) => (a.id === conv.primaryLineId ? -1 : b.id === conv.primaryLineId ? 1 : (lastIn.get(b.id) || 0) - (lastIn.get(a.id) || 0)));
-  const states = new Map(warmLines.map(l => [l.id, lineState(l, lane, opts)]));
+  const states = new Map(warmLines.map(l => [l.id, lineState(l, lane, opts, conv)]));
   if (lane === 'bulk') {
     const open = warmLines.filter(l => ['ok', 'down'].includes(states.get(l.id)!.st));
     if (open.length) {
@@ -297,7 +309,7 @@ function familyPick(conv: ConvRoutingRow, lane: Lane, opts: PickOpts): PickResul
 
   // ٥) فترة الانتقال: رسائل الخدمة من الأساسيّ لمن لم يراسله — كما قبل العيلة
   if (transitionActive() && home) {
-    const st = lineState(home, lane, opts);
+    const st = lineState(home, lane, opts, conv);
     if (st.st === 'ok' || st.st === 'down') return web(home, { transition: true });
   }
 

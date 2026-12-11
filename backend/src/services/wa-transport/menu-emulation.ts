@@ -80,6 +80,10 @@ export function renderInteractive(interactive: any): { text: string; menu: Omit<
 // الخريطة نفسها المحفوظة على الخادم — فلا يتغيّر معالجٌ في البوت. كلّ خيارٍ يبدأ برقمه،
 // فالردّ بكتابة الرقم يبقى يعمل كما اليوم.
 export const POLL_MAX_OPTIONS = 12;
+/** خيارٌ وحيد: واتساب لا يقبل استفتاءً بخيارٍ واحد، فكانت الرسالة تصل أرقاماً («1️⃣ … اكتب رقم اختيارك»).
+ *  يُضاف «لا، بدّي إشي تاني» خياراً ثانياً — يصل للبوت نصّاً كأنّ العميل كتبه (قرار المالك 2026-12-11) */
+export const OTHER_ITEM_ID = '__other';
+export const OTHER_ITEM_TITLE = 'لا، بدّي إشي تاني';
 const POLL_NAME_MAX = 255;
 const POLL_OPTION_MAX = 100;
 
@@ -97,7 +101,8 @@ export interface PollPlan {
 /** يحوّل interactive إلى خطّة استفتاء، أو null إن لم يصلح (أقلّ من خيارين أو أكثر من ١٢) */
 export function renderPoll(interactive: any): PollPlan | null {
   const base = renderInteractive(interactive);
-  const items = base.menu?.items || [];
+  let items = base.menu?.items || [];
+  if (items.length === 1) items = [...items, { n: 2, id: OTHER_ITEM_ID, title: OTHER_ITEM_TITLE }];
   if (items.length < 2 || items.length > POLL_MAX_OPTIONS) return null;
   const i = interactive || {};
   const header = i.header?.text ? String(i.header.text).trim() : '';
@@ -138,6 +143,8 @@ export type PollVoteOutcome =
   | { status: 'apply'; msg: any }
   | { status: 'first'; title: string }
   | { status: 'old' }
+  /** صوتٌ على الاستفتاء الحيّ لم يُقرأ خياره (البوّابة أرسلته بلا نصّ الخيار) — يُطلب من العميل كتابة رقمه */
+  | { status: 'unreadable' }
   | { status: 'ignore' };
 
 /**
@@ -148,19 +155,28 @@ export type PollVoteOutcome =
  */
 export async function applyPollVote(phoneOrKey: string, pollMessageId: string, selected: string[], base: { id: string; from: string; timestamp: string }): Promise<PollVoteOutcome> {
   const sel = (selected || []).map((s) => String(s || '').trim()).filter(Boolean);
-  if (!sel.length || !pollMessageId) return { status: 'ignore' };
+  if (!pollMessageId) return { status: 'ignore' };
   const { getAux, setAux, deleteAux } = await import('../../config/redis.js');
   const key = `wamenu:${menuKey(phoneOrKey)}`;
   const st: MenuState | null = await getAux(key);
-  if (st && Array.isArray(st.items) && st.msgId && st.msgId === pollMessageId && Date.now() - st.at <= MENU_TTL_MS) {
+  const live = !!st && Array.isArray(st.items) && !!st.msgId && st.msgId === pollMessageId && Date.now() - st.at <= MENU_TTL_MS;
+  // 🔴 بلا خيار على الاستفتاء الحيّ: ليس سحباً (لم يُعتمد له صوتٌ بعد) — صوتٌ لم تقرأ البوّابة خياره.
+  //    كان يُتجاهل صامتاً فيضغط العميل ولا يحدث شيء (عبدالرزاق 2026-12-11: ثلاث ضغطات قبل أن تُقرأ الرابعة)
+  if (!sel.length) return live ? { status: 'unreadable' } : { status: 'ignore' };
+  if (live && st) {
     const labels = Array.isArray(st.labels) ? st.labels : [];
     const pick = sel[0];
     let idx = labels.indexOf(pick);
     if (idx < 0) { const t = normTitle(stripKeycap(pick)); idx = st.items.findIndex((x) => normTitle(x.title) === t || normTitle(stripKeycap(labels[st.items.indexOf(x)] || '')) === t); }
+    // رقم الخيار المحلّيّ (localId يبدأ من صفر) إن جاء بدل نصّه
+    if (idx < 0 && /^\d{1,2}$/.test(pick) && Number(pick) < st.items.length) idx = Number(pick);
     const item = idx >= 0 ? st.items[idx] : undefined;
-    if (!item) return { status: 'ignore' };
+    if (!item) return { status: 'unreadable' };
     await deleteAux(key);
     await setAux(`wapoll:${pollMessageId}`, { title: item.title, at: Date.now() });
+    if (item.id === OTHER_ITEM_ID) {
+      return { status: 'apply', msg: { ...base, type: 'text', text: { body: item.title }, _emulated: { raw: pick, n: item.n, poll: true, other: true, menuMsgId: st.msgId } } };
+    }
     if (SENSITIVE.test(item.id) && Date.now() - st.at > SENSITIVE_TTL_MS) {
       return { status: 'apply', msg: { ...base, type: 'text', text: { body: pick }, _emulated: { expired: true, raw: pick, id: item.id, poll: true } } };
     }
@@ -304,6 +320,8 @@ export async function applyMenuReply(phoneOrKey: string, msg: any): Promise<any>
     const { setAux } = await import('../../config/redis.js');
     await setAux(`wapoll:${st.msgId}`, { title: item.title, at: Date.now() });
   }
+  // «لا، بدّي إشي تاني» (الخيار المضاف للقائمة الوحيدة) ⟵ يبقى نصّاً يقرؤه البوت
+  if (item.id === OTHER_ITEM_ID) return { ...msg, text: { body: item.title }, _emulated: { raw, n: item.n, other: true, menuMsgId: st.msgId } };
   const replyKey = st.kind === 'list' ? 'list_reply' : 'button_reply';
   const { text: _t, ...rest } = msg;
   void _t;
