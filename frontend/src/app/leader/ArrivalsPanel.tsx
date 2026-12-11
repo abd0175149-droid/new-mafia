@@ -77,7 +77,10 @@ export default function ArrivalsPanel({ roomId, gameState, emit, on, ctlOpen, on
     changes: Array<{ from: number; to: number; name: string }>;
     violationsBefore: number; violationsAfter: number;
     zone?: { segmentsBefore: number; segmentsAfter: number; labelAfter: string };
+    companions?: { before: number; after: number };
   }>(null);
+  // 🤝 أصحابٌ متلاصقون الآن (حين يعمل «الأصحاب لا يتلاصقون» في هذا المكان)
+  const [compIssues, setCompIssues] = useState<Array<{ a: number; b: number; aName: string; bName: string; kindAr: string }>>([]);
   // 📸 تظليل الزاوية بلا تصوير على الخريطة
   const pz = usePhotoZone(gameState);
   const [pairPick, setPairPick] = useState<number[]>([]);
@@ -166,8 +169,22 @@ export default function ArrivalsPanel({ roomId, gameState, emit, on, ctlOpen, on
       setWarnings(w => [{ physicalId: d.physicalId, name: d.name, violations: d.violations || [] }, ...w].slice(0, 5)));
     const offDoor = on('room:door-assigned', (d: any) =>
       flash(`🚪 الباب خصّص المقعد ${d?.seat} لـ${d?.name || ''}`, 6000));
-    return () => { offJoin?.(); offWarn?.(); offDoor?.(); };
+    const offComp = on('leader:companion-issues', (d: any) =>
+      setCompIssues(Array.isArray(d?.issues) ? d.issues : []));
+    return () => { offJoin?.(); offWarn?.(); offDoor?.(); offComp?.(); };
   }, [on, flash]);
+
+  // 🤝 عند الفتح وكلّما تغيّرت المقاعد (نقلٌ يدويّ لا يبثّ القائمة)
+  const seatSig = useMemo(() => [...(gameState?.players || []), ...(gameState?.spectators || [])]
+    .map((p: any) => `${p.playerId ?? p.phone ?? p.name}@${p.physicalId}`).sort().join(','), [gameState?.players, gameState?.spectators]);
+  const emitRef = useRef(emit);
+  emitRef.current = emit;
+  useEffect(() => {
+    if (!open || !roomId) return;
+    emitRef.current('room:companion-issues', { roomId })
+      .then((r: any) => setCompIssues(Array.isArray(r?.issues) ? r.issues : []))
+      .catch(() => {});
+  }, [open, roomId, seatSig]);
 
   // ⏱️ تكّةٌ واحدة للعدّاد — تعمل فقط واللوحة مفتوحة على تبويب الليلة
   useEffect(() => {
@@ -345,7 +362,7 @@ export default function ArrivalsPanel({ roomId, gameState, emit, on, ctlOpen, on
 
   const doPreview = () => act(async () => {
     const res = await emit('room:reshuffle-seats', { roomId, dryRun: true });
-    setPreview({ changes: res.changes || [], violationsBefore: res.violationsBefore ?? 0, violationsAfter: res.violationsAfter ?? 0, zone: res.zone });
+    setPreview({ changes: res.changes || [], violationsBefore: res.violationsBefore ?? 0, violationsAfter: res.violationsAfter ?? 0, zone: res.zone, companions: res.companions });
   });
 
   const doApply = () => act(async () => {
@@ -403,7 +420,7 @@ export default function ArrivalsPanel({ roomId, gameState, emit, on, ctlOpen, on
   });
 
   const count = spectators.length;
-  const warnCount = conflicts.length + warnings.length;
+  const warnCount = conflicts.length + warnings.length + compIssues.length;
 
   const TabBtn = ({ id, label }: { id: Tab; label: string }) => (
     <button onClick={() => setTab(id)}
@@ -486,6 +503,21 @@ export default function ArrivalsPanel({ roomId, gameState, emit, on, ctlOpen, on
                   </button>
                 </div>
               ))}
+
+              {compIssues.length > 0 && (
+                <div className="mt-3 pt-3" style={{ borderTop: '1px solid #262c3a' }}>
+                  <div className="text-[13px] font-bold text-[#ff8d90] mb-1.5">🤝 أصحابٌ متلاصقون</div>
+                  {compIssues.map((c, i) => (
+                    <div key={i} className="flex justify-between gap-2 text-[11.5px] text-[#c9d0dd] mb-1">
+                      <span><b>#{c.a} {c.aName}</b> ↔ <b>#{c.b} {c.bName}</b></span>
+                      <span className="text-[#8f98ab] shrink-0">{c.kindAr}</span>
+                    </div>
+                  ))}
+                  <p className="text-[11px] text-[#5f6779] mt-1">
+                    {inRosterWindow ? '«اقترح ترتيباً» في الخريطة يفصلهم، أو انقل أحدهما يدويّاً.' : 'انقل أحدهما يدويّاً، أو انتظر نهاية اللعبة لـ«اقترح ترتيباً».'}
+                  </p>
+                </div>
+              )}
 
               {warnings.length > 0 && (
                 <div className="mt-3 pt-3" style={{ borderTop: '1px solid #262c3a' }}>
@@ -658,6 +690,11 @@ export default function ArrivalsPanel({ roomId, gameState, emit, on, ctlOpen, on
                           تجاورات: <b className="text-[#ff8d90]">{preview.violationsBefore}</b> ← <b className="text-[#7fe08f]">{preview.violationsAfter}</b>
                           {' · '}يتحرّك {preview.changes.length}
                         </div>
+                        {preview.companions && (
+                          <div className="text-[11.5px] mb-1.5" style={{ color: preview.companions.after === 0 ? '#7fe08f' : '#ff8d90' }}>
+                            🤝 أصحابٌ متلاصقون: {preview.companions.before} ← {preview.companions.after}{preview.companions.after === 0 ? ' ✓' : ''}
+                          </div>
+                        )}
                         {preview.zone && (
                           <div className="text-[11.5px] mb-1.5" style={{ color: preview.zone.segmentsAfter <= 1 ? '#7fe08f' : '#ff8d90' }}>
                             📵 الزاوية: {preview.zone.segmentsBefore <= 1 ? 'متّصلة' : `${preview.zone.segmentsBefore} قطع`} ← {preview.zone.segmentsAfter <= 1 ? `متّصلة ✓ ${preview.zone.labelAfter}` : `${preview.zone.segmentsAfter} قطع`}

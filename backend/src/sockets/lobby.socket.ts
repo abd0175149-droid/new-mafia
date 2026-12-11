@@ -54,6 +54,11 @@ import { eq, sql, and } from 'drizzle-orm';
 import { emitStateSanitized, emitPhaseChangedSanitized, emitTrustedOnly, emitLeaderAndDisplay, spectatorRoom, stripSecrets, publicJustification, publicPendingResolution } from './broadcast.util.js';
 import { buildAffinityPairs, loadPairRules, mergeRulesIntoAffinity, mergeGlobalBlockedPairs, upsertPairRule } from '../services/seat-affinity.service.js';
 import { personKey, pairKey } from '../game/seating/types.js';
+import { seatCompanionScore, KIND_AR } from '../game/seating/companions.js';
+import {
+  companionsActiveFor, loadCompanionIndex, loadExpectedBookers, previousSeatFor,
+  logSeatAssignment, companionIssuesFor,
+} from '../services/seat-companions.service.js';
 import { publicTeamCounts, unrevealedDeadSeats, phoneMafiaTeam, phoneAlive, announcedRoleOf } from '../game/public-counts.js';
 
 
@@ -2067,6 +2072,9 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
       // مرفوعان إلى هنا لأنّ إعادةَ الاختيار عند تصادُم المقاعد (أسفل) تحتاجهما
       let newPlayerEnriched: any = null;
       let affinityPairs: Map<string, number> | undefined;
+      // 🤝 الأصحاب لا يتلاصقون (مفتاح seat_companions لكلّ مكان) — مرفوعٌ لأنّ إعادة الاختيار تحتاجه
+      let companionsCtx: any = undefined;
+      let seatPath = 'legacy';
       const db = getDB();
 
       // استرجاع activityId من قاعدة البيانات كـ fallback إذا كان مفقوداً في Redis
@@ -2112,7 +2120,9 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
 
       // التحقق من تفعيل المحرك الذكي (أو وجود قالب مقاعد نشط للفعالية)
       // 📸 الزاوية تحتاج المحرّك ولو بلا قالبٍ ولا قيود (الوضع القديم عشوائيّ لا يجمع أحداً)
-      const engineEnabled = (constraints && (constraints as any).engineEnabled) || hasTemplate || !!zoneCtx;
+      // 🤝 الأصحاب يحتاجون المحرّك ولو بلا قالبٍ ولا قيود (والاختيار اليدويّ خارجهم)
+      const compOn = manualSeat === null && await companionsActiveFor(state);
+      const engineEnabled = (constraints && (constraints as any).engineEnabled) || hasTemplate || !!zoneCtx || compOn;
 
       // 🔒 ما أغلقه الليدر: للّاعب كلّه مستبعد؛ وللمتفرّج المتأخّر الدائم وحده، ومقاعد
       //    الدفعات غير المفتوحة مفضَّلةٌ له (كما كانت «المقاعد المؤخّرة»).
@@ -2122,6 +2132,7 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
 
       if (manualSeat !== null) {
         // 🖐️ المقعد الذي اختاره (أو ثبّته الطاقم) — لا محرّك ولا إثراء
+        seatPath = manualSeatVia === 'pin' ? 'manual-pin' : 'manual';
         var assignedSeat = manualSeat;
         var constraintViolation = false;
         var seatViolations: string[] = [];
@@ -2395,6 +2406,19 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
           ? state.players.filter((p: any) => p.isAlive !== false).map((p: any) => p.physicalId)
           : lastArrivalSeats(state.players as any);
 
+        // ── 🤝 الأصحاب: الجالسون + من حجز ولم يصل (حتّى أوّل لعبة) + كرسيّ العائد ──
+        seatPath = compOn ? 'companions' : 'engine';
+        if (compOn) {
+          try {
+            const present = [...enrichedPlayers, newPlayerEnriched];
+            const presentKeys = new Set<string>(present.map((e: any) => personKey(e)));
+            const expected = await loadExpectedBookers(activityId, state.sessionId, presentKeys);
+            const index = await loadCompanionIndex({ activityId, cityId: (state as any).cityId }, [...present, ...expected]);
+            const previousSeat = joinAsSpectator ? undefined : await previousSeatFor(state.sessionId, data.playerId);
+            companionsCtx = { index, expected, previousSeat };
+          } catch (e: any) { console.warn('⚠️ companions ctx skipped:', e.message); }
+        }
+
         const { seat: assignedSeatResult, constraintViolation: cvResult, violations: vioResult } = allocateSeat({
           maxPlayers: state.config.maxPlayers,
           players: enrichedPlayers,
@@ -2413,6 +2437,7 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
           photoZone: zoneCtx || undefined,
           closedSeats: lockPrefs.closed,
           seatBonus: lockPrefs.bonus,
+          companions: companionsCtx,
         });
         var assignedSeat = assignedSeatResult;
         var constraintViolation = cvResult;
@@ -2481,7 +2506,23 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
         if (taken.has(seat)) {
           let alt = 0;
           const permClosed = new Set<number>(SeatLocks.permanentChairs(fresh));   // 🔒 الدائم لا يجلس عليه أحد
-          for (let i = fresh.config.maxPlayers; i >= 1; i--) if (!taken.has(i) && !permClosed.has(i)) { alt = i; break; }
+          if (companionsCtx) {
+            // 🤝 كان هذا المسار يأخذ أعلى كرسيٍّ شاغر بلا أيّ قاعدة — فيُلصق المتأخّر بصاحبه
+            const occ: any[] = [...enrichedPlayers];
+            const known = new Set<number>(occ.map((e: any) => e.physicalId));
+            for (const t of taken) if (!known.has(t)) occ.push({ physicalId: t, phone: '', gender: null, seatHeld: false });
+            const again = allocateSeat({
+              maxPlayers: fresh.config.maxPlayers, players: occ, constraints, newPlayer: newPlayerEnriched,
+              penaltyNeighborHistory, sessionId: fresh.sessionId, pinnedSeats: pinnedSeatsFromTemplate,
+              reservedTailSeats: reservedTailFromTemplate, doorSeats: doorSeatsFromTemplate, affinityPairs,
+              spreadFromSeats: fresh.players.filter((p: any) => p.isAlive !== false).map((p: any) => p.physicalId),
+              preferTailSeats: true, photoZone: zoneCtx || undefined,
+              closedSeats: SeatLocks.spectatorSeatPrefs(fresh).closed, seatBonus: SeatLocks.spectatorSeatPrefs(fresh).bonus,
+              companions: companionsCtx,
+            });
+            if (again.seat && !taken.has(again.seat) && !permClosed.has(again.seat)) { alt = again.seat; seatPath = 'companions-retry'; }
+          }
+          if (!alt) for (let i = fresh.config.maxPlayers; i >= 1; i--) if (!taken.has(i) && !permClosed.has(i)) { alt = i; seatPath = 'spectator-fallback'; break; }
           seat = alt || 0;
         }
         if (!seat) {
@@ -2509,6 +2550,8 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
         };
         (fresh as any).spectators.push(spec);
         await setGameState(data.roomId, fresh);
+        void afterSeatAssigned(data.roomId, fresh, spec, seat, `spec-${seatPath}`.slice(0, 20),
+          typeof seatViolations !== 'undefined' ? seatViolations : [], companionsCtx);
         if (zoneCtx && seat > 0) {
           try { await afterZoneSeat(data.roomId, zoneCtx, joinNoPhoto ? seat : null, data.name); } catch {}
         }
@@ -2645,6 +2688,7 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
             spreadFromSeats: lastArrivalSeats(fresh.players as any),
             photoZone: zoneCtx || undefined,
             closedSeats: SeatLocks.closedChairs(fresh),
+            companions: companionsCtx,
           });
           if (!retry.seat || takenNow.has(retry.seat)) {
             return callback({ success: false, error: 'لا مقعد شاغر — القاعة ممتلئة' });
@@ -2652,6 +2696,7 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
           console.warn(`♻️ تصادمُ مقعد #${assignedSeat} لـ${data.name} — يُعاد الاختيار (${attempt + 1}) → #${retry.seat}`);
           assignedSeat = retry.seat;
           seatViolations = retry.violations || [];
+          seatPath = `${seatPath}-retry`.slice(0, 20);
         }
       }
       if (!addedState) return callback({ success: false, error: 'تعذّر إجلاسك — أعد المحاولة' });
@@ -2683,6 +2728,10 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
         : addedState.players.find(p => p.physicalId === assignedSeat);
 
       const actualPhysicalId = actualPlayer?.physicalId ?? assignedSeat;
+      void afterSeatAssigned(data.roomId, addedState,
+        { playerId: data.playerId ?? null, phone: data.phone || '', name: data.name },
+        actualPhysicalId, actualPhysicalId === assignedSeat ? seatPath : 'linked',
+        typeof seatViolations !== 'undefined' ? seatViolations : [], companionsCtx);
 
       // ── 🔔 تنبيه الليدر عند تعارض مقعد مثبّت (كان console.warn صامتاً فقط) ──
       // اللاعب مُثبّت في القالب على مقعد معيّن لكنه جلس في مقعد آخر (مقعده مأخوذ غالباً)
@@ -3356,8 +3405,13 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
       if (hazard?.blocking) {
         return callback({ success: false, code: 'HAZARD_BLOCKED', error: hazard.message });
       }
+      // 🤝 نقلٌ يُلصق صاحبين: مسموحٌ للّيدر بتأكيدٍ واحد (قرار المالك)
+      const compWarn = data.confirmHazard ? null : await companionMoveWarning(state, data.fromPhysicalId, toSeat);
       if (hazard && !data.confirmHazard) {
-        return callback({ success: false, code: 'HAZARD_CONFIRM', hazard: hazard.kind, error: hazard.message });
+        return callback({ success: false, code: 'HAZARD_CONFIRM', hazard: hazard.kind, error: compWarn ? `${hazard.message}\n${compWarn}` : hazard.message });
+      }
+      if (compWarn) {
+        return callback({ success: false, code: 'HAZARD_CONFIRM', hazard: 'companions', error: compWarn });
       }
 
       const occupant = state.players.find(p => p.physicalId === toSeat);
@@ -3597,6 +3651,57 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
     return { ok: true };
   }
 
+  // ══ 🤝 هل يُلصق هذا النقلُ (أو التبادل) صاحبين لم يكونا متلاصقين؟ نصّ التأكيد أو null ══
+  async function companionMoveWarning(state: any, from: number, to: number): Promise<string | null> {
+    try {
+      if (!(await companionsActiveFor(state))) return null;
+      const occ = new Map<number, any>();
+      for (const p of state.players || []) if (p.physicalId > 0) occ.set(p.physicalId, p);
+      for (const sp of getSpectators(state)) if (sp.physicalId > 0) occ.set(sp.physicalId, sp);
+      const mover = occ.get(from); if (!mover) return null;
+      const other = occ.get(to);
+      const index = await loadCompanionIndex({ activityId: state.activityId, cityId: state.cityId }, [...occ.values()]);
+      const max = state.config.maxPlayers, pins = state.pinnedSeats || [];
+      const after = new Map(occ);
+      after.delete(from); after.delete(to);
+      after.set(to, mover);
+      if (other) after.set(from, other);
+      const lines: string[] = [];
+      // الجديد فقط: من صار ملاصقاً له ولم يكن قبل النقل
+      const fresh = (who: any, was: number, now: number) => {
+        const before = new Set(seatCompanionScore(index, was, who, occ, max, pins).touching.map(t => personKey(occ.get(t.seat))));
+        const added = seatCompanionScore(index, now, who, after, max, pins).touching.filter(t => !before.has(personKey(after.get(t.seat))));
+        if (added.length) lines.push(`«${who.name}» سيجلس بجانب ${added.map(t => `«${after.get(t.seat)?.name || '#' + t.seat}» (${KIND_AR[t.kind]})`).join(' و')}`);
+      };
+      fresh(mover, from, to);
+      if (other) fresh(other, to, from);
+      return lines.length ? `${lines.join('\n')} — انقل رغم ذلك؟` : null;
+    } catch { return null; }
+  }
+
+  // ══ 🤝 بعد كلّ إجلاس: سطرٌ في seat_assignment_log، وقائمة الأصحاب المتلاصقين للّيدر ══
+  async function afterSeatAssigned(roomId: string, st: any, who: any, seat: number, path: string, violations: string[], comp?: any) {
+    try {
+      let touching = 0;
+      if (comp?.index && seat > 0) {
+        const occ = new Map<number, any>();
+        for (const p of st?.players || []) if (p.physicalId > 0 && p.physicalId !== seat) occ.set(p.physicalId, p);
+        for (const sp of getSpectators(st)) if (sp.physicalId > 0 && sp.physicalId !== seat) occ.set(sp.physicalId, sp);
+        touching = seatCompanionScore(comp.index, seat, who, occ, st.config.maxPlayers, st.pinnedSeats || []).touching.length;
+      }
+      logSeatAssignment({
+        activityId: st?.activityId ?? null, sessionId: st?.sessionId ?? null, roomId,
+        playerId: who?.playerId ?? null, name: who?.name ?? null, seat, path, touching, violations,
+      });
+      if (comp?.index) {
+        const issues = await companionIssuesFor(st, comp.index);
+        await emitTrustedOnly(io, roomId, 'leader:companion-issues', {
+          issues: issues.map(i => ({ ...i, kindAr: KIND_AR[i.kind] })), at: Date.now(),
+        });
+      }
+    } catch (e: any) { console.warn('⚠️ afterSeatAssigned:', e?.message); }
+  }
+
   // ══ 📸 زاوية بلا تصوير — تنبيهات الليدر (المنطق في photo-zone.service) ══
   async function notifyPhotoZone(roomId: string, state: any, kind: 'outside' | 'changed' | 'changed-ok', seat: number, name?: string) {
     const { notifyPhotoZoneIO } = await import('../services/photo-zone.service.js');
@@ -3662,6 +3767,15 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
     //    المحرّكُ زوجاً ممنوعاً متجاورَين وهو يظنّ نفسه محسناً.
     seatingConfig = await mergeGlobalBlockedPairs(seatingConfig);
 
+    // 🤝 الأصحاب لا يتلاصقون — «رتّب» يفصلهم أوّلاً (حين يعمل المفتاح في هذا المكان)
+    let companions: any = undefined;
+    if (await companionsActiveFor(state)) {
+      try {
+        const people = [...state.players, ...getSpectators(state)];
+        companions = { index: await loadCompanionIndex({ activityId: state.activityId, cityId: state.cityId }, people) };
+      } catch {}
+    }
+
     // 📸 «رتّب» يبني الكتلة أوّلاً عند مرساتها ثمّ يوزّع الباقين (القرار ٧)
     let photoZone: { anchor: number; pending: number } | undefined;
     try {
@@ -3683,6 +3797,7 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
         doorSeats: (state as any).doorSeats || [],
         affinityPairs,
         closedSeats: SeatLocks.closedChairs(state),   // 🔒 «رتّب» يتجنّب المغلق ما دام في المفتوح متّسع
+        companions,
       },
     };
   }
@@ -3748,6 +3863,20 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
       });
     } catch (e: any) {
       return callback({ success: false, error: e.message });
+    }
+  });
+
+  // 🤝 الأصحاب المتلاصقون الآن (لوحة الوصول عند الليدر) — قائمة فارغة حين يكون المفتاح مطفأً
+  socket.on('room:companion-issues', async (data: { roomId: string }, callback) => {
+    try {
+      if (socket.data.role !== 'leader') return callback?.({ success: false, error: 'Only leader' });
+      const state = await getRoom(data.roomId);
+      if (!state) return callback?.({ success: false, error: 'Room not found' });
+      const on = await companionsActiveFor(state);
+      const issues = on ? await companionIssuesFor(state) : [];
+      return callback?.({ success: true, enabled: on, issues: issues.map(i => ({ ...i, kindAr: KIND_AR[i.kind] })) });
+    } catch (e: any) {
+      return callback?.({ success: false, error: e.message });
     }
   });
 
@@ -3824,12 +3953,25 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
         } catch {}
       }
 
+      // 🤝 الأصحاب المتلاصقون قبل الترتيب وبعده
+      let comp: any = undefined;
+      if ((context as any).companions) {
+        try {
+          const idx = (context as any).companions.index;
+          const map = new Map<number, number>(changes.map(c => [c.oldPhysicalId, c.newPhysicalId]));
+          const moved = { ...state, players: state.players.map((p: any) => ({ ...p, physicalId: map.get(p.physicalId) ?? p.physicalId })) };
+          const b = await companionIssuesFor(state, idx), a = await companionIssuesFor(moved, idx);
+          comp = { before: b.length, after: a.length, left: a.map(i => ({ ...i, kindAr: KIND_AR[i.kind] })) };
+        } catch {}
+      }
+
       if (data.dryRun !== false) {
         return callback({
           success: true, dryRun: true, changes: preview,
           violationsBefore: before, violationsAfter: result.violations.length,
           score: Number(result.totalScore.toFixed(2)),
           ...(zone ? { zone } : {}),
+          ...(comp ? { companions: comp } : {}),
         });
       }
 
@@ -3842,7 +3984,20 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
         seatMoveInFlight.delete(data.roomId);
       }
       if (!res.ok) return callback({ success: false, code: (res as any).code, error: (res as any).error });
-      return callback({ success: true, applied: changes.length, changes: preview });
+      for (const c of preview) logSeatAssignment({
+        activityId: state.activityId ?? null, sessionId: state.sessionId ?? null, roomId: data.roomId,
+        playerId: state.players.find((x: any) => x.physicalId === c.from)?.playerId ?? null, name: c.name,
+        seat: c.to, path: 'reshuffle',
+      });
+      if (comp) {
+        try {
+          const st = await getRoom(data.roomId);
+          if (st) await emitTrustedOnly(io, data.roomId, 'leader:companion-issues', {
+            issues: (await companionIssuesFor(st, (context as any).companions.index)).map(i => ({ ...i, kindAr: KIND_AR[i.kind] })), at: Date.now(),
+          });
+        } catch {}
+      }
+      return callback({ success: true, applied: changes.length, changes: preview, ...(comp ? { companions: comp } : {}) });
     } catch (err: any) {
       callback({ success: false, error: err.message });
     }

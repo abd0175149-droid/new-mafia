@@ -416,7 +416,7 @@ export function SeatMoveProvider({
             exit={{ opacity: 0, y: 14 }}
             className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-[130] w-[min(94vw,30rem)] rounded-2xl border backdrop-blur-md shadow-2xl p-4 ${hazard.zone ? 'border-orange-500/60 bg-[#1a0f06]/95' : 'border-amber-500/50 bg-[#1a1206]/95'}`}
           >
-            <p className={`text-[13px] font-bold leading-relaxed mb-1 ${hazard.zone ? 'text-orange-200' : 'text-amber-300'}`}>{hazard.message}</p>
+            <p className={`text-[13px] font-bold leading-relaxed whitespace-pre-line mb-1 ${hazard.zone ? 'text-orange-200' : 'text-amber-300'}`}>{hazard.message}</p>
             <p className="text-[#9a8f7d] text-[11px] mb-3">
               {hazard.insert
                 ? <>إضافة {seatsWord(hazard.insert.count)} {hazard.insert.after > 0 ? <>بعد المقعد <b className="font-mono">{hazard.insert.after}</b></> : 'في البداية'} — كلّ من بعدها يُزاح</>
