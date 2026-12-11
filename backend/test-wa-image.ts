@@ -141,7 +141,7 @@ console.log('\n٦. قيودُ البثّ كما هي');
 console.log('\n٧. الصفُّ المحفوظ');
 {
   check(/hasImage \? 'image'/.test(inbox), "msgType = 'image' للصورة الصادرة");
-  check(/hasImage \? \(caption \|\| '📷 صورة'\)/.test(inbox), 'المعاينةُ التعليقُ أو «📷 صورة»');
+  check(/hasImage \? \((voiceC|c)aption \|\| '📷 صورة'\)/.test(inbox), 'المعاينةُ التعليقُ أو «📷 صورة»');
   // payload = جسمُ الطلب، ويُضاف له رابطُنا حين أُرسلت الصورة بالمعرّف (البثّ) — للعرض فقط
   check(/payload: Object\.keys\(meta\)\.length \? \{ \.\.\.r\.storedPayload, \.\.\.meta \} : r\.storedPayload/.test(inbox)
     && /storedPayload = c\.image\?\.mediaId && c\.image\?\.link\s*\? \{ \.\.\.apiBody, image: \{ \.\.\.apiBody\.image, link: c\.image\.link \} \}\s*: apiBody/.test(cloud),

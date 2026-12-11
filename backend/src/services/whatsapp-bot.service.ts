@@ -3441,9 +3441,10 @@ function stripToolLeak(text: string, toolNames: string[]): string {
 function channelNote(conv: any): string {
   try {
     if (!conv?.id || conv.waPhone === undefined) return '';
-    if (pickChannel(conv, 'reply').channel !== 'web') return '';
-    // 📊 الخيارات تصل استفتاءً يُضغط (خطّة التوحيد م١ج) — حين تقبل البوّابة الأصوات
-    if (pollMenusOn()) {
+    const pk = pickChannel(conv, 'reply');
+    if (pk.channel !== 'web') return '';
+    // 📊 الخيارات تصل استفتاءً يُضغط (خطّة التوحيد م١ج) — حين تقبل بوّابةُ الرقم الذي يردّ الأصوات
+    if (pollMenusOn(pk.lineId ?? undefined)) {
       return '\n───── قناة هذه المحادثة: رقم الأعمال (واتساب عاديّ) ─────\n'
         + '⚠️ لا أزرار ميتا هنا: كلّ ما ترسله الأدوات من أزرار أو قوائم (حتّى ١٢ خياراً) يصل العميل «استفتاءً» يضغط أحد خياراته، وكلّ خيارٍ مرقّم. '
         + 'فقل «اختار من الاستفتاء» أو «اضغط اختيارك» — لا «من الأزرار تحت» ولا «اكتب رقم اختيارك». '
@@ -3479,8 +3480,10 @@ export async function runAgent(opts: {
   // ⚡ الترتيب مقصود: الثابت أوّلاً (الموجّه ثمّ قاعدة المعرفة) والمتغيّر آخراً — مزوّد النموذج يخزّن
   //    البادئة المشتركة تلقائيّاً (implicit caching) فتُفوتَر بخصم. كان الوقت وبطاقة العميل في الوسط
   //    فتنكسر البادئة بعد الموجّه مباشرة وتُفوتَر قاعدة المعرفة (≈نصف التوكنز) كاملةً مع كلّ نداء.
+  // 🎭 العيلة: قسم الهويّة بصوت الرقم الذي يردّ (الدون كما كتبه المالك، وغيره من شخصيّته)
+  const { personaPrompt } = await import('./wa-transport/persona.js');
   const systemText = [
-    settings.systemPrompt,
+    personaPrompt(settings.systemPrompt || '', conv),
     '\n───── قاعدة معرفة النادي ─────\n' + settings.knowledgeBase,
     '\n───── حقائق حيّة من النظام (تتقدّم على قاعدة المعرفة عند التعارض) ─────\n' + (opts.liveFacts || ''),
     '\n───── الآن بتوقيت الأردن ─────\n' + fmtJo(new Date()),

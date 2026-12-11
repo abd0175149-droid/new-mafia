@@ -161,6 +161,8 @@ router.post('/send', botOrAdmin, async (req: Request, res: Response) => {
   try {
     const caller = (req as any).waCaller as 'bot' | 'staff';
     const { conversationId, phone, text, interactive, raw, approved, imageUrl } = req.body || {};
+    // 👨‍👩‍👦 الموظّف اختار الرقم (العيلة): wa_lines.id — والموجِّه يرفض رقماً لم يراسله اللاعب
+    const lineId = req.body?.lineId != null && Number.isFinite(Number(req.body.lineId)) ? Number(req.body.lineId) : null;
     // 🖼️ صورةٌ صادرة: رابطُنا نحن فقط. قبولُ رابطٍ خارجيّ يجعل رقمَنا وكيلَ تحميلٍ للغير
     //    (SSRF وإساءةٌ باسمنا)، فيُشترط أن يكون من `/uploads/wa-out/` الذي كتبناه في الرفع.
     let image: { link: string; caption?: string } | undefined;
@@ -194,8 +196,18 @@ router.post('/send', botOrAdmin, async (req: Request, res: Response) => {
       const rs = await import('../services/wa-restyle.service.js');
       const cfg = rs.getRestyleSettings(settings);
 
+      // 🎭 العيلة: الصياغة بصوت الرقم الذي تخرج منه (المختار أو خطّ المحادثة)، والتوقيع لا يكون — الشخصيّة وحدها تتكلّم
+      //    والكاتب الفعليّ محفوظٌ في payload.by ويظهر في المركز (قرار المحاكي ٤)
+      const { transportSettings } = await import('../services/wa-transport/settings.js');
+      const familyVoice = transportSettings().mode === 'family';
+      let voiced: any = settings;
+      if (familyVoice && settings) {
+        const { personaPrompt } = await import('../services/wa-transport/persona.js');
+        const [c] = await getDB()!.select().from(waConversations).where(eq(waConversations.id, convId)).limit(1);
+        if (c) voiced = { ...settings, systemPrompt: personaPrompt(settings.systemPrompt || '', lineId != null ? { ...c, lastLineId: lineId } : c) };
+      }
       if (!raw && settings) {
-        const out = await rs.restyleStaffText(finalText, settings);
+        const out = await rs.restyleStaffText(finalText, voiced);
         if (out.review) {
           // لا تُرسل: الحارس رأى رقماً تغيّر. النسختان تعودان للموظّف ليحكم،
           // ثمّ يُعيد الإرسال بـ`raw:true` بما اختاره.
@@ -220,7 +232,7 @@ router.post('/send', botOrAdmin, async (req: Request, res: Response) => {
       // ✳ يدويّاً لهذه الرسالة: «أرسل نصّي حرفيّاً» تعني ألّا يُضاف إليه شيء.
       // أمّا اختيارُه بعد اعتراض الحارس فليس تعطيلاً، فيبقى التوقيع.
       const manualBypass = !!raw && !approved;
-      if (cfg.enabled && !manualBypass && await rs.shouldSign(convId, staffId, cfg)) {
+      if (cfg.enabled && !familyVoice && !manualBypass && await rs.shouldSign(convId, staffId, cfg)) {
         finalText = rs.applySignature(finalText, staffName || '', cfg);
         meta.signed = true;
       }
@@ -237,6 +249,7 @@ router.post('/send', botOrAdmin, async (req: Request, res: Response) => {
       source: caller === 'bot' ? 'bot' : 'staff',
       staffId,
       staffName,
+      lineId,
       meta: Object.keys(meta).length ? meta : undefined,
     });
 

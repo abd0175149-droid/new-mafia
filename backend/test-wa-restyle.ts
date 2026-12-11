@@ -97,7 +97,7 @@ check(/caller === 'staff'/.test(route) && /restyleStaffText/.test(route),
 check(/!interactive/.test(route), 'الرسائل التفاعليّة لا تُصاغ — لا نصّ حرّ فيها');
 check(/RESTYLE_REVIEW/.test(route) && /status\(409\)/.test(route),
   'اعتراضُ الحارس يردّ 409 بالنصّين ولا يُرسل');
-check(/cfg\.enabled && !manualBypass/.test(route),
+check(/cfg\.enabled && (!familyVoice && )?!manualBypass/.test(route),
   'التوقيع مشروطٌ بتفعيل الصياغة ويسقط عند تعطيلها يدويّاً لهذه الرسالة');
 check(/'restyle'\]/.test(bot) || /, 'restyle'/.test(bot),
   'restyle في قائمة الحفظ المسموحة');

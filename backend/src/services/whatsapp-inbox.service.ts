@@ -996,19 +996,32 @@ export async function sendMessage(input: SendMessageInput) {
   const blocked = sendingSuspendedReason(channel, channel === 'web' ? lineId : undefined);
   if (blocked) throw codeErr('SENDING_SUSPENDED', `الإرسال مقفل: ${blocked}`);
 
+  // 🎭 العيلة: رسائل النظام والحملات تتكلّم بصوت الرقم الذي تخرج منه — تحيّته وختامه حول النصّ (لا تمسّ المحتوى)
+  let voiceText = text, voiceCaption = caption;
+  if (family && ['system', 'outreach', 'broadcast'].includes(input.source) && !otp && !input.meta?.noWrap && !input.meta?.broadcastTest) {
+    const { wrapForPersona, personaOfLine, isDonPersona } = await import('./wa-transport/persona.js');
+    const p = personaOfLine(channel === 'cloud' ? (cloudLine()?.id ?? null) : lineId);
+    const who = conv.displayName || '';
+    // الدون: نصوص النظام مكتوبةٌ بصوته أصلاً — لا لفّ (رسائل الرقم الأساسيّ كما هي اليوم)
+    if (p && !isDonPersona(p)) {
+      if (hasImage || hasVideo) voiceCaption = wrapForPersona(caption, p, who).slice(0, CLOUD_CAPTION_MAX);
+      else if (!hasInteractive && !hasLocation && text) voiceText = wrapForPersona(text, p, who);
+    }
+  }
+
   const content: { text: string; interactive?: any; location?: any; image?: any; video?: any } = {
-    text,
+    text: voiceText,
     interactive: input.interactive,
     location: input.location,
-    image: hasImage ? { ...input.image!, caption } : undefined,
-    video: hasVideo ? { ...input.video!, caption } : undefined,
+    image: hasImage ? { ...input.image!, caption: voiceCaption } : undefined,
+    video: hasVideo ? { ...input.video!, caption: voiceCaption } : undefined,
   };
   const preview = hasInteractive
     ? (input.interactive?.body?.text || '📋 رسالة تفاعلية')
     : hasLocation ? `📍 ${input.location?.name || 'موقع'}`
-    : hasImage ? (caption || '📷 صورة')
-    : hasVideo ? (caption || '🎬 فيديو')
-    : text;
+    : hasImage ? (voiceCaption || '📷 صورة')
+    : hasVideo ? (voiceCaption || '🎬 فيديو')
+    : voiceText;
   const msgType = hasInteractive ? 'interactive' : hasLocation ? 'location' : hasImage ? 'image' : hasVideo ? 'video' : 'text';
   const meta: Record<string, any> = { ...(input.meta || {}), ...(pick.failover ? { failover: true } : {}) };
 
