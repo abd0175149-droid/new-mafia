@@ -14,23 +14,22 @@ import type { BatchOpts } from './push-receipts.service.js';
 
 // ── Web Push لدعم Safari/iOS (lazy init) ──
 // المفاتيح من مصدر واحد ثابت (config/vapid.ts) لضمان تطابقها مع ما يشترك به العميل
-let webpushModule: any = null;
-let webpushInitialized = false;
+// وعدٌ واحد: الإرسال المتوازي قد يطلبه عشرون معاً قبل أن تكتمل التهيئة — كلّهم ينتظرونها
+let webpushReady: Promise<any> | null = null;
 
-async function getWebPush() {
-  if (webpushInitialized) return webpushModule;
-  webpushInitialized = true;
-  try {
-    const { initWebPush } = await import('../config/vapid.js');
-    webpushModule = await initWebPush();
-    if (webpushModule) {
-      console.log('✅ web-push initialized with stable VAPID keys');
+function getWebPush(): Promise<any> {
+  if (!webpushReady) webpushReady = (async () => {
+    try {
+      const { initWebPush } = await import('../config/vapid.js');
+      const m = await initWebPush();
+      if (m) console.log('✅ web-push initialized with stable VAPID keys');
+      return m || null;
+    } catch (err: any) {
+      console.warn('⚠️ web-push module not available:', err.message);
+      return null;
     }
-  } catch (err: any) {
-    console.warn('⚠️ web-push module not available:', err.message);
-    webpushModule = null;
-  }
-  return webpushModule;
+  })();
+  return webpushReady;
 }
 
 // ── إرسال عبر Web Push API (Safari/iOS) ──
@@ -61,6 +60,7 @@ const PUSH_TITLE_MAX = 120;
 const PUSH_BODY_MAX = 400;
 const DB_TITLE_MAX = 200;   // player_notifications.title VARCHAR(200) — أطول منه كان يُسقط الإدراج والإرسال كلَّه
 const FCM_BATCH = 500;      // حدّ sendEachForMulticast — فوقه يُرمى خطأٌ فلا يصل أيُّ جهاز
+const WEBPUSH_PARALLEL = 20; // اشتراكات الويب/آيفون تُرسَل عشرين معاً
 function clip(s: string, max: number): string {
   const t = String(s || '').trim();
   return t.length <= max ? t : t.slice(0, max - 1).trimEnd() + '…';
@@ -279,8 +279,13 @@ export async function sendPushToPlayer(
   const { fcmTokens, webpushSubs } = splitTokens(tokens);
   let isDelivered = false;
   // 📬 متابعة الإشعارات (ق٩): رقم الإشعار وتوقيعه للجهاز وحده — يردّ بهما «وصل» و«فُتح»
-  const { ackFields } = await import('./push-receipts.service.js');
+  const { ackFields, recordSent, dropUnsent } = await import('./push-receipts.service.js');
   const pushData = { ...data, ...ackFields(insertedNotif?.id) };
+  // الإيصال قبل الإرسال — ردّ «وصل» قد يسبق نهاية الإرسال (انظر sendPushToPlayers)
+  if (insertedNotif?.id) {
+    try { await recordSent(db, insertedNotif.id, playerId, type, typeof data?.kind === 'string' ? data.kind : ''); }
+    catch (e: any) { console.warn('⚠️ push receipt:', e?.message); }
+  }
 
   // إرسال عبر FCM (Chrome/Firefox/Edge)
   if (fcmTokens.length > 0) {
@@ -323,10 +328,9 @@ export async function sendPushToPlayer(
       .set({ isPushSent: true } as any)
       .where(eq(playerNotifications.id, insertedNotif.id));
     console.log(`✅ Push notification #${insertedNotif.id} status updated to isPushSent=true`);
-    try {
-      const { recordSent } = await import('./push-receipts.service.js');
-      await recordSent(db, insertedNotif.id, playerId, type, typeof data?.kind === 'string' ? data.kind : '');
-    } catch (e: any) { console.warn('⚠️ push receipt:', e?.message); }
+  } else if (insertedNotif?.id) {
+    // لم يقبله المزوّد لأيّ جهاز ⟵ لم يُرسَل، فلا إيصال
+    dropUnsent(db, [insertedNotif.id]).catch((e: any) => console.warn('⚠️ push receipt:', e?.message));
   }
   // 👨‍👩‍👦 بديل واتساب (العيلة) يحتاج أن يعرف: هل وصل، وأيّ إشعارٍ هو (متابعة الإشعارات ق٩)
   return { id: insertedNotif?.id ?? null, delivered: isDelivered };
@@ -393,7 +397,7 @@ export async function sendPushToPlayers(
   // محتوى الإشعار لكل المتصلين). التحديث اللحظي يتم عبر SW (PUSH_RECEIVED) + onMessage + polling.
 
   // 📣 متابعة الإرسال الجماعيّ: صفّ الإرسالة، ولكلّ لاعب رقم إشعاره وتوقيعه في حمولته وحده
-  const { ackFields, startBatch, recordSentMany, finishBatch } = await import('./push-receipts.service.js');
+  const { ackFields, startBatch, recordSentMany, dropUnsent, finishBatch } = await import('./push-receipts.service.js');
   const nidOf = new Map<number, number>();
   for (const r of insertedRows) if (r.playerId && !nidOf.has(r.playerId)) nidOf.set(r.playerId, r.id);
   const dataFor = (pid: number | null) => ({ ...data, ...ackFields(pid ? nidOf.get(pid) : null) });
@@ -414,6 +418,14 @@ export async function sendPushToPlayers(
   const webpushRows = tokenRows.filter(r => r.token.startsWith('WEBPUSH::'));
 
   const successfulPlayerIds = new Set<number>();
+  const kind = typeof data?.kind === 'string' ? data.kind : '';
+  const devicePlayers = Array.from(new Set(tokenRows.map(r => r.playerId).filter((p): p is number => !!p && nidOf.has(p))));
+
+  // 📬 الإيصال قبل الإرسال: الهاتف يردّ «وصل» خلال ثوانٍ، وإرسالةٌ لألف لاعب تطول —
+  //    لو كُتب بعدها لضاع كلّ ردٍّ وصل أثناءها (أوّل إرسالةٍ للكلّ: ٣ من ٦١١)
+  try {
+    await recordSentMany(db, devicePlayers.map(pid => ({ nid: nidOf.get(pid)!, playerId: pid })), type, kind, batchId);
+  } catch (e: any) { console.warn('⚠️ push receipts (batch):', e?.message); }
 
   // FCM (Android/Chrome/Edge/Firefox)
   if (fcmRows.length > 0) {
@@ -447,16 +459,22 @@ export async function sendPushToPlayers(
   }
 
   // WebPush (Safari/iOS)
+  // ⚡ عشرون اشتراكاً معاً: واحداً واحداً كانت ٥٠٠ اشتراكٍ تأخذ دقيقةً ونصفاً، فيصل آخرهم متأخّراً
   let wpSuccessCount = 0;
-  for (const wp of webpushRows) {
-    const r = await sendWebPush(wp.token.slice(9), pushTitle, pushBody, type, dataFor(wp.playerId)); // إزالة "WEBPUSH::"
-    if (r.ok) {
-      wpSuccessCount++;
-      if (wp.playerId) successfulPlayerIds.add(wp.playerId);
-    } else if (r.gone) {
-      db.delete(playerFcmTokens).where(eq(playerFcmTokens.fcmToken, wp.token)).catch(() => {});
+  let wpNext = 0;
+  const wpWorker = async () => {
+    while (wpNext < webpushRows.length) {
+      const wp = webpushRows[wpNext++];
+      const r = await sendWebPush(wp.token.slice(9), pushTitle, pushBody, type, dataFor(wp.playerId)); // إزالة "WEBPUSH::"
+      if (r.ok) {
+        wpSuccessCount++;
+        if (wp.playerId) successfulPlayerIds.add(wp.playerId);
+      } else if (r.gone) {
+        db.delete(playerFcmTokens).where(eq(playerFcmTokens.fcmToken, wp.token)).catch(() => {});
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(WEBPUSH_PARALLEL, webpushRows.length) }, wpWorker));
   if (webpushRows.length > 0) {
     console.log(`🍎 WebPush sent: ${wpSuccessCount}/${webpushRows.length}`);
   }
@@ -475,11 +493,10 @@ export async function sendPushToPlayers(
     }
   }
 
-  // 📬 إيصال لكلّ لاعب قبله المزوّد، والإرسالة تُغلق بأعدادها
+  // 📬 من لم يقبله المزوّد لأيٍّ من أجهزته يُرفع إيصاله — الإيصال لمن أُرسل له فعلاً، والإرسالة تُغلق بأعدادها
   try {
-    const kind = typeof data?.kind === 'string' ? data.kind : '';
-    await recordSentMany(db, Array.from(successfulPlayerIds).filter(pid => nidOf.has(pid)).map(pid => ({ nid: nidOf.get(pid)!, playerId: pid })), type, kind, batchId);
-  } catch (e: any) { console.warn('⚠️ push receipts (batch):', e?.message); }
+    await dropUnsent(db, devicePlayers.filter(pid => !successfulPlayerIds.has(pid)).map(pid => nidOf.get(pid)!));
+  } catch (e: any) { console.warn('⚠️ push receipts (unsent):', e?.message); }
   const withDevice = new Set(tokenRows.map(r => r.playerId).filter(Boolean)).size;
   await finishBatch(db, batchId, { withDevice, sent: successfulPlayerIds.size });
   return { batchId, sent: successfulPlayerIds.size };

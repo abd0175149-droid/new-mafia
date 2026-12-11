@@ -28,7 +28,15 @@ function ok(cond: boolean, name: string, extra = '') {
   ok(/sendWebPush\(wp\.token\.slice\(9\), pushTitle, pushBody, type, dataFor\(wp\.playerId\)\)/.test(fn), 'الويب/آيفون: حمولة لكلّ اشتراك برقم لاعبه');
   ok(/opts\.source === 'admin' \|\| playerIds\.length > 1/.test(fn), 'صفّ إرسالة لكلّ جماعيّ، ولما يرسله المدير ولو للاعبٍ واحد — لا لرسالة محادثةٍ فرديّة');
   ok((fn.match(/finishBatch\(/g) || []).length >= 2, 'الإرسالة تُغلق بأعدادها في المسارين (بلا أجهزة، وبعد الإرسال)');
-  ok(/recordSentMany\(db, Array\.from\(successfulPlayerIds\)/.test(fn), 'إيصالٌ لمن قبله المزوّد فقط');
+  const preAt = fn.indexOf('recordSentMany(db, devicePlayers'), sendAt = fn.indexOf('messaging.sendEach('), dropAt = fn.indexOf('dropUnsent(db, devicePlayers.filter(pid => !successfulPlayerIds.has(pid))');
+  ok(preAt > 0 && sendAt > preAt, 'الإيصال يُكتب قبل الإرسال — ردّ «وصل» أثناء إرسالةٍ طويلة لا يضيع (أوّل إرسالة: ٣ من ٦١١)', `${preAt} ${sendAt}`);
+  ok(dropAt > sendAt, 'بعد الإرسال: من لم يقبله المزوّد يُرفع إيصاله — الإيصال لمن أُرسل له فعلاً');
+  ok(!/recordSentMany\(db, Array\.from\(successfulPlayerIds\)/.test(fn), 'لا كتابة إيصالاتٍ بعد الإرسال (كانت تصفّر ما وصل)');
+  ok(/Promise\.all\(Array\.from\(\{ length: Math\.min\(WEBPUSH_PARALLEL, webpushRows\.length\) \}, wpWorker\)\)/.test(fn), 'الويب/آيفون: عشرون معاً لا واحداً واحداً');
+  ok(/let webpushReady: Promise<any> \| null = null/.test(fcm) && !/webpushInitialized/.test(fcm), 'تهيئة الويب وعدٌ واحد — المتوازي لا يجدها فارغة');
+  const one = fcm.slice(fcm.indexOf('export async function sendPushToPlayer('), fcm.indexOf('export async function sendPushToPlayers('));
+  ok(one.indexOf('await recordSent(db, insertedNotif.id') > 0 && one.indexOf('await recordSent(db, insertedNotif.id') < one.indexOf('messaging.sendEachForMulticast('), 'الفرديّ: الإيصال قبل الإرسال كذلك');
+  ok(/dropUnsent\(db, \[insertedNotif\.id\]\)/.test(one), 'الفرديّ: لم يُقبل لأيّ جهاز ⟵ يُرفع إيصاله');
   ok(/new Set\(playerIds\.map\(Number\)/.test(fn), 'اللاعب المكرّر في القائمة يُرسل له مرّة');
   ok(/target: 'كلّ اللاعبين'/.test(fcm) && /target: cityName \? `مدينة \$\{cityName\}`/.test(fcm), 'الكلّ والمدينة يسمّيان جمهورهما');
   const sn = fs.readFileSync('src/routes/staff-notification.routes.ts', 'utf8');
@@ -108,6 +116,22 @@ function ok(cond: boolean, name: string, extra = '') {
     const bad = await R.startBatch({ execute: async () => { throw new Error('down'); } }, { type: 'x', title: 'x', body: '', recipients: 1 });
     ok(bad === null, 'فشل فتح الإرسالة ⟵ null والإرسال يكمل');
     ok((await R.recordSentMany(db, [], 'custom')) === 0, 'لا صفوف ⟵ لا استعلام');
+
+    console.log('— الإيصال قبل الإرسال');
+    const b4 = await R.startBatch(db, { type: 'custom', title: 'سباق', body: '', recipients: 3, source: 'admin' });
+    await R.recordSentMany(db, [{ nid: 30001, playerId: 31 }, { nid: 30002, playerId: 32 }, { nid: 30003, playerId: 33 }], 'custom', '', b4);
+    ok(await R.recordAck(db, 30001, 'delivered', 'android'), 'ردّ «وصل» أثناء الإرسال يجد إيصاله');
+    await R.recordAck(db, 30002, 'opened', 'web');
+    await R.dropUnsent(db, [30002, 30003]);  // ٣٠٠٠٢ ردّ (لا يُرفع) · ٣٠٠٠٣ رفضه المزوّد
+    await R.finishBatch(db, b4, { withDevice: 3, sent: 2 });
+    const x4 = (await R.batchStats(db, 7)).find(x => x.id === b4)!;
+    ok(x4.tracked === 2 && x4.delivered === 2 && x4.opened === 1, 'بعد الإرسال: الردّ باقٍ، والمرفوض وحده يُرفع', JSON.stringify(x4));
+    const left = (await pool.query('SELECT notification_id FROM push_receipts WHERE notification_id IN (30001,30002,30003) ORDER BY 1')).rows.map(r => r.notification_id);
+    ok(JSON.stringify(left) === '[30001,30002]', 'المرفوض بلا ردّ وحده يُحذف', JSON.stringify(left));
+    await R.dropUnsent(db, []);
+    ok(true, 'لا أرقام ⟵ لا استعلام');
+    await pool.query(`DELETE FROM push_receipts WHERE notification_id IN (30001,30002)`);
+    await pool.query(`DELETE FROM push_batches WHERE id = ${b4}`);
 
     console.log('— الملخّص العامّ يشمل الجماعيّ');
     const st = await R.receiptStats(db, 7);

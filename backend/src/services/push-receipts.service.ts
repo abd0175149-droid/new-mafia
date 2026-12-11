@@ -108,6 +108,17 @@ export async function recordSentMany(db: any, rows: Array<{ nid: number; playerI
   return clean.length;
 }
 
+/** الإيصال يُكتب قبل الإرسال (الهاتف يردّ «وصل» خلال ثوانٍ، والإرسال الكبير يطول) —
+ *  ومن لم يقبله المزوّد لأيٍّ من أجهزته يُرفع إيصاله بعد الإرسال (لم يُرسَل فلا يُحسب) */
+export async function dropUnsent(db: any, nids: number[]): Promise<void> {
+  const ids = nids.filter(n => Number.isInteger(n) && n > 0);
+  for (let off = 0; off < ids.length; off += 500) {
+    const part = ids.slice(off, off + 500);
+    await db.execute(sql`DELETE FROM push_receipts WHERE notification_id IN (${sql.join(part.map(n => sql`${n}`), sql`, `)})
+      AND delivered_at IS NULL AND opened_at IS NULL AND read_at IS NULL`);
+  }
+}
+
 export async function finishBatch(db: any, id: number | null, c: { withDevice: number; sent: number }): Promise<void> {
   if (!id) return;
   await db.execute(sql`UPDATE push_batches SET with_device = ${Math.max(0, c.withDevice | 0)}, sent = ${Math.max(0, c.sent | 0)}, finished_at = NOW()
