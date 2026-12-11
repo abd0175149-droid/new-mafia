@@ -6,7 +6,7 @@
  * - خصم التكملة المدفوعة سطرٌ مستقلّ.
  * - فاتورة «لم يطلب» تشرح التكملة بالعامّية، بلا «يفرضه المكان».
  */
-import { openCaption } from '../services/invoice-wa.service.js';
+import { openCaption, zeroCaption } from '../services/invoice-wa.service.js';
 import type { InvoiceData } from '../services/fnb-invoice.service.js';
 
 let pass = 0, fail = 0;
@@ -48,6 +48,11 @@ ok('بلا خصم ⟵ لا سطر خصم', !c.includes('انخصم'), c);
 c = openCaption('auto', { ...base, ordersTotal: 0, minTopup: 2, grandTotal: 2 }, 14);
 ok('التكملة بالعامّية', c.includes('فيها 2.00 د.أ تكملة حدّ الطلب.') && c.includes('اطلب من التطبيق بـ2.00 أو أكثر وبتنشال من فاتورتك.'), c);
 ok('لا «يفرضه المكان»', !c.includes('يفرضه'), c);
+
+// ٦ · صار المطلوب صفراً بعد ملفٍّ وصله
+c = zeroCaption(13);
+ok('«حدّثنا ملفّك #0013.» ثمّ «ما عليك شي»', c.includes('حدّثنا ملفّك #0013.') && c.includes('ما عليك شي'), c);
+ok('بلا طرق دفع ولا مبلغ', !c.includes('طرق الدفع') && !c.includes('د.أ'), c);
 
 console.log(`\n${pass} ✅ · ${fail} ❌`);
 process.exit(fail ? 1 : 0);

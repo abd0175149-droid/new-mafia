@@ -335,6 +335,27 @@ async function main() {
       ok('التراجع يلغي ملخّص الدافع المنتظر', await (async () => { await W.schedulePayerSummary(LOC, act.id, gp2.paymentId, null); return (await W.cancelPayerSummary(gp2.paymentId)) === 1; })());
     }
 
+    // ══ ٨″ · صار المطلوب صفراً بعد ملفٍّ وصله (قرار المالك 2026-12-11) ══
+    section('٨″ · «ما عليك شي» بعد إلغاءٍ يصفّر المطلوب');
+    {
+      const bk2 = (await q(sql`SELECT id FROM bookings WHERE player_id = ${p2.id} AND activity_id = ${act.id}`))[0].id;
+      const oz = await addOrder(p2.id, p2.name, bk2, 'شاي', 1);
+      const jz1 = await W.scheduleOpen(LOC, act.id, p2.id, {});
+      sent.length = 0;
+      await W.processJob(await claim(jz1!));
+      ok('طلبٌ بعد الدفع ⟵ ملفٌّ بـ1.00 وصله', (await job(jz1!)).status === 'sent' && Number((await job(jz1!)).total) === 1, JSON.stringify(await job(jz1!)));
+      await q(sql`UPDATE orders SET status = 'cancelled' WHERE id = ${oz}`);
+      const jz2 = await W.scheduleUpdateIfSent(LOC, act.id, p2.id, null);
+      sent.length = 0;
+      await W.processJob(await claim(jz2!));
+      const zt = sent.find(x => x.kind === 'text');
+      ok('أُلغي طلبه فصار المطلوب صفراً ⟵ رسالة «ما عليك شي»', (await job(jz2!)).status === 'sent' && !!zt && zt.body.includes('ما عليك شي') && zt.to === PH2, JSON.stringify({ j: (await job(jz2!)).status, r: (await job(jz2!)).reason, b: zt?.body }));
+      const jz3 = await W.scheduleOpen(LOC, act.id, p2.id, {});
+      sent.length = 0;
+      await W.processJob(await claim(jz3!));
+      ok('صفرٌ بعد «ما عليك شي» ⟵ لا رسالة ثانية', (await job(jz3!)).status === 'skipped' && sent.length === 0, (await job(jz3!)).reason);
+    }
+
     // ══ ٩ · المفتاح وموقع الاختبار والحالة ══
     section('٩ · المفتاح والحراسات');
     W.testHooks.forceEnabled = false;

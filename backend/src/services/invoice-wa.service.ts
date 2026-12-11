@@ -230,6 +230,12 @@ export function openCaption(kind: string, d: InvoiceData, no: number, opts: { up
   return pay ? `${head}\n\n${pay}` : head;
 }
 
+/** 🔁 صار المطلوب صفراً بعد ملفٍّ وصله بمبلغ (إلغاء، إسقاط، خصم) — نصٌّ بلا صورة ولا طرق دفع (2026-12-11) */
+export function zeroCaption(no: number | null): string {
+  const file = no ? ` #${String(no).padStart(4, '0')}` : '';
+  return `حدّثنا ملفّك${file}.\nما عليك شي هلّق ✅ — المبلغ اللي وصلك قبل ما عاد مطلوب.`;
+}
+
 // ── 👥 الدفعة الجماعيّة ──
 const METHOD_AR: Record<string, string> = { cash: 'كاش', card: 'فيزا', cliq: 'كليك' };
 type GroupPay = { id: number; payerPlayerId: number | null; payerName: string; method: string; total: string; invoices: { id: number; playerId: number; invoiceNo: number; grandTotal: string | null; name: string }[] };
@@ -365,8 +371,22 @@ export async function processJob(job: any): Promise<any> {
     }
 
     const data = await buildInvoiceData(db, locId, activityId, playerId);
-    if ('error' in data) return finish(id, 'skipped', { reason: data.error });
-    if (data.grandTotal <= 0) return finish(id, 'skipped', { reason: 'لا مبلغ مطلوب' });
+    if ('error' in data || data.grandTotal <= 0) {
+      // 🔁 (2026-12-11) آخر ما وصله ملفٌّ مطلوبٌ بمبلغ ثمّ صار صفراً (إلغاء، إسقاط، خصم) ⟵ «ما عليك شي» مرّةً واحدة.
+      //    آخر ما وصله ختمُ تحصيلٍ أو «ما عليك شي» نفسها ⟵ يعرف أنّه لا شيء عليه، فلا رسالة.
+      if (job.kind === 'open') {
+        const [last] = rows(await db.execute(sql`SELECT kind, total, invoice_no, invoice_id FROM invoice_wa_jobs
+          WHERE activity_id = ${activityId} AND player_id = ${playerId} AND status = 'sent' AND id <> ${id}
+          ORDER BY sent_at DESC NULLS LAST, id DESC LIMIT 1`));
+        const owedShown = !!last && n(last.total) > 0
+          && (['open', 'auto'].includes(String(last.kind)) || (['bot', 'manual'].includes(String(last.kind)) && last.invoice_id == null));
+        if (owedShown) {
+          await sender.text(phone, zeroCaption(last.invoice_no ? Number(last.invoice_no) : null), { invoiceWa: id });
+          return finish(id, 'sent', { invoiceNo: last.invoice_no ? Number(last.invoice_no) : null, total: 0, details: { zero: true } });
+        }
+      }
+      return finish(id, 'skipped', { reason: 'error' in data ? data.error : 'لا مبلغ مطلوب' });
+    }
     if (job.kind === 'auto') {
       // طلب في الأثناء ⟵ «وُصِّل» يرسل ملفّه بنفسه
       const [o] = rows(await db.execute(sql`SELECT 1 FROM orders WHERE activity_id = ${activityId} AND player_id = ${playerId} AND status <> 'cancelled' LIMIT 1`));
