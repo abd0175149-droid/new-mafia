@@ -410,7 +410,7 @@ async function notifyStrike(s: { playerId: number | null; phone: string | null; 
     if (!conv) return;
     const { sendMessage, isFreeWindowOpen } = await import('./whatsapp-inbox.service.js');
     if (!isFreeWindowOpen(conv as any, 'timely')) return;
-    await sendMessage({ conversationId: conv.id, text: `⚠️ ${body}`, source: 'system', lane: 'timely' }).catch(() => {});
+    await sendMessage({ kind: 'early_price', conversationId: conv.id, text: `⚠️ ${body}`, source: 'system', lane: 'timely' }).catch(() => {});
   } catch { /* غير حاجب */ }
 }
 
@@ -609,7 +609,7 @@ export async function activate(promoId: number, by: string, applyRetro: boolean)
       try {
         const [conv] = await db.select().from(waConversations).where(eq(waConversations.phone, x.phone)).limit(1);
         if (conv && isFreeWindowOpen(conv as any, 'bulk')) {
-          const r: any = await sendMessage({ conversationId: conv.id, text: text + OPTOUT_FOOTER, source: 'system', lane: 'bulk' });
+          const r: any = await sendMessage({ kind: 'early_price', conversationId: conv.id, text: text + OPTOUT_FOOTER, source: 'system', lane: 'bulk' });
           notified++;
           // ميتا: التباعد هنا · رقم الأعمال: الطابور يتولّاه
           if (r?.message?.channel !== 'web') await new Promise(r2 => setTimeout(r2, PACE_MS));

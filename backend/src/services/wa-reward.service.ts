@@ -835,7 +835,7 @@ async function askHomeCity(ev: any, claim: any, playerId: number): Promise<void>
   if (!cities.length) return;
 
   const { sendMessage } = await import('./whatsapp-inbox.service.js');
-  await sendMessage({
+  await sendMessage({ kind: 'reward',
     conversationId: claim.conversation_id,
     source: 'system',
     interactive: {
@@ -869,7 +869,7 @@ export async function handleCityButton(conv: any, btnId: string): Promise<boolea
   const { sendMessage } = await import('./whatsapp-inbox.service.js');
 
   if (!conv.playerId) {
-    await sendMessage({ conversationId: conv.id, source: 'system', text: 'لازم نربط حسابك أوّلاً 🙏 احكيلي وبساعدك بدقيقة.' });
+    await sendMessage({ kind: 'reward', conversationId: conv.id, source: 'system', text: 'لازم نربط حسابك أوّلاً 🙏 احكيلي وبساعدك بدقيقة.' });
     return true;
   }
   const { getCity } = await import('./cities.service.js');
@@ -885,16 +885,16 @@ export async function handleCityButton(conv: any, btnId: string): Promise<boolea
     SELECT * FROM wa_reward_claims WHERE event_id = ${eventId} AND conversation_id = ${conv.id} LIMIT 1`);
   const claim = rowsOf(cr)[0];
   if (!ev || !claim) {
-    await sendMessage({ conversationId: conv.id, source: 'system', text: `تمام ✅ سجّلت إنّك بتلعب في ${city.name}.` });
+    await sendMessage({ kind: 'reward', conversationId: conv.id, source: 'system', text: `تمام ✅ سجّلت إنّك بتلعب في ${city.name}.` });
     return true;
   }
   if (claim.state === 'awarded') {
-    await sendMessage({ conversationId: conv.id, source: 'system', text: `تمام ✅ مدينتك صارت ${city.name}.` });
+    await sendMessage({ kind: 'reward', conversationId: conv.id, source: 'system', text: `تمام ✅ مدينتك صارت ${city.name}.` });
     return true;
   }
   const out = await tryAward(ev, claim, conv.playerId);
   if (out.state !== 'awarded') {
-    await sendMessage({
+    await sendMessage({ kind: 'reward',
       conversationId: conv.id, source: 'system',
       text: `سجّلت مدينتك ${city.name} ✅ — بس ما قدرت أحسبلك النقاط الآن. الإدارة بتتابع الموضوع 🙏`,
     });
@@ -966,7 +966,7 @@ async function announceAward(ev: any, playerId: number, amount: number, kind: Re
     const convId = rowsOf(cr)[0]?.conversation_id;
     if (convId) {
       const { sendMessage } = await import('./whatsapp-inbox.service.js');
-      await sendMessage({ conversationId: Number(convId), source: 'system', text });
+      await sendMessage({ kind: 'reward', conversationId: Number(convId), source: 'system', text });
     }
   } catch (e: any) {
     console.warn('⚠️ [wa-reward] رسالة البشرى:', e?.message || e);

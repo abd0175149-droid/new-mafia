@@ -434,3 +434,23 @@
 .wa .wa-linepick button[style] { border-color: color-mix(in srgb, var(--lc) 55%, transparent); }
 .wa .wa-linepick button.on { background: color-mix(in srgb, var(--lc, #25D366) 22%, transparent); border-color: var(--lc, #25D366); }
 .wa .wa-linepick button:focus-visible { outline: 2px solid var(--lc, #25D366); outline-offset: 2px; }
+
+/* 📮 رسائل الخدمات (ق٨): صفّ لكلّ رسالة — نوعها، نصّها، حالتها، رقمها — وحافّة حمراء لما لم يصل */
+.wa-service { display: flex; flex-direction: column; gap: var(--space-4); }
+.wa-service .wa-kpis .wa-tile.danger { outline: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); }
+.wa-service-h { font: 600 12px/16px var(--font-sans); color: var(--ink-3); margin: var(--space-3) 0 var(--space-2); }
+.wa-svc-list > .wa-svc-row { width: 100%; text-align: start; background: none; border: 0; border-bottom: 1px solid var(--line); color: inherit; cursor: pointer; align-items: flex-start; padding-block: var(--space-3); border-radius: 0; }
+.wa-svc-list > .wa-svc-row:hover { background: var(--bg-200); }
+.wa-svc-list > .wa-svc-row:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.wa-svc-row .em { font-size: 20px; line-height: 24px; flex: none; width: 28px; text-align: center; }
+.wa-svc-row .t > b small { font: 500 12px/16px var(--font-sans); color: var(--ink-3); margin-inline-start: 6px; }
+.wa-svc-row .t .body { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wa-svc-row .t .err { color: var(--danger) !important; font-weight: 600; }
+.wa-svc-row .t .due { color: var(--info, var(--ink-2)) !important; font-family: var(--font-mono); font-size: 12px !important; }
+.wa-svc-row .side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
+.wa-svc-row .side .meta { display: flex; align-items: center; gap: 6px; font: 500 12px/16px var(--font-mono); color: var(--ink-3); }
+.wa-svc-row.b-undelivered, .wa-svc-row.b-failed { box-shadow: inset -3px 0 0 var(--danger); }
+.wa-service .spin { animation: wa-spin 1s linear infinite; }
+@keyframes wa-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .wa-service .spin { animation: none; } }
+@media (max-width: 640px) { .wa-svc-row .side .meta time { display: none; } }

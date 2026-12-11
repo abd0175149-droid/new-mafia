@@ -864,7 +864,7 @@ export async function execExtTool(name: string, args: any, ctx: Ctx, h: ExtHelpe
       if (!a) return { error: 'الفعاليّة غير موجودة' };
       if (dryRun) { ctx.interactives.push({ kind: 'buttons', preview: `ختم يدويّ: ${f.pl!.name}` }); return { pendingConfirm: true, dryRun: true }; }
       await stash(`adm-stamp:${conv.id}`, { playerId: f.pl!.id, playerName: f.pl!.name, actId, actName: a.name, reason });
-      await h.sendMessage({ conversationId: conv.id, source: 'system', interactive: confirmButtons(`✦ منح ختم ولاء يدويّ؟\nاللاعب: ${f.pl!.name} (${f.pl!.phone})\nالفعاليّة: ${a.name} — ${h.fmtJo(a.date)}\nالسبب: ${reason}`, `admstamp:${conv.id}`, 'امنح الختم ✓') });
+      await h.sendMessage({ kind: 'admin_confirm', conversationId: conv.id, source: 'system', interactive: confirmButtons(`✦ منح ختم ولاء يدويّ؟\nاللاعب: ${f.pl!.name} (${f.pl!.phone})\nالفعاليّة: ${a.name} — ${h.fmtJo(a.date)}\nالسبب: ${reason}`, `admstamp:${conv.id}`, 'امنح الختم ✓') });
       return { pendingConfirm: true, note: 'أُرسلت أزرار التأكيد — ينتظر ضغط الأدمن.' };
     }
 
@@ -876,7 +876,7 @@ export async function execExtTool(name: string, args: any, ctx: Ctx, h: ExtHelpe
       const rw = rowsOf(rr)[0]; if (!rw) return { error: 'المكافأة غير موجودة' };
       if (dryRun) { ctx.interactives.push({ kind: 'buttons', preview: `إلغاء مكافأة #${id}` }); return { pendingConfirm: true, dryRun: true }; }
       await stash(`adm-voidrw:${conv.id}`, { rewardId: id, reason, playerName: rw.name });
-      await h.sendMessage({ conversationId: conv.id, source: 'system', interactive: confirmButtons(`🚫 إلغاء مكافأة ولاء #${id}؟\nاللاعب: ${rw.name}\nالنوع: ${KIND_AR[rw.kind] || 'لم يُختر'} · الحالة: ${rw.status} · بطاقة ${rw.period}\nالسبب: ${reason}`, `admvoidrw:${conv.id}`, 'ألغِ المكافأة') });
+      await h.sendMessage({ kind: 'admin_confirm', conversationId: conv.id, source: 'system', interactive: confirmButtons(`🚫 إلغاء مكافأة ولاء #${id}؟\nاللاعب: ${rw.name}\nالنوع: ${KIND_AR[rw.kind] || 'لم يُختر'} · الحالة: ${rw.status} · بطاقة ${rw.period}\nالسبب: ${reason}`, `admvoidrw:${conv.id}`, 'ألغِ المكافأة') });
       return { pendingConfirm: true };
     }
 
@@ -888,7 +888,7 @@ export async function execExtTool(name: string, args: any, ctx: Ctx, h: ExtHelpe
       if (!pack) return { error: 'باقة غير معتمدة — المتاح: p5 (5 د.أ ← 55) · p10 (10 د.أ ← 120) · p20 (20 د.أ ← 260)' };
       if (dryRun) { ctx.interactives.push({ kind: 'buttons', preview: `شحن ${pack.chips} تشبس لـ${f.pl!.name}` }); return { pendingConfirm: true, dryRun: true }; }
       await stash(`adm-chips:${conv.id}`, { playerId: f.pl!.id, playerName: f.pl!.name, phone: f.pl!.phone, packId: pack.id, requestId: `wa-${conv.id}-${Date.now().toString(36)}` });
-      await h.sendMessage({ conversationId: conv.id, source: 'system', interactive: confirmButtons(
+      await h.sendMessage({ kind: 'admin_confirm', conversationId: conv.id, source: 'system', interactive: confirmButtons(
         `🪙 شحن تشبس — حركة ماليّة\nاللاعب: ${f.pl!.name} (${f.pl!.phone})\nرصيده الآن: ${f.pl!.chips}\nالباقة: ${pack.labelAr}\n\nتُسجَّل باسمك ومصدرها «واتساب»، ويصل اللاعبَ إشعار. هل استلمت ${pack.jod} د.أ نقداً؟`,
         `admchips:${conv.id}`, 'نعم، اشحن ✓') });
       return { pendingConfirm: true, note: 'أُرسلت أزرار التأكيد — لا يُشحن شيء قبل ضغط الأدمن.' };
@@ -915,7 +915,7 @@ export async function execExtTool(name: string, args: any, ctx: Ctx, h: ExtHelpe
       const cap = args.capacity != null && Number(args.capacity) >= 6 ? Math.min(60, Math.trunc(Number(args.capacity))) : Number(tpl.max_capacity || 20);
       if (dryRun) { ctx.interactives.push({ kind: 'buttons', preview: `إنشاء فعاليّة: ${nm}` }); return { pendingConfirm: true, dryRun: true }; }
       await stash(`adm-newact:${conv.id}`, { locId, name: nm, whenISO: when.toISOString(), price, cap, tplId: tpl.id || null });
-      await h.sendMessage({ conversationId: conv.id, source: 'system', interactive: confirmButtons(
+      await h.sendMessage({ kind: 'admin_confirm', conversationId: conv.id, source: 'system', interactive: confirmButtons(
         `📅 إنشاء فعاليّة جديدة؟\nالاسم: ${nm}\nالمكان: ${loc.name}\nالموعد: ${h.fmtJo(when)}\nالسعر: ${price} د.أ · السعة: ${cap}\n${tpl.id ? `الإعدادات (قالب المقاعد، المنيو، الجدول، السياج) منسوخة من «${tpl.name}».` : 'بلا فعاليّة سابقة للنسخ — إعدادات افتراضيّة.'}\nلا يُرسل إشعار للاعبين من هنا.`,
         `admnewact:${conv.id}`, 'أنشئ الفعاليّة ✓') });
       return { pendingConfirm: true };
@@ -974,7 +974,7 @@ export async function execExtTool(name: string, args: any, ctx: Ctx, h: ExtHelpe
       if (!LABEL[action]) return { error: 'إجراء غير معروف' };
       if (dryRun) { ctx.interactives.push({ kind: 'buttons', preview: `${LABEL[action]}: ${f.pl!.name}` }); return { pendingConfirm: true, dryRun: true }; }
       await stash(`adm-pl:${conv.id}`, { playerId: f.pl!.id, playerName: f.pl!.name, action, reason });
-      await h.sendMessage({ conversationId: conv.id, source: 'system', interactive: confirmButtons(`${LABEL[action]}؟\nاللاعب: ${f.pl!.name} (${f.pl!.phone})\nالحالة الآن: ${f.pl!.isLocked ? 'مقفل' : 'غير مقفل'} · السياج: ${f.pl!.geofenceExempt ? 'مُعفى' : 'غير مُعفى'}\nالسبب: ${reason}`, `admpl:${conv.id}`, 'نفّذ ✓') });
+      await h.sendMessage({ kind: 'admin_confirm', conversationId: conv.id, source: 'system', interactive: confirmButtons(`${LABEL[action]}؟\nاللاعب: ${f.pl!.name} (${f.pl!.phone})\nالحالة الآن: ${f.pl!.isLocked ? 'مقفل' : 'غير مقفل'} · السياج: ${f.pl!.geofenceExempt ? 'مُعفى' : 'غير مُعفى'}\nالسبب: ${reason}`, `admpl:${conv.id}`, 'نفّذ ✓') });
       return { pendingConfirm: true };
     }
     // ───────── الإجلاس (عبر نقاط المحرّك نفسها) ─────────
@@ -1016,7 +1016,7 @@ export async function execExtTool(name: string, args: any, ctx: Ctx, h: ExtHelpe
       if (block && reason.length < 3) return { error: 'السبب مطلوب' };
       if (dryRun) { ctx.interactives.push({ kind: 'buttons', preview: `${block ? 'منع' : 'إلغاء منع'} تجاور ${a.pl!.name} و${b.pl!.name}` }); return { pendingConfirm: true, dryRun: true }; }
       await stash(`adm-pair:${conv.id}`, { block, p1: a.pl!.id, p2: b.pl!.id, n1: a.pl!.name, n2: b.pl!.name, reason });
-      await h.sendMessage({ conversationId: conv.id, source: 'system', interactive: confirmButtons(`${block ? '🚫 منع تجاور دائم' : '✅ إلغاء منع التجاور'}؟\n${a.pl!.name} ↔ ${b.pl!.name}${block ? `\nالسبب: ${reason}\nالمحرّك سيُبعدهما في كلّ توزيع لاحق.` : ''}`, `admpair:${conv.id}`, 'نفّذ ✓') });
+      await h.sendMessage({ kind: 'admin_confirm', conversationId: conv.id, source: 'system', interactive: confirmButtons(`${block ? '🚫 منع تجاور دائم' : '✅ إلغاء منع التجاور'}؟\n${a.pl!.name} ↔ ${b.pl!.name}${block ? `\nالسبب: ${reason}\nالمحرّك سيُبعدهما في كلّ توزيع لاحق.` : ''}`, `admpair:${conv.id}`, 'نفّذ ✓') });
       return { pendingConfirm: true };
     }
 
@@ -1029,7 +1029,7 @@ export async function execExtTool(name: string, args: any, ctx: Ctx, h: ExtHelpe
       if (r.status !== 200) return { error: r.data?.error || 'تعذّرت المعاينة' };
       const moves = (r.data.arrangement || []).filter((x: any) => x.oldSeat != null && x.newSeat != null && x.oldSeat !== x.newSeat).length;
       await stash(`adm-resh:${conv.id}`, { roomId: lr.state.roomId, activityId: lr.activityId });
-      await h.sendMessage({ conversationId: conv.id, source: 'system', interactive: confirmButtons(`🔀 معاينة إعادة توزيع «${lr.activityName}»\nاللاعبون: ${(lr.state.players || []).length} · ينتقل: ${moves || 'غير محدَّد'}\nمخالفات متبقّية: ${(r.data.violations || []).length} · قيود أُرخيت: ${(r.data.relaxedConstraints || []).length}\n\nأطبّق التوزيع؟ (سيرى اللاعبون مقاعدهم الجديدة على هواتفهم)`, `admresh:${conv.id}`, 'طبّق التوزيع ✓') });
+      await h.sendMessage({ kind: 'admin_confirm', conversationId: conv.id, source: 'system', interactive: confirmButtons(`🔀 معاينة إعادة توزيع «${lr.activityName}»\nاللاعبون: ${(lr.state.players || []).length} · ينتقل: ${moves || 'غير محدَّد'}\nمخالفات متبقّية: ${(r.data.violations || []).length} · قيود أُرخيت: ${(r.data.relaxedConstraints || []).length}\n\nأطبّق التوزيع؟ (سيرى اللاعبون مقاعدهم الجديدة على هواتفهم)`, `admresh:${conv.id}`, 'طبّق التوزيع ✓') });
       return { previewed: true, violations: (r.data.violations || []).slice(0, 6), relaxed: r.data.relaxedConstraints || [], note: 'أُرسلت المعاينة وزرّ التطبيق — لا يُطبَّق شيء قبل ضغطه.' };
     }
   }
@@ -1079,7 +1079,7 @@ export async function handleExtButton(conv: any, btnId: string, h: ExtHelpers): 
     await db.execute(sql`UPDATE wa_bot_settings SET knowledge_base = ${String(pend.next)},
       updated_by = ${'واتساب: ' + (conv.displayName || conv.phone)}, updated_at = NOW() WHERE id = ${st.id}`);
     await say('تمّ الحفظ ✅ المعرفة صارت ' + pend.after + ' حرف (كانت ' + pend.before + ').\nالتعديل ساري على الرسالة الجاية فوراً.');
-    await h.sendMessage({ conversationId: conv.id, source: 'system', interactive: {
+    await h.sendMessage({ kind: 'admin_confirm', conversationId: conv.id, source: 'system', interactive: {
       type: 'button', body: { text: '📚 محفوظ. إذا بدك ترجع عن التعديل اضغط تراجع:' },
       action: { buttons: [{ type: 'reply', reply: { id: 'admkbundo:' + conv.id, title: '↩️ تراجع' } }] },
     } }).catch(() => {});
@@ -1289,7 +1289,7 @@ export async function handleExtButton(conv: any, btnId: string, h: ExtHelpers): 
     }
 
     await sv.closeSurvey(rowId, conv.playerId ?? -1);
-    await h.sendMessage({ conversationId: conv.id, source: 'bot', interactive: { type: 'button',
+    await h.sendMessage({ kind: 'survey', conversationId: conv.id, source: 'bot', interactive: { type: 'button',
       body: { text: score > cfg.lowThreshold ? `يسلمو 🎭 تقييمك وصل. ${cfg.notePrompt}` : `شكراً لصراحتك 🙏 رأيك بهمّنا. ${cfg.notePrompt}` },
       action: { buttons: [{ type: 'reply', reply: { id: `srvn:${rowId}`, title: 'أضيف ملاحظة ✍️' } }, { type: 'reply', reply: { id: 'srv_done', title: 'خلص، شكراً' } }] } } }).catch(() => {});
     if (score <= cfg.lowThreshold) void lowScoreAlert(h, conv, rowId, score);
@@ -1420,7 +1420,7 @@ export async function offerFreedSeat(activityId: number, h: ExtHelpers): Promise
     const { getAux, setAux } = await import('../config/redis.js');
     if (await getAux(`wl-offer:${x.id}`)) return false;
     await setAux(`wl-offer:${x.id}`, { at: Date.now() });
-    await h.sendMessage({ conversationId: Number(x.conv_id), source: 'bot', lane: 'timely', interactive: {
+    await h.sendMessage({ kind: 'waitlist_offer', conversationId: Number(x.conv_id), source: 'bot', lane: 'timely', interactive: {
       type: 'button', body: { text: `🪑 خبر حلو: فضي مكان في «${x.name}» (${h.fmtJo(x.date)}) يكفي حجزك لـ${x.people_count} أشخاص.\nبتحب أثبّته إلك؟ (الأسبقيّة لمن يؤكّد أوّلاً)` },
       action: { buttons: [{ type: 'reply', reply: { id: `wl_take:${x.id}`, title: 'ثبّته لي ✓' } }, { type: 'reply', reply: { id: 'wl_skip', title: 'لا، شكراً' } }] },
     } });
@@ -1442,7 +1442,7 @@ export async function captureSurveyNote(conv: any, text: string, h: ExtHelpers):
     if (p.expiresAt < Date.now() || !text.trim()) return false;
     const db = getDB(); if (!db) return false;
     await db.execute(sql`UPDATE room_feedback SET notes = ${text.trim().slice(0, 1000)} WHERE id = ${p.rowId} AND player_id = ${conv.playerId ?? -1}`);
-    await h.sendMessage({ conversationId: conv.id, text: 'وصلت ملاحظتك ✅ شكراً — بنقرأها كلّها 🎭', source: 'bot' }).catch(() => {});
+    await h.sendMessage({ kind: 'survey', conversationId: conv.id, text: 'وصلت ملاحظتك ✅ شكراً — بنقرأها كلّها 🎭', source: 'bot' }).catch(() => {});
     h.notifyAdmins('📝 ملاحظة استبيان من واتساب', `${conv.displayName || conv.phone}: ${text.trim().slice(0, 120)}`, { conversationId: conv.id, url: '/admin/feedback' }).catch(() => {});
     return true;
   } catch { return false; }
@@ -1465,12 +1465,12 @@ async function sendSurveyQuestion(convId: number, rowId: number, q: any, idx: nu
   const lane = idx === 0 ? 'bulk' as const : 'reply' as const;
 
   if (opts.length <= 3) {
-    await sendMessage({ conversationId: convId, source: 'bot', lane, interactive: { type: 'button',
+    await sendMessage({ kind: 'survey', conversationId: convId, source: 'bot', lane, interactive: { type: 'button',
       body: { text: body + tail },
       action: { buttons: opts.map(o => ({ type: 'reply', reply: { id: `srv:${rowId}:${q.id}:${o.score}`, title: o.label.slice(0, 20) } })) } } });
     return;
   }
-  await sendMessage({ conversationId: convId, source: 'bot', lane, interactive: { type: 'list',
+  await sendMessage({ kind: 'survey', conversationId: convId, source: 'bot', lane, interactive: { type: 'list',
     body: { text: body + tail },
     action: {
       button: 'اختر تقييمك',

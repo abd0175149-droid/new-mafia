@@ -649,7 +649,7 @@ async function inviteMember(playerId: number, token: string, ownerName: string, 
     if (!pl?.phone) return;
     const [conv] = await db.select().from(waConversations).where(eq(waConversations.phone, pl.phone)).limit(1);
     if (!conv) return;
-    await h.sendMessage({ conversationId: conv.id, source: 'system', lane: 'timely', interactive: {
+    await h.sendMessage({ kind: 'group_offer', conversationId: conv.id, source: 'system', lane: 'timely', interactive: {
       type: 'button',
       body: { text: `👥 ${first} ضمّك لمجموعته على «${act.name}» (${fmtWhen(act.date)}).\nانحجزلك مقعد باسمك — أكّد إنك جاي، أو قلّي إذا مش إنت.` },
       action: { buttons: [
@@ -808,7 +808,7 @@ async function tellOwner(groupId: number, text: string): Promise<void> {
     if (!convId) { const [c] = await db.select({ id: waConversations.id }).from(waConversations).where(eq(waConversations.phone, g.ownerPhone)).limit(1); convId = c?.id; }
     if (!convId) return;
     const sendMessage = offerTestHooks.send ?? (await import('./whatsapp-inbox.service.js')).sendMessage;
-    await sendMessage({ conversationId: convId, text, source: 'system' }).catch(() => {});
+    await sendMessage({ kind: 'system_ack', conversationId: convId, text, source: 'system' }).catch(() => {});
   } catch { /* غير حاجب */ }
 }
 
@@ -992,7 +992,7 @@ export async function notifySend(offerId: number, by: string): Promise<{ ok: boo
       for (const x of targets) {
         if (sendingSuspendedReason()) break;
         try {
-          const sr: any = await sendMessage({ conversationId: x.conversationId, source: 'broadcast', lane: 'bulk', meta: { offerNotify: offerId, by }, interactive: {
+          const sr: any = await sendMessage({ kind: 'offer_notify', conversationId: x.conversationId, source: 'broadcast', lane: 'bulk', meta: { offerNotify: offerId, by }, interactive: {
             type: 'button', body: { text: x.message.slice(0, 1024) },
             action: { buttons: [
               { type: 'reply', reply: { id: `grp_add:${x.activityId}`, title: x.qualifies ? 'أبعت أرقامهم' : 'أضيف أصحابي' } },

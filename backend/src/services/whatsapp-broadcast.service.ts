@@ -230,7 +230,7 @@ export async function testBroadcast(input: ContentInput & { createdBy: string })
       const msgText = fillVars(prep.body, { name: a.name, rank: a.rank, activity: prep.activityName, venue: prep.venueName, place: prep.placeText, when: prep.whenText }) + (prep.withFooter ? OPTOUT_FOOTER : '');
       // رابطٌ نسبيّ يكفي: رقم الأعمال يقرأ الملفّ من القرص، والوارد يعرضه عبر /uploads
       const media = { link: `${env.PUBLIC_URL || ''}${prep.mediaRel}`, caption: msgText };
-      await sendMessage({
+      await sendMessage({ kind: 'broadcast',
         conversationId: conv.id, source: 'system', lane: 'timely', forceChannel: 'web', priority: 1,
         meta: { broadcastTest: true, by: input.createdBy },
         ...(prep.imgRel ? { image: media } : prep.vidRel ? { video: media } : { text: msgText }),

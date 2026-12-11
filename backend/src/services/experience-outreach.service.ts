@@ -99,7 +99,7 @@ async function sendOne(c: ExpCampaign, o: OutreachRow, t: Target, body: string, 
   const tryCloud = only !== 'web' && !!conv && cloudConfigured() && cloudWindowOpen(conv, CLOUD_MARGIN_MS);
   if (tryCloud) {
     try {
-      const res: any = await sendMessage({
+      const res: any = await sendMessage({ kind: 'survey',
         conversationId: conv.id, source: 'outreach', lane: 'reply', forceChannel: 'cloud', meta,
         interactive: {
           type: 'cta_url',
@@ -117,7 +117,7 @@ async function sendOne(c: ExpCampaign, o: OutreachRow, t: Target, body: string, 
   }
   if (!isWebReady()) return { channel: null, messageId: null, error: 'رقم الأعمال غير متّصل' };
   try {
-    const res: any = await sendMessage({
+    const res: any = await sendMessage({ kind: 'survey',
       ...(conv ? { conversationId: conv.id } : { phone: norm.local }),
       text: `${body}\n\n${url}`, source: 'outreach', lane: 'bulk', forceChannel: 'web', priority: 4, meta,
     });

@@ -399,7 +399,7 @@ async function onPollVote(d: any, line: WaLine | null): Promise<string> {
     ? `اعتمدنا اختيارك الأوّل «${out.title}» 👍 إذا بدك تغيّره اكتبلي «عدّل».`
     : 'هاي خيارات قديمة 🙏 اختار من آخر رسالة.';
   const { sendMessage } = await import('../whatsapp-inbox.service.js');
-  await sendMessage({ conversationId: (conv as any).id, text, source: 'system' }).catch(() => {});
+  await sendMessage({ kind: 'system_ack', conversationId: (conv as any).id, text, source: 'system' }).catch(() => {});
   return out.status === 'first' ? 'vote-changed' : 'vote-old';
 }
 

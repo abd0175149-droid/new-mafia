@@ -57,6 +57,7 @@ import whatsappRoutes from './routes/whatsapp.routes.js';
 import whatsappInboxRoutes from './routes/whatsapp-inbox.routes.js';
 import waChannelsRoutes from './routes/wa-channels.routes.js';
 import waLinesRoutes from './routes/wa-lines.routes.js';
+import waServiceRoutes from './routes/wa-service.routes.js';
 import waOutreachRoutes from './routes/wa-outreach.routes.js';
 import waRewardRoutes from './routes/wa-reward.routes.js';
 import bookingOfferRoutes from './routes/booking-offers.routes.js';
@@ -248,6 +249,7 @@ app.use('/api/whatsapp', whatsappInboxRoutes);  // 💬 مركز المحادث�
 app.use('/api/whatsapp', waRewardRoutes);
 app.use('/api/whatsapp', waOutreachRoutes);     // 📤 الإرسال المباشر من الحجوزات والتحليلات والمستكشف
 app.use('/api/whatsapp', waLinesRoutes);        // 👨‍👩‍👦 أرقام العيلة: الشخصيّات، الصحّة، المراحل، الربط، الحضانة
+app.use('/api/whatsapp', waServiceRoutes);      // 📮 رسائل الخدمات: ما يرسله النادي بنفسه وحالته
 app.use('/api/whatsapp', waChannelsRoutes);     // 🔀 القناتان: الوضع، الصحّة، الربط، الاستيراد، الأقفال       // 🎁 عروض الحديث مع البوت (نقاط هديّة)
 app.use('/api/booking-offers', bookingOfferRoutes); // 🎟️ عروض الحجز الجماعيّ («جيب صحابك»)
 app.use('/api/early-price', earlyPriceRoutes);        // 💸 سعر الدون المبكّر + الغياب

@@ -206,6 +206,7 @@ export async function ensureLinesSchema(db: any): Promise<void> {
   await db.execute(sql`ALTER TABLE wa_lines ADD COLUMN IF NOT EXISTS nurse_until TIMESTAMP`);
   await db.execute(sql`ALTER TABLE wa_lines ADD COLUMN IF NOT EXISTS hold_until TIMESTAMP`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_wa_messages_line_kind ON wa_messages(line_id, kind, created_at)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_wa_messages_out_kind_time ON wa_messages(created_at DESC) WHERE direction = 'out' AND kind <> ''`);
   // «راسل هذا الرقم»: لكلّ محادثة ولكلّ خطّ — تعريف الدفء في الموجّه (ق٣)
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS wa_conv_lines (

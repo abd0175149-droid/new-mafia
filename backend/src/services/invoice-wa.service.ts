@@ -294,12 +294,12 @@ export function paidCaption(d: InvoiceData, no: number, name?: string): string {
 export const sender = {
   async image(phone: string, localPath: string, caption: string, meta: any): Promise<{ channel: string | null }> {
     const { sendMessage } = await import('./whatsapp-inbox.service.js');
-    const r: any = await sendMessage({ phone, image: { localPath, caption }, source: 'system', lane: 'invoice', meta });
+    const r: any = await sendMessage({ kind: 'invoice', phone, image: { localPath, caption }, source: 'system', lane: 'invoice', meta });
     return { channel: r?.message?.channel ?? null };
   },
   async text(phone: string, text: string, meta: any): Promise<void> {
     const { sendMessage } = await import('./whatsapp-inbox.service.js');
-    await sendMessage({ phone, text, source: 'system', lane: 'invoice', meta });
+    await sendMessage({ kind: meta?.cliqCopy ? 'cliq' : 'invoice', phone, text, source: 'system', lane: 'invoice', meta });
   },
   async render(html: string): Promise<Buffer> {
     const { renderRawHtmlImage } = await import('../reports/render/pdf.js');

@@ -189,7 +189,7 @@ export async function startOutreach(input: {
     for (const r of rows) {
       if (!running.has(id)) { status = 'stopped'; break; }
       try {
-        const res: any = await sendMessage({
+        const res: any = await sendMessage({ kind: 'outreach',
           ...(r.conversationId ? { conversationId: r.conversationId } : { phone: r.local }),
           text: r.text, source: 'outreach', lane, priority: lane === 'timely' ? 2 : 5,
           staffId: input.staffId, staffName: input.staffName,

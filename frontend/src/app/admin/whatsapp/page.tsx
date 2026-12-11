@@ -20,6 +20,7 @@ import { useWaHealth } from './HealthBar';
 import ChannelsSection from './ChannelsSection';
 import LineContactsSection from './LineContactsSection';
 import LinesSection from './LinesSection';
+import ServiceTab from './ServiceTab';
 import { apiFetch, getUser, API_URL, MUTE_KEY, WA_CAPTION_MAX, RANK_AR, ROLE_AR, FILTERS, SORTS, WIN_SORTS, fmtLeft, winTone, fmtTime, fmtWhen, fmtDay, intlPhone, CONV_PAGE, MSG_PAGE, isPendingMsg, chOf, CH_AR, inView, viewUnread, readInView, withoutPreview, insertByTime, windowHoursLeft, playPing, Ticks, SourceTag, messageInfoText, type InboxCh } from './wa-lib';
 import { AudioBubble, ImageBubble, OutVideoBubble, OutImageBubble, FileBubble, ConvAvatar, InteractiveBubble, ChoiceReplyBubble, ixOptions, ixReplyId } from './bubbles';
 import { BotSettingsView } from './BotSettings';
@@ -29,16 +30,17 @@ import {
   MessageSquare, Settings, Bell, BellOff, Search, ChevronRight, ChevronLeft, User, Bot, Megaphone, Info, Trash2,
   Image as ImageIcon, VenetianMask, Sparkles, Send, X, Link2, Unlink, Copy, CalendarPlus, ExternalLink, Cloud, Smartphone,
   Clock, Lock, TriangleAlert, EyeOff, Ban, BookOpen, Activity, Ticket, Gift, Shuffle, Contact, Download, CirclePause,
-  CornerUpLeft, Headset, PanelLeft, Video, NotebookPen, Pencil, Minus, Plus, Check, FlaskConical, SlidersHorizontal, WifiOff, type LucideIcon,
+  CornerUpLeft, Headset, MailCheck, PanelLeft, Video, NotebookPen, Pencil, Minus, Plus, Check, FlaskConical, SlidersHorizontal, WifiOff, type LucideIcon,
 } from 'lucide-react';
 import './wa.css';
 
 // ── ثلاثة أبواب: الوارد · الوصول للناس (عمل يوميّ) · الإعدادات (ضبط نادر). خمسة أقسام بدل ثمانية. ──
 type Door = 'reach' | 'admin';
-type AdminSec = 'cast' | 'offers' | 'don' | 'perf' | 'numbers';
+type AdminSec = 'cast' | 'service' | 'offers' | 'don' | 'perf' | 'numbers';
 const DOOR_AR: Record<Door, string> = { reach: 'الوصول للناس', admin: 'الإعدادات' };
 const ADMIN_SECS: Array<{ key: AdminSec; door: Door; label: string; hint: string; Icon: LucideIcon }> = [
   { key: 'cast', door: 'reach', label: 'البثّ', hint: 'رسالة لكثيرين، وسجلّ ما أُرسل', Icon: Megaphone },
+  { key: 'service', door: 'reach', label: 'رسائل الخدمات', hint: 'تثبيت، تذكير، فاتورة: ما وصل وما لم يصل', Icon: MailCheck },
   { key: 'offers', door: 'reach', label: 'العروض', hint: 'جيب صحابك، السعر المبكّر، نقاط الحديث', Icon: Ticket },
   { key: 'don', door: 'admin', label: 'الدون', hint: 'السلوك، الأدوات، الشخصيّة، المعرفة', Icon: Bot },
   { key: 'perf', door: 'admin', label: 'الأداء والكلفة', hint: 'هل يؤدّي الدون عمله، وبكم', Icon: Activity },
@@ -368,6 +370,7 @@ export default function WhatsAppInboxPage() {
           rewards: ['reach', 'offers', () => setOffSub('chat')], offers: ['reach', 'offers', () => setOffSub('chat')],
           bookoffers: ['reach', 'offers', () => setOffSub('book')], 'booking-offers': ['reach', 'offers', () => setOffSub('book')],
           broadcast: ['reach', 'cast'], cast: ['reach', 'cast'],
+          service: ['reach', 'service'], services: ['reach', 'service'],
           quality: ['admin', 'perf'], perf: ['admin', 'perf'],
           bot: ['admin', 'don', () => setDonSub('don')], don: ['admin', 'don', () => setDonSub('don')], know: ['admin', 'don', () => setDonSub('know')],
           channels: ['admin', 'numbers', () => setNumSub('channels')], health: ['admin', 'numbers', () => setNumSub('channels')],
@@ -856,6 +859,7 @@ export default function WhatsAppInboxPage() {
 
           <div className="wa-content">
             {adminSec === 'cast' && <BroadcastTab apiFetch={apiFetch} />}
+            {adminSec === 'service' && <ServiceTab apiFetch={apiFetch} onOpenConv={openFromAdmin} />}
 
             {adminSec === 'offers' && (
               <>

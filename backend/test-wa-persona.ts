@@ -101,7 +101,7 @@ function ok(cond: boolean, name: string, extra = '') {
   ok(/cfg\.enabled && !familyVoice && !manualBypass/.test(route), 'العيلة: بلا توقيع موظّف');
   ok(/lastLineId: lineId/.test(route) && /staffName,\s*\n\s*lineId,/.test(route), 'الخطّ المختار يصل الصياغة والإرسال');
   const inbox = fs.readFileSync('src/services/whatsapp-inbox.service.ts', 'utf8');
-  ok(/\['system', 'outreach', 'broadcast'\]\.includes\(input\.source\) && !otp/.test(inbox), 'اللفّ للنظام والحملات وحدها، لا للرموز');
+  ok(/lane !== 'reply' && \['system', 'outreach', 'broadcast'\]\.includes\(input\.source\) && !otp/.test(inbox), 'اللفّ لما يبدؤه النادي وحده (لا ردود، لا رموز)');
   ok(/p && !isDonPersona\(p\)/.test(inbox), 'الدون بلا لفّ');
   ok(/text: voiceText/.test(inbox) && /caption: voiceCaption/.test(inbox) && /: voiceText;/.test(inbox), 'المرسَل والمعاينة هو الملفوف');
 

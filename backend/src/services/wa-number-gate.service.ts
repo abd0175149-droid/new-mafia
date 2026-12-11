@@ -181,7 +181,7 @@ export async function startPhoneChange(playerId: number, raw: string, opts: { in
   try {
     if (gateHooks.sendOtp) { await gateHooks.sendOtp(c.local, code); return { phone: c.local, codeSent: true }; }
     // مسار «invoice»: بلا سقفٍ ولا ساعات — رمزٌ يطلبه اللاعب الآن يجب أن يصل الآن
-    await sendMessage({ phone: c.local, text: `رمز تأكيد رقمك في نادي المافيا: ${code}\nلا تشاركه مع أحد — صالح ١٠ دقائق.`, source: 'system', lane: 'invoice', meta: { phoneOtp: true } });
+    await sendMessage({ kind: 'otp', phone: c.local, text: `رمز تأكيد رقمك في نادي المافيا: ${code}\nلا تشاركه مع أحد — صالح ١٠ دقائق.`, source: 'system', lane: 'invoice', meta: { phoneOtp: true } });
   } catch (e: any) {
     throw new GateError('SEND_FAILED', 'تعذّر إرسال الرمز الآن — حاول بعد دقيقة', 503);
   }

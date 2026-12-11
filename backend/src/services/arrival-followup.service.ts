@@ -427,7 +427,7 @@ export async function sendArrivalFollowup(input: {
 
     const text = renderFollowupText(tpl, { name: r.name, activity: act.name });
     try {
-      const out: any = await sendMessage({
+      const out: any = await sendMessage({ kind: 'arrival',
         ...(r.conversationId ? { conversationId: r.conversationId } : { phone: r.local }),
         text,
         // outreach: رسالةُ موظّفٍ من صفحة الحجوزات لا توقف البوت — وهو من سيقرأ الردّ
@@ -743,7 +743,7 @@ export async function execArrivalTool(name: string, args: any, tctx: { conv: any
   const { sendMessage } = await import('./whatsapp-inbox.service.js');
   const { setAux } = await import('../config/redis.js');
   await setAux(`arr-decline:${conv.id}`, { reservationId: res.id, quote, expiresAt: Date.now() + DECLINE_TTL_MS });
-  await sendMessage({
+  await sendMessage({ kind: 'arrival',
     conversationId: conv.id,
     interactive: {
       type: 'button',
@@ -862,7 +862,7 @@ async function lateReminders(cfg: ArrivalFollowupSettings): Promise<void> {
       if (!evId) continue;
       try {
         const text = renderFollowupText(LATE_TEXT, { name: x.name, activity: String(r.actName || '') });
-        const out: any = await sendMessage({
+        const out: any = await sendMessage({ kind: 'arrival',
           ...(x.conversationId ? { conversationId: x.conversationId } : { phone: x.local }),
           text, source: 'system', lane: 'timely', priority: 2, meta: { arrivalLateReminder: actId, arrivalReservationId: r.id },
         });

@@ -532,7 +532,7 @@ async function handleInboundMessage(db: any, msg: any, contacts: any[], channel:
       .values({ phone: conv.phone, reason: 'طلب العميل عبر واتساب' } as any)
       .onConflictDoNothing({ target: waOptouts.phone });
     // تأكيد للعميل (رسالة نظام — ضمن نافذة الرد المفتوحة للتو)
-    sendMessage({
+    sendMessage({ kind: 'system_ack',
       conversationId: conv.id,
       text: 'تم إيقاف الرسائل التسويقية عن رقمك ✅\nيمكنك دائماً مراسلتنا هنا وسنرد عليك.',
       source: 'system',
@@ -571,10 +571,10 @@ async function handleInboundMessage(db: any, msg: any, contacts: any[], channel:
       try {
         const F = await import('./friends.service.js');
         const r = await F.claimJoinCode(jm[1], { phone: updatedConv.phone, name: String(updatedConv.displayName || updatedConv.phone), playerId: updatedConv.playerId ?? null });
-        await sendMessage({ conversationId: updatedConv.id, source: 'system', text: r.text }).catch(() => {});
+        await sendMessage({ kind: 'system_ack', conversationId: updatedConv.id, source: 'system', text: r.text }).catch(() => {});
         if (r.ok && r.ownerPhone) {
           const [oc] = await db.select({ id: waConversations.id }).from(waConversations).where(eq(waConversations.phone, r.ownerPhone)).limit(1);
-          if (oc) await sendMessage({ conversationId: oc.id, source: 'system', text: `👥 ${updatedConv.displayName || 'صديقك'} أخذ مقعده باسمه في «${r.activityName}» ✅` }).catch(() => {});
+          if (oc) await sendMessage({ kind: 'system_ack', conversationId: oc.id, source: 'system', text: `👥 ${updatedConv.displayName || 'صديقك'} أخذ مقعده باسمه في «${r.activityName}» ✅` }).catch(() => {});
         }
       } catch (err: any) { console.warn('⚠️ join code claim:', err?.message); }
       return;
@@ -664,14 +664,14 @@ async function handleSharedContact(db: any, conv: any, msg: any): Promise<boolea
      WHERE r.deleted_at IS NULL AND a.date > NOW() AND (r.phone = ${conv.phone} ${conv.playerId ? sql`OR r.player_id = ${conv.playerId}` : sql``}) ORDER BY a.date LIMIT 2`);
   const rows: any[] = (up as any).rows ?? up;
   if (rows.length !== 1) {
-    await sendMessage({ conversationId: conv.id, source: 'system', text: `👤 وصلني «${c.name}»${conv.playerId ? ' وحفظته بأصحابك ✅' : ''}.${rows.length ? ' عندك أكثر من حجز قادم — احكيلي أيّ فعاليّة بدك تضيفه عليها.' : ''}` }).catch(() => {});
+    await sendMessage({ kind: 'system_ack', conversationId: conv.id, source: 'system', text: `👤 وصلني «${c.name}»${conv.playerId ? ' وحفظته بأصحابك ✅' : ''}.${rows.length ? ' عندك أكثر من حجز قادم — احكيلي أيّ فعاليّة بدك تضيفه عليها.' : ''}` }).catch(() => {});
     return true;
   }
   const crypto = await import('crypto');
   const key = crypto.randomBytes(6).toString('hex');
   const { setAux } = await import('../config/redis.js');
   await setAux(`wa-ctadd:${conv.id}:${key}`, { name: c.name, phone: c.phone, activityId: Number(rows[0].activity_id), at: Date.now() });
-  await sendMessage({ conversationId: conv.id, source: 'bot', interactive: {
+  await sendMessage({ kind: 'system_ack', conversationId: conv.id, source: 'bot', interactive: {
     type: 'button', body: { text: `👤 وصلني «${c.name}»${conv.playerId ? ' وحفظته بأصحابك' : ''}.\nبتحب أضيفه لحجزك في «${rows[0].name}»؟` },
     action: { buttons: [{ type: 'reply', reply: { id: `ctadd:${key}`, title: 'ضيفه لحجزي ✓' } }, { type: 'reply', reply: { id: 'chg_keep', title: 'لا، بس احفظه' } }] },
   } }).catch(() => {});
@@ -687,12 +687,12 @@ async function handleLoyaltyVisitButton(db: any, conv: any, id: string): Promise
     .from(reservations).where(eq(reservations.id, resId)).limit(1);
   if (!res || !(samePhone(res.phone, conv.phone) || (conv.playerId && res.playerId === conv.playerId))) return;
   if (act !== 'use') {
-    await sendMessage({ conversationId: conv.id, source: 'system', text: 'تمام 👌 زيارتك المجّانيّة محفوظة لمرّة جاية.' }).catch(() => {});
+    await sendMessage({ kind: 'system_ack', conversationId: conv.id, source: 'system', text: 'تمام 👌 زيارتك المجّانيّة محفوظة لمرّة جاية.' }).catch(() => {});
     return;
   }
   const C = await import('./booking-commands.service.js');
   const r = await C.setLoyaltyVisit(resId, true, { channel: 'bot', actor: String(conv.displayName || conv.phone).slice(0, 120) }, 'اختارها العميل من الدون');
-  await sendMessage({
+  await sendMessage({ kind: 'system_ack',
     conversationId: conv.id, source: 'system',
     text: r.ok
       ? `تمّ 🎟️ طبّقنا زيارتك المجّانيّة — دخولك هالمرّة علينا.${r.removedOffer ? '\n(السعر المبكّر ما بينجمع معها، فمرافقوك بالسعر العاديّ.)' : ''}`
@@ -712,7 +712,7 @@ async function handleReminderButton(db: any, conv: any, id: string): Promise<voi
   await db.update(reservations)
     .set({ remindOptIn: optIn, updatedAt: new Date() } as any)
     .where(eq(reservations.id, resId));
-  await sendMessage({
+  await sendMessage({ kind: 'system_ack',
     conversationId: conv.id,
     source: 'system',
     text: optIn
@@ -910,6 +910,8 @@ const COLD_ASK = 'ردّ عليّ بكلمة واحدة حتّى أعرف إنّ
 function kindOf(input: SendMessageInput): string {
   const k = String(input.kind || input.meta?.kind || '').trim();
   if (k) return k.slice(0, 24);
+  // نظاميٌّ بلا وسم على مسار الردّ = ردٌّ آليّ على ضغطة الشخص (أزرار الأدمن، رسائل التعذّر) — لا «آليّة أخرى»
+  if (input.source === 'system' && laneFor(input) === 'reply') return 'system_ack';
   return input.source === 'bot' ? 'bot' : input.source === 'staff' ? 'staff' : input.source === 'broadcast' ? 'broadcast'
     : input.source === 'outreach' ? 'outreach' : 'system';
 }
@@ -1005,7 +1007,8 @@ export async function sendMessage(input: SendMessageInput) {
 
   // 🎭 العيلة: رسائل النظام والحملات تتكلّم بصوت الرقم الذي تخرج منه — تحيّته وختامه حول النصّ (لا تمسّ المحتوى)
   let voiceText = text, voiceCaption = caption;
-  if (family && ['system', 'outreach', 'broadcast'].includes(input.source) && !otp && !input.meta?.noWrap && !input.meta?.broadcastTest) {
+  //    ما يبدأه النادي وحده (خدمة، فاتورة، بثّ) — الردّ داخل حديثٍ جارٍ (lane=reply) يبقى كما هو بلا تحيّةٍ وختام
+  if (family && lane !== 'reply' && ['system', 'outreach', 'broadcast'].includes(input.source) && !otp && !input.meta?.noWrap && !input.meta?.broadcastTest) {
     const { wrapForPersona, personaOfLine, isDonPersona } = await import('./wa-transport/persona.js');
     const p = personaOfLine(channel === 'cloud' ? (cloudLine()?.id ?? null) : lineId);
     const who = conv.displayName || '';

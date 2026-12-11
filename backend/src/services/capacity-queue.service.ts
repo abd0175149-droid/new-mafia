@@ -132,7 +132,7 @@ async function notifyOffer(resId: number, mins: number): Promise<void> {
   const text = `🪑 خبر حلو: فضي مكان في «${r.name}» (${fmtWhen(new Date(r.date).getTime())}) يكفي حجزك لـ${r.people_count} ${Number(r.people_count) > 1 ? 'أشخاص' : 'شخص'}.\nمحجوزٌ إلك ${mins} دقيقة — بتحب أثبّته؟`;
   if (r.conv_id) {
     const { sendMessage } = await import('./whatsapp-inbox.service.js');
-    await sendMessage({ conversationId: Number(r.conv_id), source: 'bot', lane: 'timely', interactive: {
+    await sendMessage({ kind: 'waitlist_offer', conversationId: Number(r.conv_id), source: 'bot', lane: 'timely', interactive: {
       type: 'button', body: { text },
       action: { buttons: [
         { type: 'reply', reply: { id: `wl_take:${r.id}`, title: 'ثبّته لي ✓' } },
