@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Search, Snowflake, Smartphone } from 'lucide-react';
-import { Badge, Banner, Card, Chip, Empty, PageHead, Seg, Skel, Tile, type Tone } from './wa-ui';
+import { Badge, Banner, Card, Chip, Empty, HBar, PageHead, Seg, Skel, Tile, type Tone } from './wa-ui';
 import { fmtDay, fmtTime, intlPhone } from './wa-lib';
 
 type Fetcher = (path: string, opts?: RequestInit) => Promise<any>;
@@ -19,6 +19,7 @@ interface Row {
   id: number; conversationId: number; kind: string; bucket: Bucket; status: string; channel: string; lineId: number | null;
   at: string; dueAt: string | null; attempts: number; error: string; body: string; cold: boolean;
   name: string; phone: string; playerId: number | null; activityId: number | null; activityName: string | null;
+  push: { deliveredAt: string | null; openedAt: string | null; readAt: string | null } | null;
 }
 interface Data {
   hours: number; kinds: Record<string, { ar: string; emoji: string }>; totals: Record<string, number>;
@@ -40,8 +41,86 @@ const BUCKET: Record<Bucket, { ar: string; tone: Tone }> = {
 const ORDER: Bucket[] = ['undelivered', 'failed', 'queued', 'sent', 'delivered', 'read', 'push'];
 const WINDOWS = [['6', '٦ ساعات'], ['24', 'يوم'], ['48', 'يومان'], ['168', 'أسبوع']] as const;
 const n = (v: number | undefined) => (v || 0).toLocaleString('en');
+const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
+
+/** حالة الإشعار البديل على الهاتف (ق٩) — أبعد ما بلغه */
+function pushState(p: Row['push']): { ar: string; tone: Tone; at: string | null } {
+  if (p?.readAt) return { ar: 'قُرئ', tone: 'ok', at: p.readAt };
+  if (p?.openedAt) return { ar: 'فُتح', tone: 'ok', at: p.openedAt };
+  if (p?.deliveredAt) return { ar: 'وصل الهاتف', tone: 'info', at: p.deliveredAt };
+  return { ar: 'لم يؤكّد الهاتف', tone: 'warn', at: null };
+}
+
+const PUSH_TYPE_AR: Record<string, string> = {
+  wa_fallback: 'بديل واتساب', booking_confirmed: 'تأكيد حجز', reminder: 'تذكير', custom: 'مخصّص',
+  new_activity: 'فعاليّة جديدة', game_ended: 'نهاية لعبة', friend_booked: 'صديقك حجز', level_up: 'ترقية رتبة',
+  comeback: 'اشتقنالك', wa_family: 'العيلة', chips: 'رقاقات', survey: 'استبيان',
+};
+const secs = (v: number | null) => (v == null ? '—' : v < 60 ? `${v} ث` : v < 3600 ? `${Math.round(v / 60)} د` : `${Math.round(v / 3600)} س`);
+
+/** 📬 متابعة الإشعارات: لكلّ نوع — أُرسل، وصل الهاتف، فُتح، قُرئ (الإشعارات الفرديّة) */
+function PushReceipts({ apiFetch }: { apiFetch: Fetcher }) {
+  const [days, setDays] = useState<'1' | '7' | '30'>('7');
+  const [d, setD] = useState<any>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setD(null);
+    apiFetch(`/api/whatsapp/push-receipts?days=${days}`)
+      .then((r: any) => { if (live) { setD(r); setErr(null); } })
+      .catch((e: any) => { if (live) setErr(e?.message || 'تعذّر الجلب'); });
+    return () => { live = false; };
+  }, [apiFetch, days]);
+  const T = d?.total || { sent: 0, delivered: 0, opened: 0, read: 0 };
+  return (
+    <div className="wa-service">
+      <PageHead title="إشعارات التطبيق" sub="أُرسل لا يعني وصل: كلّ إشعار يردّ من الهاتف حين يصله وحين يُضغط.">
+        <Seg label="النافذة" value={days} onChange={setDays} options={[['1', 'يوم'], ['7', 'أسبوع'], ['30', 'شهر']] as const} />
+      </PageHead>
+      {err && <Banner tone="danger">{err}</Banner>}
+      <div className="wa-kpis">
+        {!d ? Array.from({ length: 4 }, (_, i) => <Skel key={i} h={84} />) : <>
+          <Tile k="أُرسل" v={n(T.sent)} h="قبله مزوّد الإشعارات" />
+          <Tile k="وصل الهاتف" v={`${pct(T.delivered, T.sent)}%`} tone={pct(T.delivered, T.sent) >= 80 ? 'ok' : 'danger'} h={`${n(T.delivered)} من ${n(T.sent)}`} />
+          <Tile k="فُتح" v={`${pct(T.opened, T.sent)}%`} h={`${n(T.opened)} ضغطة`} />
+          <Tile k="قُرئ في «إشعاراتي»" v={`${pct(T.read, T.sent)}%`} tone="gold" h={`${n(T.read)} إشعاراً`} />
+        </>}
+      </div>
+      {d && !d.byType.length && <Empty title="لا إشعارات فرديّة في هذه النافذة">الإيصالات تبدأ مع هذا الإصدار، والإشعارات الجماعيّة لا تُتابَع فرداً فرداً.</Empty>}
+      {d && !!d.byType.length && (
+        <Card title="بالنوع" aside="وصل · فُتح · متوسّط زمن الوصول">
+          {d.byType.map((t: any) => (
+            <div key={t.type} className="wa-push-type">
+              <div className="hd"><b>{PUSH_TYPE_AR[t.type] || t.type}</b><span>{n(t.sent)} أُرسل · وسيط الوصول {secs(t.med_deliver_sec)}</span></div>
+              <HBar label="وصل" pct={pct(t.delivered, t.sent)} value={`${pct(t.delivered, t.sent)}%`} tone={pct(t.delivered, t.sent) < 60 ? 'danger' : 'info'} />
+              <HBar label="فُتح" pct={pct(t.opened, t.sent)} value={`${pct(t.opened, t.sent)}%`} tone="gold" />
+              <HBar label="قُرئ" pct={pct(t.read, t.sent)} value={`${pct(t.read, t.sent)}%`} />
+            </div>
+          ))}
+        </Card>
+      )}
+      {d && !!d.platforms.length && (
+        <Card title="أين وصل">
+          <div className="wa-chips">
+            {d.platforms.map((p: any) => <Badge key={p.platform}>{({ android: 'أندرويد', ios: 'آيفون', web: 'المتصفّح', unknown: 'غير معروف' } as Record<string, string>)[p.platform] || p.platform} · {n(p.n)}</Badge>)}
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
 
 export default function ServiceTab({ apiFetch, onOpenConv }: { apiFetch: Fetcher; onOpenConv: (id: number) => void }) {
+  const [view, setView] = useState<'wa' | 'push'>('wa');
+  return (
+    <div className="wa-service">
+      <Seg block label="العرض" value={view} onChange={setView} options={[['wa', 'رسائل واتساب'], ['push', 'إشعارات التطبيق']] as const} />
+      {view === 'wa' ? <ServiceMessages apiFetch={apiFetch} onOpenConv={onOpenConv} /> : <PushReceipts apiFetch={apiFetch} />}
+    </div>
+  );
+}
+
+function ServiceMessages({ apiFetch, onOpenConv }: { apiFetch: Fetcher; onOpenConv: (id: number) => void }) {
   const [hours, setHours] = useState<'6' | '24' | '48' | '168'>('24');
   const [bucket, setBucket] = useState<Bucket | ''>('');
   const [kind, setKind] = useState('');
@@ -199,6 +278,7 @@ export default function ServiceTab({ apiFetch, onOpenConv }: { apiFetch: Fetcher
                     </span>
                     <span className="side">
                       <Badge tone={B.tone}>{B.ar}</Badge>
+                      {r.bucket === 'push' && (() => { const ps = pushState(r.push); return <Badge tone={ps.tone} title={ps.at ? new Date(ps.at).toLocaleString('ar-JO-u-nu-latn') : 'لم يصل ردّ من الهاتف بعد'}>{ps.ar}{ps.at ? ` ${fmtTime(ps.at)}` : ''}</Badge>; })()}
                       <span className="meta">
                         {r.cold && <Badge tone="info" title="بارد محدود: من رقمٍ لم يراسله اللاعب، ويطلب ردّاً"><Snowflake size={12} />بارد</Badge>}
                         {lineChip(r.lineId, r.channel)}

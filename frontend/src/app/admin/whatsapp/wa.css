@@ -454,3 +454,9 @@
 @keyframes wa-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .wa-service .spin { animation: none; } }
 @media (max-width: 640px) { .wa-svc-row .side .meta time { display: none; } }
+/* 📬 متابعة الإشعارات (ق٩) */
+.wa-push-type { padding: var(--space-3) 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.wa-push-type:last-child { border-bottom: 0; }
+.wa-push-type .hd { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+.wa-push-type .hd b { font: 700 14px/20px var(--font-sans); }
+.wa-push-type .hd span { font: 500 12px/16px var(--font-sans); color: var(--ink-3); }

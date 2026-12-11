@@ -114,12 +114,15 @@ export async function loadServiceMessages(db: any, query: Record<string, any>) {
         m.created_at, m.error_message, LEFT(m.body, 220) AS body, m.payload->>'_route' AS route,
         (m.payload->>'undelivered') = 'true' AS undelivered,
         c.display_name, c.phone, c.player_id, ${sql.raw(ACTIVITY_EXPR)} AS activity_id,
-        o.not_before AS due_at, o.attempts, o.last_error
+        o.not_before AS due_at, o.attempts, o.last_error,
+        pr.delivered_at AS push_delivered, pr.opened_at AS push_opened, pr.read_at AS push_read
       FROM wa_messages m
       JOIN wa_conversations c ON c.id = m.conversation_id
       LEFT JOIN reservations r ON r.id = (${sql.raw(num('reservationId'))})
       LEFT JOIN reservation_confirm_jobs j ON j.id = (${sql.raw(num('resConfirmJob'))})
       LEFT JOIN wa_outbox o ON o.message_id = m.id
+      LEFT JOIN push_receipts pr ON m.channel = 'push'
+        AND pr.notification_id = (CASE WHEN (m.payload->'push'->>'notificationId') ~ '^[0-9]+$' THEN (m.payload->'push'->>'notificationId')::int END)
       WHERE m.direction = 'out' AND m.deleted_at IS NULL AND m.kind IN (${kinds})
         AND m.created_at > NOW() - make_interval(hours => ${hours})
         ${filters[0]} ${filters[1]} ${filters[2]} ${filters[3]}
@@ -137,6 +140,8 @@ export async function loadServiceMessages(db: any, query: Record<string, any>) {
         name: x.display_name || '', phone: x.phone || '', playerId: x.player_id == null ? null : Number(x.player_id),
         activityId: x.activity_id == null ? null : Number(x.activity_id),
         activityName: x.activity_id == null ? null : (actName.get(Number(x.activity_id))?.name ?? null),
+        // 📬 الإشعار بديلاً: هل وصل الهاتف، فُتح، قُرئ (ق٩)
+        push: x.channel === 'push' ? { deliveredAt: x.push_delivered || null, openedAt: x.push_opened || null, readAt: x.push_read || null } : null,
       })),
       truncated: rows.length >= 400,
     };
@@ -151,6 +156,19 @@ router.get('/service-messages', authenticate, adminOnly, async (req: Request, re
   } catch (e: any) {
     console.error('service-messages:', e?.message);
     res.status(500).json({ success: false, message: 'تعذّر جلب رسائل الخدمات' });
+  }
+});
+
+// ── 📬 متابعة الإشعارات (ق٩): لكلّ نوع — أُرسل، وصل الجهاز، فُتح، قُرئ ──
+router.get('/push-receipts', authenticate, adminOnly, async (req: Request, res: Response) => {
+  const db = getDB();
+  if (!db) return res.status(503).json({ success: false, message: 'DB unavailable' });
+  try {
+    const { receiptStats } = await import('../services/push-receipts.service.js');
+    res.json({ success: true, ...(await receiptStats(db, Number(req.query.days) || 7)) });
+  } catch (e: any) {
+    console.error('push-receipts:', e?.message);
+    res.status(500).json({ success: false, message: 'تعذّر جلب متابعة الإشعارات' });
   }
 });
 

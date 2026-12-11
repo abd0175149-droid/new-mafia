@@ -8,6 +8,8 @@ import { getDB } from '../config/db.js';
 import { playerNotifications, playerFcmTokens } from '../schemas/notification.schema.js';
 import { registerPlayerToken } from '../services/fcm.service.js';
 import { authenticatePlayer } from '../middleware/player-auth.middleware.js';
+import { rateLimit } from '../middleware/rate-limit.js';
+import { verifyAck, recordAck, markRead } from '../services/push-receipts.service.js';
 
 const router = Router();
 
@@ -26,6 +28,23 @@ router.post('/register-token', authenticatePlayer, async (req: Request, res: Res
 
   await registerPlayerToken(playerId, token, deviceInfo || '', deviceId || '', String(platform || 'web'));
   res.json({ success: true });
+});
+
+// ── POST /ack — الجهاز يردّ: وصل / فُتح (ق٩) ──
+// بلا جلسة عمداً: عامل الخدمة ومعالج الخلفية في أندرويد لا يملكان رمز الدخول.
+// الحارس توقيع رقم الإشعار الذي حمله الإشعار نفسه — لا يؤكّد إشعاراً إلّا من استلمه.
+router.post('/ack', rateLimit({ windowMs: 10 * 60 * 1000, max: 300, keyPrefix: 'push-ack' }), async (req: Request, res: Response) => {
+  const nid = Number(req.body?.nid);
+  const event = req.body?.event === 'opened' ? 'opened' : req.body?.event === 'delivered' ? 'delivered' : null;
+  if (!event || !verifyAck(nid, req.body?.sig)) return res.status(400).json({ success: false });
+  const db = getDB();
+  if (!db) return res.status(503).json({ success: false });
+  try {
+    const found = await recordAck(db, nid, event, String(req.body?.platform || ''));
+    res.json({ success: true, found });
+  } catch {
+    res.status(500).json({ success: false });
+  }
 });
 
 // ── GET / — جلب إشعارات اللاعب ──
@@ -72,6 +91,7 @@ router.put('/:id/read', authenticatePlayer, async (req: Request, res: Response) 
 
   await db.update(playerNotifications).set({ isRead: true } as any)
     .where(and(eq(playerNotifications.id, parseInt(req.params.id)), eq(playerNotifications.playerId, playerId)));
+  await markRead(db, playerId, parseInt(req.params.id) || null).catch(() => {});
   res.json({ success: true });
 });
 
@@ -85,6 +105,7 @@ router.put('/read-all', authenticatePlayer, async (req: Request, res: Response) 
 
   await db.update(playerNotifications).set({ isRead: true } as any)
     .where(eq(playerNotifications.playerId, playerId));
+  await markRead(db, playerId, null).catch(() => {});
   res.json({ success: true });
 });
 
@@ -98,6 +119,8 @@ router.delete('/:id', authenticatePlayer, async (req: Request, res: Response) =>
 
   await db.delete(playerNotifications)
     .where(and(eq(playerNotifications.id, parseInt(req.params.id)), eq(playerNotifications.playerId, playerId)));
+  // حذفه من «إشعاراتي» بعد أن رآه = قرأه (إشعارات المحادثات تُحذف عند فتحها)
+  await markRead(db, playerId, parseInt(req.params.id) || null).catch(() => {});
   res.json({ success: true });
 });
 

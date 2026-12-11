@@ -310,7 +310,17 @@ export function usePushNotifications() {
 
     if (permissionState === 'granted') {
       import('../lib/firebase').then(({ onForegroundMessage }) => {
-        onForegroundMessage(() => fetchNotifications());
+        onForegroundMessage((payload: any) => {
+          fetchNotifications();
+          // 📬 ق٩: الصفحة مفتوحة = وصل الجهاز (العامل لا يستلمه في هذه الحالة)
+          const d = payload?.data || {};
+          if (d.nid && d.ack) {
+            fetch('/api/player-notifications/ack', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ nid: Number(d.nid), sig: String(d.ack), event: 'delivered', platform: 'web' }),
+            }).catch(() => {});
+          }
+        });
       }).catch(() => {});
     }
 

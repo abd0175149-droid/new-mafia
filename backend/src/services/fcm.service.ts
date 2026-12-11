@@ -277,6 +277,9 @@ export async function sendPushToPlayer(
 
   const { fcmTokens, webpushSubs } = splitTokens(tokens);
   let isDelivered = false;
+  // 📬 متابعة الإشعارات (ق٩): رقم الإشعار وتوقيعه للجهاز وحده — يردّ بهما «وصل» و«فُتح»
+  const { ackFields } = await import('./push-receipts.service.js');
+  const pushData = { ...data, ...ackFields(insertedNotif?.id) };
 
   // إرسال عبر FCM (Chrome/Firefox/Edge)
   if (fcmTokens.length > 0) {
@@ -284,7 +287,7 @@ export async function sendPushToPlayer(
     if (messaging) {
       try {
         const response = await messaging.sendEachForMulticast(
-          buildFCMPayload(fcmTokens, pushTitle, pushBody, type, data)
+          buildFCMPayload(fcmTokens, pushTitle, pushBody, type, pushData)
         );
         if (response.successCount > 0) {
           isDelivered = true;
@@ -303,7 +306,7 @@ export async function sendPushToPlayer(
 
   // إرسال عبر Web Push API (Safari/iOS)
   for (const wp of webpushSubs) {
-    const r = await sendWebPush(wp.sub, pushTitle, pushBody, type, data);
+    const r = await sendWebPush(wp.sub, pushTitle, pushBody, type, pushData);
     if (r.ok) {
       isDelivered = true;
       console.log(`🍎 WebPush sent to player #${playerId}`);
@@ -319,6 +322,10 @@ export async function sendPushToPlayer(
       .set({ isPushSent: true } as any)
       .where(eq(playerNotifications.id, insertedNotif.id));
     console.log(`✅ Push notification #${insertedNotif.id} status updated to isPushSent=true`);
+    try {
+      const { recordSent } = await import('./push-receipts.service.js');
+      await recordSent(db, insertedNotif.id, playerId, type, typeof data?.kind === 'string' ? data.kind : '');
+    } catch (e: any) { console.warn('⚠️ push receipt:', e?.message); }
   }
   // 👨‍👩‍👦 بديل واتساب (العيلة) يحتاج أن يعرف: هل وصل، وأيّ إشعارٍ هو (متابعة الإشعارات ق٩)
   return { id: insertedNotif?.id ?? null, delivered: isDelivered };

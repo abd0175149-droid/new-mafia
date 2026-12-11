@@ -30,6 +30,9 @@ import '../storage/session_store.dart';
 Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp();
   debugPrint('🔔 إشعار في الخلفية: ${message.messageId}');
+  // 📬 ق٩: وصل الجهاز والتطبيق في الخلفيّة — لا ApiClient هنا (عزلةٌ منفصلة)،
+  //    فالعنوان محفوظٌ مسبقاً، والردّ بلا جلسة (رقم الإشعار وتوقيعه يكفيان).
+  await PushService.postAck(null, message.data, 'delivered');
 }
 
 /// حالة الإذن كما تحتاجها بوابة الإشعارات.
@@ -49,6 +52,38 @@ class PushService {
   //    قبل أن يبدأ التطبيق. الجالب يؤجّل الحلّ إلى ما بعد التهيئة.
   FirebaseMessaging get _fcm => FirebaseMessaging.instance;
   final _local = FlutterLocalNotificationsPlugin();
+
+  // ── 📬 متابعة الإشعارات (ق٩) ─────────────────────────
+  static const _kAckBase = 'push_ack_base';
+
+  /// «وصل» أو «فُتح» — صامتٌ دائماً: المتابعة لا تُسقط إشعاراً ولا تؤخّره.
+  static Future<void> postAck(String? base, Map<String, dynamic> data, String event) async {
+    final nid = int.tryParse('${data['nid'] ?? ''}');
+    final sig = '${data['ack'] ?? ''}';
+    if (nid == null || sig.isEmpty) return;
+    try {
+      var b = base ?? '';
+      if (b.isEmpty) b = (await SharedPreferences.getInstance()).getString(_kAckBase) ?? '';
+      if (b.isEmpty) return;
+      await Dio(BaseOptions(
+        connectTimeout: const Duration(seconds: 6),
+        receiveTimeout: const Duration(seconds: 6),
+      )).post('$b/api/player-notifications/ack', data: {
+        'nid': nid,
+        'sig': sig,
+        'event': event,
+        'platform': defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android',
+      });
+    } catch (_) { /* تكميليّ */ }
+  }
+
+  void _ack(Map<String, dynamic> data, String event) {
+    final b = ApiClient.instance.baseUrl;
+    unawaited(postAck(b.isEmpty ? null : b, data, event));
+  }
+
+  /// إشعارات عرضناها نحن (التطبيق مفتوح): رقمها المحليّ ← حمولتها، لردّ «فُتح» عند الضغط
+  final Map<int, Map<String, dynamic>> _localAcks = {};
 
   /// آخر مسار طُلب فتحه من إشعار — تستهلكه طبقة التوجيه.
   final ValueNotifier<String?> pendingRoute = ValueNotifier<String?>(null);
@@ -80,7 +115,11 @@ class PushService {
             requestSoundPermission: false,
           ),
         ),
-        onDidReceiveNotificationResponse: (r) => _routeFromPayload(r.payload),
+        onDidReceiveNotificationResponse: (r) {
+          final d = r.id == null ? null : _localAcks.remove(r.id);
+          if (d != null) _ack(d, 'opened');
+          _routeFromPayload(r.payload);
+        },
       );
 
       await _local
@@ -110,7 +149,14 @@ class PushService {
       }
 
       // إشعار وصل والتطبيق مفتوح: أندرويد لا يعرضه تلقائياً، فنعرضه محلياً.
+      // عنوان الخادم لمعالج الخلفية (عزلةٌ بلا ApiClient) — يُحفظ كلّما عُرف
+      final base = ApiClient.instance.baseUrl;
+      if (base.isNotEmpty) {
+        unawaited(SharedPreferences.getInstance().then((p) => p.setString(_kAckBase, base)));
+      }
+
       FirebaseMessaging.onMessage.listen((m) {
+        _ack(m.data, 'delivered');
         _showForeground(m);
         // الرسالة نفسها ليست مصدر الصندوق — الخادم هو. المحتوى هنا
         // مجرّد محفّز لإعادة الجلب (نفس منطق الويب).
@@ -118,11 +164,17 @@ class PushService {
       });
 
       // نقرة على إشعار والتطبيق في الخلفية
-      FirebaseMessaging.onMessageOpenedApp.listen((m) => _routeFromData(m.data));
+      FirebaseMessaging.onMessageOpenedApp.listen((m) {
+        _ack(m.data, 'opened');
+        _routeFromData(m.data);
+      });
 
       // نقرة أقلعت التطبيق من الصفر — تُقرأ مرّة
       final initial = await _fcm.getInitialMessage();
-      if (initial != null) _routeFromData(initial.data);
+      if (initial != null) {
+        _ack(initial.data, 'opened');
+        _routeFromData(initial.data);
+      }
 
       _ready = true;
     } catch (e) {
@@ -270,6 +322,10 @@ class PushService {
 
   Future<void> _sendToken(String token) async {
     if (!SessionStore.instance.isLoggedIn) return;
+    final base = ApiClient.instance.baseUrl;
+    if (base.isNotEmpty) {
+      unawaited(SharedPreferences.getInstance().then((p) => p.setString(_kAckBase, base)));
+    }
     try {
       await ApiClient.instance.post('/api/player-notifications/register-token', body: {
         'token': token,
@@ -341,6 +397,7 @@ class PushService {
       } catch (_) { /* بلا صورة — النصّ يكفي */ }
     }
 
+    if (m.data['nid'] != null) _localAcks[m.hashCode] = Map<String, dynamic>.from(m.data);
     await _local.show(
       m.hashCode,
       n.title,

@@ -12,6 +12,26 @@ const PRECACHE_URLS = [
 ];
 
 // ══════════════════════════════════════════════════════
+// 📬 متابعة الإشعارات (ق٩): الجهاز يردّ «وصل» حين يستلم و«فُتح» حين يُضغط.
+//    بلا رمز دخول (العامل لا يملكه): رقم الإشعار وتوقيعه (nid/ack) يأتيان في الحمولة.
+//    لا يرمي أبداً ولا يؤخّر العرض — المتابعة تكميليّة.
+// ══════════════════════════════════════════════════════
+function ackPush(d, ev) {
+  try {
+    if (!d || !d.nid || !d.ack) return Promise.resolve();
+    return fetch('/api/player-notifications/ack', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nid: Number(d.nid), sig: String(d.ack), event: ev, platform: 'web' }),
+      keepalive: true,
+      credentials: 'omit',
+    }).catch(() => {});
+  } catch (e) {
+    return Promise.resolve();
+  }
+}
+
+// ══════════════════════════════════════════════════════
 // 🔥 Firebase Messaging (للمتصفحات التي تدعم FCM)
 // ══════════════════════════════════════════════════════
 let firebaseInitialized = false;
@@ -49,6 +69,7 @@ try {
       }));
     });
 
+    ackPush(d, 'delivered');
     return self.registration.showNotification(title, {
       body,
       icon: '/mafia_logo.png',
@@ -258,7 +279,7 @@ self.addEventListener('push', (event) => {
   const url = resolveNotificationUrl(type, fcmData);
   const tag = fcmData.tag || `${type || 'default'}-${Date.now()}`;
 
-  event.waitUntil(
+  event.waitUntil(Promise.all([ackPush(fcmData, 'delivered'),
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       // إرسال postMessage لتحديث الواجهة إذا التطبيق مفتوح
       const focusedClient = clients.find((c) => c.focused);
@@ -281,7 +302,7 @@ self.addEventListener('push', (event) => {
         vibrate: [200, 100, 200],
       });
     })
-  );
+  ]));
 });
 
 // ── فتح التطبيق + التوجيه الدقيق عند الضغط على الإشعار ──
@@ -295,6 +316,7 @@ self.addEventListener('notificationclick', (event) => {
   const isExternal = /^https?:\/\//i.test(url) && !url.startsWith(self.location.origin);
 
   event.waitUntil((async () => {
+    await ackPush(data, 'opened');
     if (isExternal) {
       return self.clients.openWindow(url);
     }
