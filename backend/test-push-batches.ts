@@ -46,7 +46,10 @@ function ok(cond: boolean, name: string, extra = '') {
   ok(/batches: await batchStats\(db, days\)/.test(route), 'الشاشة تستلم الإرسالات');
   const tab = fs.readFileSync('../frontend/src/app/admin/whatsapp/ServiceTab.tsx', 'utf8');
   ok(/title="الإرسالات الجماعيّة"/.test(tab) && /من صفحة الإشعارات/.test(tab) && /<BatchRow key=\{b\.id\} b=\{b\} \/>/.test(tab), 'بطاقة الإرسالات بمصدرها');
-  ok(/get\('view'\) === 'push'/.test(tab), '?view=push يفتح إشعارات التطبيق');
+  const wpage = fs.readFileSync('../frontend/src/app/admin/whatsapp/page.tsx', 'utf8');
+  const readAt = wpage.indexOf("sp.get('view') === 'push'"), cleanAt = wpage.indexOf('// تنظيف الرابط حتى لا يُعاد الفتح عند refresh');
+  ok(readAt > 0 && cleanAt > readAt, '?view=push يُقرأ قبل تنظيف الرابط (كان التبويب يقرؤه بعده فيفتح «رسائل واتساب»)', `${readAt} ${cleanAt}`);
+  ok(/initialView=\{svcView\}/.test(wpage) && /useState<'wa' \| 'push'>\(initialView\)/.test(tab) && !/window\.location\.search/.test(tab), 'التبويب يأخذ عرضه من الصفحة لا من الرابط');
   const np = fs.readFileSync('../frontend/src/app/admin/notifications/page.tsx', 'utf8');
   ok(/href="\/admin\/whatsapp\?tab=service&view=push"/.test(np), 'صفحة الإشعارات تدلّ على المتابعة بعد الإرسال');
 

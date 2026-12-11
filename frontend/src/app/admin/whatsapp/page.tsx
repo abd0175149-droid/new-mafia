@@ -99,6 +99,8 @@ export default function WhatsAppInboxPage() {
   // مستويان بدل خمسة تبويباتٍ متساوية: الوارد عملٌ يوميّ، والإدارة ضبطٌ وتحليل
   const [mainTab, setMainTab] = useState<'chat' | Door>('chat');
   const [adminSec, setAdminSec] = useState<AdminSec>('cast');
+  // ?view=push ⟵ «إشعارات التطبيق»: يُقرأ هنا قبل تنظيف الرابط (التبويب يُركَّب بعده فلا يجده)
+  const [svcView, setSvcView] = useState<'wa' | 'push'>('wa');
   // تبويبات داخل الأقسام المدموجة
   const [donSub, setDonSub] = useState<'don' | 'know'>('don');
   const [offSub, setOffSub] = useState<'book' | 'chat'>('book');
@@ -379,6 +381,7 @@ export default function WhatsAppInboxPage() {
         };
         const hit = SEC[tab];
         if (hit) { setMainTab(hit[0]); setAdminSec(hit[1]); hit[2]?.(); setSecOpen(true); }
+        if (hit?.[1] === 'service' && sp.get('view') === 'push') setSvcView('push');
       }
       if (id || tab) {
         // تنظيف الرابط حتى لا يُعاد الفتح عند refresh
@@ -859,7 +862,7 @@ export default function WhatsAppInboxPage() {
 
           <div className="wa-content">
             {adminSec === 'cast' && <BroadcastTab apiFetch={apiFetch} />}
-            {adminSec === 'service' && <ServiceTab apiFetch={apiFetch} onOpenConv={openFromAdmin} />}
+            {adminSec === 'service' && <ServiceTab apiFetch={apiFetch} onOpenConv={openFromAdmin} initialView={svcView} />}
 
             {adminSec === 'offers' && (
               <>

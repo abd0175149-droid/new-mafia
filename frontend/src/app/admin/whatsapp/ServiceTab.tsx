@@ -156,9 +156,10 @@ function PushReceipts({ apiFetch }: { apiFetch: Fetcher }) {
   );
 }
 
-export default function ServiceTab({ apiFetch, onOpenConv }: { apiFetch: Fetcher; onOpenConv: (id: number) => void }) {
-  // ?view=push يفتح «إشعارات التطبيق» مباشرة (الرابط من صفحة الإشعارات بعد الإرسال)
-  const [view, setView] = useState<'wa' | 'push'>(() => (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('view') === 'push' ? 'push' : 'wa'));
+export default function ServiceTab({ apiFetch, onOpenConv, initialView = 'wa' }: { apiFetch: Fetcher; onOpenConv: (id: number) => void; initialView?: 'wa' | 'push' }) {
+  // ?view=push يفتح «إشعارات التطبيق» مباشرة (الرابط من صفحة الإشعارات بعد الإرسال) —
+  // الصفحة تقرؤه قبل تنظيف الرابط وتمرّره؛ قراءته هنا كانت تجد الرابط نظيفاً فيفتح «رسائل واتساب»
+  const [view, setView] = useState<'wa' | 'push'>(initialView);
   return (
     <div className="wa-service">
       <Seg block label="العرض" value={view} onChange={setView} options={[['wa', 'رسائل واتساب'], ['push', 'إشعارات التطبيق']] as const} />
