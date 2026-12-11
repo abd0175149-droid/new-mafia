@@ -33,6 +33,8 @@ export interface InvoiceData {
   minTopup: number;
   /** 💳 تكملةٌ دُفعت سابقاً في الليلة وزادت عن حاجته (طلب بعدها) — تُطرح من المطلوب، بسقف قيمة طلبه */
   minCredit: number;
+  /** 🔔 آخر ظهورٍ لتذكير حدّ الطلب على شاشته — يُذكر في رسالة الفاتورة حين تبقى عليه تكملة */
+  reminderShownAt?: Date | null;
   /** 💧 الماء التلقائيّ — صفر إن كان معطّلاً أو وصله ماءٌ من طلبه (مفرداً أو ضمن عرض) */
   waterCharge: number;
   /** 🎟️ خصم مشروب بطاقة الولاء (أغلى مشروبٍ مؤهَّل حتى السقف) — صفر بلا مكافأة متاحة */
@@ -470,6 +472,10 @@ export async function buildInvoiceData(
     ordersTotal,
     minTopup: minTopupFinal,
     minCredit,
+    // 🔔 استيرادٌ متأخّر: venue-alerts.service يستورد هذا الملفّ
+    reminderShownAt: minTopupFinal > 0
+      ? await import('./venue-alerts.service.js').then(m => m.shownReminderOf(db, activityId, playerId)).catch(() => null)
+      : null,
     waterCharge,
     loyaltyDiscount,
     loyaltyRewardId,

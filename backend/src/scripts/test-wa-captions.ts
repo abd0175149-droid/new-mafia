@@ -54,5 +54,14 @@ c = zeroCaption(13);
 ok('«حدّثنا ملفّك #0013.» ثمّ «ما عليك شي»', c.includes('حدّثنا ملفّك #0013.') && c.includes('ما عليك شي'), c);
 ok('بلا طرق دفع ولا مبلغ', !c.includes('طرق الدفع') && !c.includes('د.أ'), c);
 
+// ٧ · ظهر له تذكير حدّ الطلب قبل الفاتورة ⟵ سطرٌ يذكّره بالوقت
+const shown = new Date('2026-12-11T19:40:00Z'); // 22:40 بتوقيت عمّان
+c = openCaption('auto', { ...base, ordersTotal: 0, minTopup: 2, grandTotal: 2, reminderShownAt: shown }, 14);
+ok('سطر «وصلك تذكير بحدّ الطلب الساعة 22:40»', c.includes('وصلك تذكير بحدّ الطلب الساعة 22:40.'), c);
+c = openCaption('auto', { ...base, ordersTotal: 0, minTopup: 2, grandTotal: 2 }, 14);
+ok('بلا تذكير ⟵ بلا السطر', !c.includes('وصلك تذكير'), c);
+c = openCaption('open', { ...base, minTopup: 0, reminderShownAt: shown }, 13);
+ok('غطّى الحدّ ⟵ بلا السطر ولو ظهر له', !c.includes('وصلك تذكير'), c);
+
 console.log(`\n${pass} ✅ · ${fail} ❌`);
 process.exit(fail ? 1 : 0);

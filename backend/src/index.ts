@@ -82,6 +82,7 @@ import photoZoneRoutes from './routes/photo-zone.routes.js';
 import leaderUiRoutes from './routes/leader-ui.routes.js';
 import playerUiRoutes from './routes/player-ui.routes.js';
 import playerGuideRoutes from './routes/player-guide.routes.js';
+import venueAlertsRoutes from './routes/venue-alerts.routes.js';
 import chipsRoutes from './routes/chips.routes.js';
 import loyaltyRoutes from './routes/loyalty.routes.js';
 import chipsStoreRoutes from './routes/chips-store.routes.js';
@@ -262,6 +263,7 @@ app.use('/api/admin/invoice-wa', invoiceWaRoutes);               // 🧾 مفت�
 app.use('/api/admin/wa-gate', waGateRoutes);                    // 📱 بوّابة رقم الواتساب (الداشبورد)
 app.use('/api/admin/res-confirm', resConfirmRoutes);             // 📋 رسالة تثبيت الحجز التلقائيّة (الداشبورد)
 app.use('/api/player-ui', playerUiRoutes);                       // 📱 مفتاح شاشة اللاعب الجديدة (الداشبورد)
+app.use('/api/venue-alerts', venueAlertsRoutes);                   // 🔔 مفتاح تذكير حدّ الطلب
 app.use('/api/player-guide', playerGuideRoutes);                 // 🕴️ جولة «الليلة الأولى» — المفتاح وحالة كلّ لاعب
 app.use('/api/leader-ui', leaderUiRoutes);                       // 🎛️ مفتاح قمرة الليدر (الداشبورد)
 app.use('/api/admin/photo-zone', photoZoneRoutes);              // 📸 زاوية بلا تصوير (الداشبورد)
@@ -1420,6 +1422,14 @@ async function main() {
         created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL, sent_at TIMESTAMPTZ)`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_invoice_wa_due ON invoice_wa_jobs(due_at) WHERE status = 'pending'`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_invoice_wa_night ON invoice_wa_jobs(activity_id, player_id)`);
+      // 🔔 تذكير حدّ الطلب (2026-12-11): صفٌّ لكلّ تذكيرٍ أُرسل — متى أُرسل، هل كان الهاتف متّصلاً، متى ظهر وقُرئ أو أُلغي
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS venue_alerts (
+        id SERIAL PRIMARY KEY, location_id INTEGER NOT NULL, activity_id INTEGER NOT NULL, player_id INTEGER NOT NULL,
+        kind VARCHAR(16) NOT NULL DEFAULT 'min_reminder', remaining DECIMAL(10,2), sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        sent_by INTEGER, live_at_send BOOLEAN NOT NULL DEFAULT false, shown_at TIMESTAMPTZ, ack_at TIMESTAMPTZ,
+        ack_action VARCHAR(8), cancelled_at TIMESTAMPTZ, cancel_reason TEXT)`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_venue_alerts_night ON venue_alerts(activity_id, player_id)`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_venue_alerts_player ON venue_alerts(player_id, sent_at)`);
       // 🔁 ملفٌّ مفتوحٌ واحد ينتظر الإرسال لكلّ لاعبٍ في الليلة — «وُصِّل» متتالٍ يؤجّل الموعد ولا يضيف رسالة
       await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_invoice_wa_open_pending ON invoice_wa_jobs(activity_id, player_id)
         WHERE status = 'pending' AND kind IN ('open', 'auto')`);

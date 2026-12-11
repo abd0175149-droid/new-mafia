@@ -16,6 +16,7 @@ import { sql } from 'drizzle-orm';
 import type { Database } from '../config/db.js';
 import type { InvoiceData, PaymentInfo } from './fnb-invoice.service.js';
 import { ROLE_NAMES_AR } from '../game/roles.js';
+import { reminderLine } from './venue-alerts-copy.js';
 
 const ASSETS = fileURLToPath(new URL('../assets/invoice/', import.meta.url));
 
@@ -97,6 +98,8 @@ interface View {
   pay: PaymentInfo | null;
   /** المحصَّل: «كاش» أو «كاش · دفعها سامر — دفعة #12» */
   settled: string | null;
+  /** 🔔 «وصلك تذكير بحدّ الطلب الساعة HH:MM» — حين بقيت عليه تكملة بعد أن ظهر له التذكير */
+  remind: string | null;
 }
 
 const METHOD_AR: Record<string, string> = { cash: 'كاش', card: 'فيزا', cliq: 'كليك' };
@@ -107,6 +110,9 @@ function settledLine(data: InvoiceData): string | null {
   if (data.paidByName) parts.push(`دفعها ${clean(data.paidByName)}${data.paymentId ? ` — دفعة #${data.paymentId}` : ''}`);
   return parts.length ? parts.join(' · ') : null;
 }
+
+/** 🔔 سطرٌ خافت تحت المجاميع — ليس مبلغاً */
+const remindRow = (v: View) => v.remind ? `<div class="rmd">${esc(v.remind)}</div>` : '';
 
 /** النسبة بلا أصفارٍ زائدة: 8 لا 8.00، و7.5 كما هي */
 const pct = (x: number) => String(Math.round((Number(x) || 0) * 100) / 100);
@@ -146,6 +152,7 @@ function view(data: InvoiceData, invoiceNo: number, printedByName: string, recor
     sums, total: fmt(data.grandTotal), record, by: clean(printedByName),
     pay: !paid && data.grandTotal > 0 && data.payment ? data.payment : null,
     settled: settledLine(data),
+    remind: data.reminderShownAt && data.minTopup > 0 ? reminderLine(data.reminderShownAt) : null,
   };
 }
 
@@ -213,6 +220,7 @@ body { font-family: "MC Sans","Noto Sans Arabic",sans-serif; color: #1E1914; dir
 .line .tt { font-family: "MC Type",monospace; font-weight: 700; direction: ltr; }
 .sums { display: flex; flex-direction: column; gap: 2px; margin-top: 7px; font-size: 12px; }
 .sum { display: flex; justify-content: space-between; }
+.rmd { color: #5E5242; font-size: .85em; }
 .grand { display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px; padding-top: 5px; border-top: 2.5px solid #1E1914; }
 .grand .rq { font-size: 19px; }
 .grand .n { font-size: 27px; font-weight: 700; }
@@ -263,7 +271,7 @@ function a6Body(v: View): string {
       </div>
       <div class="sec"><span class="rq">المضبوطات</span><span class="rule"></span><span class="u">د.أ</span></div>
       ${lines || '<div class="line"><span class="nm" style="color:#5E5242">لا طلبات</span></div>'}
-      <div class="sums">${v.sums.map(s => `<div class="sum"><span>${esc(s.label)}</span>${n(s.value)}</div>`).join('')}</div>
+      <div class="sums">${v.sums.map(s => `<div class="sum"><span>${esc(s.label)}</span>${n(s.value)}</div>`).join('')}${remindRow(v)}</div>
       <div class="grand"><span class="rq">${v.paid ? 'الحساب الأخير' : 'المبلغ المطلوب'}</span><span>${n(v.total)} <span class="u">د.أ</span></span></div>
       ${payBlock(v.pay)}
       <div class="grow"></div>
@@ -348,6 +356,7 @@ body { font-family: "MC Sans","Noto Sans Arabic",sans-serif; color: #111; direct
 .line .tt { font-family: "MC Type",monospace; font-size: 23px; font-weight: 700; direction: ltr; }
 .sums { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; font-size: 20px; }
 .sum { display: flex; justify-content: space-between; }
+.rmd { color: #5E5242; font-size: .85em; }
 .sum .n { font-weight: 700; }
 .grand { margin-top: 14px; border-top: 5px solid #111; border-bottom: 2px solid #111; padding: 12px 0 10px; display: flex; justify-content: space-between; align-items: baseline; }
 .grand .rq { font-size: 34px; }
@@ -406,7 +415,7 @@ function thermalBody(v: View): string {
     <div class="line"><div class="tag">${l.tag}</div>
       <div class="nm"><b>${esc(l.name)}</b>${l.qty > 1 ? ` <span class="q">${n('×' + l.qty)}</span>` : ''}${l.detail ? `<div class="dt">${l.detail}</div>` : ''}</div>
       <div class="tt">${l.total}</div></div>`).join('');
-  const sums = `<div class="sums">${v.sums.map(s => `<div class="sum"><span>${esc(s.label)}</span>${n(s.value)}</div>`).join('')}</div>`;
+  const sums = `<div class="sums">${v.sums.map(s => `<div class="sum"><span>${esc(s.label)}</span>${n(s.value)}</div>`).join('')}${remindRow(v)}</div>`;
   const rec = v.record ? `
     <div class="rec"><div class="h">سجلّك الليلة</div><div class="g">
       <div>${n(v.record.games)}<div class="l">${v.record.games === 1 ? 'لعبة' : 'ألعاب'}</div></div>

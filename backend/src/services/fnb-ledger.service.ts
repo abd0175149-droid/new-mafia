@@ -79,6 +79,8 @@ export interface LedgerRow {
   /** 🧾 «لم يدفع»: السبب، ولصفّ الدين القديم تاريخ ليلته */
   writeoffReason: string | null;
   debtFrom: Date | null;
+  /** 🔔 المفتوح بتكملة: ما جرى لتذكير حدّ الطلب («ذُكّر 22:40 · قرأه 22:41») — حين التذكير مفعّل للمكان */
+  reminderProof?: string | null;
 }
 
 export interface NightLedger {
@@ -306,6 +308,18 @@ export async function nightLedger(db: Database, locId: number, activityId: numbe
       venueDiscount: 0, venueDiscountReason: null,
       writeoffReason: d.writeoff_reason ?? null, debtFrom: d.act_date,
     });
+  }
+
+  // 🔔 إثبات التذكير تحت تكملة المفتوح — يرجع له الكاشير حين يستغرب الزبون التكملة.
+  //    استيرادٌ متأخّر (venue-alerts.service يستورد هذا الملفّ)، وفشله لا يكسر الدفتر.
+  if (out.some(x => x.kind === 'open' && x.minTopup > 0)) {
+    try {
+      const va = await import('./venue-alerts.service.js');
+      if (await va.reminderActiveFor(locId)) {
+        const sent = await va.remindersOfNight(db, activityId);
+        for (const x of out) if (x.kind === 'open' && x.minTopup > 0) x.reminderProof = va.proofOf(sent.get(x.playerId));
+      }
+    } catch { /* زينة للكاشير */ }
   }
 
   // المفتوح أوّلاً بالمقعد ثمّ الاسم، ثمّ الديون القديمة، ثمّ المحصَّل بالأحدث، ثمّ «لم يدفع»

@@ -272,6 +272,35 @@ venueRouter.get('/room-attendance', authenticate, requireVenuePermission('orders
   } catch (err: any) { res.status(500).json({ error: err.message }); }
 });
 
+// ── 🔔 تذكير حدّ الطلب (2026-12-11) — لوحة الكونسول والإرسال ──
+// من في غرفةٍ حيّة عليه تكملة، وحالة تذكيره. مرّتان كحدٍّ أقصى لكلّ لاعب في الليلة.
+venueRouter.get('/min-reminders', authenticate, requireVenuePermission('orders.receive'), async (req: Request, res: Response) => {
+  const db = getDB();
+  if (!db) return res.status(503).json({ error: 'DB unavailable' });
+  const locId = resolveVenueLocation(req, res);
+  if (!locId) return;
+  try {
+    const { reminderBoard } = await import('../services/venue-alerts.service.js');
+    res.json({ success: true, ...(await reminderBoard(db, locId)) });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+venueRouter.post('/min-reminders', authenticate, requireVenuePermission('orders.receive'), async (req: Request, res: Response) => {
+  const db = getDB();
+  if (!db) return res.status(503).json({ error: 'DB unavailable' });
+  const locId = resolveVenueLocation(req, res);
+  if (!locId) return;
+  const activityId = Number(req.body?.activityId);
+  const playerIds = Array.isArray(req.body?.playerIds) ? req.body.playerIds.map(Number).filter(Number.isFinite) : [];
+  if (!Number.isFinite(activityId) || playerIds.length === 0) return res.status(400).json({ error: 'اختر لاعباً أو أكثر' });
+  try {
+    const { sendReminders } = await import('../services/venue-alerts.service.js');
+    const r = await sendReminders(db, req.app.get('io'), { locId, activityId, staffId: req.venueStaff?.id ?? null, playerIds });
+    if (!r.enabled) return res.status(409).json({ error: 'تذكير حدّ الطلب مطفأ' });
+    res.json({ success: true, sent: r.sent, skipped: r.skipped });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
 // ── رفع صورة صنف → uploads/menu ──
 const MENU_MEDIA_DIR = path.resolve(process.cwd(), 'uploads/menu');
 if (!fs.existsSync(MENU_MEDIA_DIR)) fs.mkdirSync(MENU_MEDIA_DIR, { recursive: true });
@@ -2145,6 +2174,46 @@ async function resolveFnbContext(db: NonNullable<ReturnType<typeof getDB>>, play
 }
 
 // ── GET /context — هل للّاعب سياق طلبٍ الآن؟ ──
+// ── 🔔 تذكير حدّ الطلب عند اللاعب (2026-12-11) ──
+// الهاتف يقرأ تذكيره المنتظر بنصّه الجاهز، وينتظر انتهاء المراحل الممنوعة بنفسه، ثمّ يعلّم «ظهر» و«قرأه».
+playerFnbRouter.get('/alerts/pending', authenticatePlayer, async (req: Request, res: Response) => {
+  const db = getDB();
+  if (!db) return res.status(503).json({ error: 'DB unavailable' });
+  try {
+    const { pendingForPlayer } = await import('../services/venue-alerts.service.js');
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, alert: await pendingForPlayer(db, req.app.get('io'), req.playerAccount!.playerId) });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+playerFnbRouter.post('/alerts/:id/:what(shown|ack)', authenticatePlayer, async (req: Request, res: Response) => {
+  const db = getDB();
+  if (!db) return res.status(503).json({ error: 'DB unavailable' });
+  const id = parseInt(req.params.id);
+  if (!Number.isFinite(id)) return res.status(400).json({ error: 'معرّف غير صالح' });
+  try {
+    const VA = await import('../services/venue-alerts.service.js');
+    const io = req.app.get('io'); const pid = req.playerAccount!.playerId;
+    const done = req.params.what === 'shown' ? await VA.markShown(db, io, pid, id) : await VA.markAck(db, io, pid, id, String(req.body?.action || 'ok'));
+    if (!done) return res.status(404).json({ error: 'التذكير غير موجود' });
+    res.json({ success: true });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+// ── شريط حدّ الطلب أعلى المنيو ──
+playerFnbRouter.get('/min-status', authenticatePlayer, async (req: Request, res: Response) => {
+  const db = getDB();
+  if (!db) return res.status(503).json({ error: 'DB unavailable' });
+  try {
+    const pid = req.playerAccount!.playerId;
+    const ctx = await resolveFnbContext(db, pid);
+    if (!ctx || 'error' in ctx) return res.json({ success: true, active: false });
+    const { minStatus } = await import('../services/venue-alerts.service.js');
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, ...(await minStatus(db, ctx.locationId, ctx.activityId, pid)) });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
 playerFnbRouter.get('/context', authenticatePlayer, async (req: Request, res: Response) => {
   const db = getDB();
   if (!db) return res.status(503).json({ error: 'DB unavailable' });
@@ -2524,6 +2593,10 @@ playerFnbRouter.post('/orders', authenticatePlayer, async (req: Request, res: Re
       }
     }).catch(err => console.error('❌ new_order push:', err.message));
 
+    // 🔔 غطّى حدّه بهذا الطلب ⟵ تذكيره المنتظر يُلغى الآن (لا ينتظر فتح الهاتف)
+    import('../services/venue-alerts.service.js')
+      .then(m => m.cancelSatisfied(db, io, order.activityId, order.playerId))
+      .catch(e => console.warn('⚠️ min-reminder cancel:', e?.message));
     res.json({ success: true, order });
   } catch (err: any) {
     console.error('❌ fnb create order error:', err.message);

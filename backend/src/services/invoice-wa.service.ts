@@ -26,6 +26,7 @@ import { players } from '../schemas/player.schema.js';
 import { buildInvoiceData, issueInvoiceNumber, invoiceImageHtml, nightRecordOf, type InvoiceData, type PaymentInfo } from './fnb-invoice.service.js';
 import { UNDO_WINDOW_MS } from './fnb-ledger.service.js';
 import { normalizeLocalPhone } from '../utils/phone.util.js';
+import { reminderLine } from './venue-alerts-copy.js';
 
 const FLAG = 'invoice_wa';
 /** «وُصِّل» ثمّ دقيقة هدوء ثمّ صورة واحدة (القرار ٣) */
@@ -222,6 +223,8 @@ export function openCaption(kind: string, d: InvoiceData, no: number, opts: { up
       ? `${lead}\n${paid.join('\n')}\nالمطلوب الآن ${total} د.أ — ملفّك ${file}${fee}`
       : opts.updated ? `${lead}\nالمطلوب الآن ${total} د.أ${fee}.` : `${lead}\nملفّك ${file} — المطلوب ${total} د.أ`;
   }
+  // 🔔 ظهر له تذكير حدّ الطلب ولم يكمّل ⟵ نذكّره بالساعة (قرار المالك 2026-12-11)
+  if (d.reminderShownAt && d.minTopup > 0) head += `\n${reminderLine(d.reminderShownAt)}.`;
   // 💳 تكملةٌ دفعها قبل وطلب بعدها ⟵ انخصمت من طلبه
   if ((d.minCredit || 0) > 0) head += `\nانخصم منه ${f2(d.minCredit)} د.أ من تكملة حدّ الطلب اللي دفعتها قبل.`;
   // 🧾 ضريبة الخدمة داخلةٌ في المطلوب — تُذكر بنسبتها كي لا يستغرب الفرق عن مجموع طلبه
