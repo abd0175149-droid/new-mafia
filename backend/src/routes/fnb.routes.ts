@@ -301,6 +301,52 @@ venueRouter.post('/min-reminders', authenticate, requireVenuePermission('orders.
   } catch (err: any) { res.status(500).json({ error: err.message }); }
 });
 
+// ── 🏷️ العرض السريع: اللوحة للجميع، والإطلاق والإيقاف لمن يدير الطلبات ──
+venueRouter.get('/flash', authenticate, requireVenuePermission('orders.receive'), async (req: Request, res: Response) => {
+  const db = getDB();
+  if (!db) return res.status(503).json({ error: 'DB unavailable' });
+  const locId = resolveVenueLocation(req, res);
+  if (!locId) return;
+  try {
+    const { offerBoard } = await import('../services/flash-offers.service.js');
+    res.json({ success: true, ...(await offerBoard(db, locId)) });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+venueRouter.post('/flash', authenticate, requireVenuePermission('orders.manage'), async (req: Request, res: Response) => {
+  const db = getDB();
+  if (!db) return res.status(503).json({ error: 'DB unavailable' });
+  const locId = resolveVenueLocation(req, res);
+  if (!locId) return;
+  const menuItemId = Number(req.body?.menuItemId);
+  const price = Number(req.body?.price);
+  const minutes = req.body?.minutes === null || req.body?.minutes === undefined ? null : Number(req.body.minutes);
+  if (!Number.isFinite(menuItemId) || !Number.isFinite(price)) return res.status(400).json({ error: 'اختر الصنف والسعر' });
+  try {
+    const { launchOffer } = await import('../services/flash-offers.service.js');
+    const r = await launchOffer(db, { locId, staffId: req.venueStaff?.id ?? null, menuItemId, price, minutes });
+    if ('error' in r) return res.status(r.status).json({ error: r.error });
+    const { notifyLivePlayers } = await import('../services/venue-alerts.service.js');
+    const reached = await notifyLivePlayers(db, req.app.get('io'), locId);
+    res.json({ success: true, offer: r.offer, reached });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
+venueRouter.post('/flash/stop', authenticate, requireVenuePermission('orders.manage'), async (req: Request, res: Response) => {
+  const db = getDB();
+  if (!db) return res.status(503).json({ error: 'DB unavailable' });
+  const locId = resolveVenueLocation(req, res);
+  if (!locId) return;
+  try {
+    const { stopOffer } = await import('../services/flash-offers.service.js');
+    const stopped = await stopOffer(db, locId, req.venueStaff?.id ?? null);
+    if (!stopped) return res.status(404).json({ error: 'ما في عرض شغّال' });
+    const { notifyLivePlayers } = await import('../services/venue-alerts.service.js');
+    await notifyLivePlayers(db, req.app.get('io'), locId);
+    res.json({ success: true });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
+
 // ── رفع صورة صنف → uploads/menu ──
 const MENU_MEDIA_DIR = path.resolve(process.cwd(), 'uploads/menu');
 if (!fs.existsSync(MENU_MEDIA_DIR)) fs.mkdirSync(MENU_MEDIA_DIR, { recursive: true });
@@ -2323,7 +2369,13 @@ playerFnbRouter.get('/menu', authenticatePlayer, async (req: Request, res: Respo
       .from(activities).where(and(eq(activities.id, activityId), isNull(activities.deletedAt))).limit(1);
     if (!act || !act.enabled || !act.locationId) return res.status(404).json({ error: 'المنيو غير متاح لهذه الفعاليّة' });
 
-    res.json({ success: true, items: await buildPlayerMenu(db, await effectiveMenuLocation(db, act.locationId)) });
+    // 🏷️ العرض السريع الشغّال في المكان (إن كان مفعّلاً) — السعر يُطبَّق في POST /orders وحده
+    const { menuOffer } = await import('../services/flash-offers.service.js');
+    res.json({
+      success: true,
+      items: await buildPlayerMenu(db, await effectiveMenuLocation(db, act.locationId)),
+      offer: await menuOffer(db, act.locationId, req.playerAccount!.playerId).catch(() => null),
+    });
   } catch (err: any) { res.status(500).json({ error: err.message }); }
 });
 
@@ -2442,8 +2494,10 @@ playerFnbRouter.post('/orders', authenticatePlayer, async (req: Request, res: Re
     interface BuiltLine {
       item: typeof dbItems[number]; quantity: number; unitPrice: number;
       options: ChosenOption[]; components: { name: string; qty: number; options?: { group: string; value: string }[] }[];
+      /** 🏷️ وحدة العرض السريع: معرّفه واسم «… (عرض)» */
+      offerId?: number; name?: string;
     }
-    const built: BuiltLine[] = [];
+    let built: BuiltLine[] = [];
     try {
       for (const l of lines) {
         const m = itemById.get(l.menuItemId)!;
@@ -2484,6 +2538,12 @@ playerFnbRouter.post('/orders', authenticatePlayer, async (req: Request, res: Re
       return res.status(400).json({ error: e.message || 'خيارٌ غير صالح' });
     }
 
+    // 🏷️ العرض السريع: وحدةٌ واحدة بسعره لمن لم يستعمله (الخادم وحده يسعّر)
+    {
+      const { applyOfferToLines } = await import('../services/flash-offers.service.js');
+      built = await applyOfferToLines(db, ctx.locationId, playerId, built);
+    }
+
     const [playerRow] = await db.select({ name: players.name }).from(players).where(eq(players.id, playerId)).limit(1);
     const total = built.reduce((s, b) => s + b.unitPrice * b.quantity, 0);
     const note = String(req.body.note || '').trim().slice(0, 300);
@@ -2521,12 +2581,13 @@ playerFnbRouter.post('/orders', authenticatePlayer, async (req: Request, res: Re
       await tx.insert(orderItems).values(built.map(b => ({
         orderId: o.id,
         menuItemId: b.item.id,
-        nameSnapshot: b.item.name,
+        nameSnapshot: b.name ?? b.item.name,
         unitPriceSnapshot: b.unitPrice.toFixed(2),
         clubShareSnapshot: b.item.clubShare || '0',
         quantity: b.quantity,
         componentsSnapshot: b.components,
         optionsSnapshot: b.options,
+        flashOfferId: b.offerId ?? null,
       })) as any);
       return o;
       });
@@ -2546,7 +2607,7 @@ playerFnbRouter.post('/orders', authenticatePlayer, async (req: Request, res: Re
 
     // 📥 إشعار المكان الفوريّ: بثّ لغرفة location:{id} + بوش لحسابات المكان المصرَّح لها
     const emittedItems = built.map(b => ({
-      name: b.item.name, unitPrice: b.unitPrice.toFixed(2), quantity: b.quantity,
+      name: b.name ?? b.item.name, unitPrice: b.unitPrice.toFixed(2), quantity: b.quantity,
       components: b.components, options: b.options,
     }));
     const io = req.app.get('io');

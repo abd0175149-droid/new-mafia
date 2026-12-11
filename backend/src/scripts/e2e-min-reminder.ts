@@ -182,7 +182,7 @@ async function main() {
     section('٦ · المفتاح');
     const VA = await import('../services/venue-alerts.service.js');
     const [flagRow] = await q(sql`SELECT value FROM wa_runtime_flags WHERE key = 'venue_min_reminder'`);
-    if (flagRow?.value?.enabled === true) {
+    if (flagRow?.value?.enabled === true || (flagRow?.value?.locations || []).includes(21)) {
       ok('المفتاح مشغَّل على الخادم — فحص الإطفاء متروك', true);
     } else {
       ok('مكانٌ حقيقيّ والمفتاح مطفأ ⟵ لا تذكير', (await VA.reminderActiveFor(21)) === false);

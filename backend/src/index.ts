@@ -1430,6 +1430,17 @@ async function main() {
         ack_action VARCHAR(8), cancelled_at TIMESTAMPTZ, cancel_reason TEXT)`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_venue_alerts_night ON venue_alerts(activity_id, player_id)`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_venue_alerts_player ON venue_alerts(player_id, sent_at)`);
+      // 🏷️ العرض السريع (2026-12-11): عرضٌ واحد شغّال لكلّ مكان، ووحدةٌ لكلّ لاعب بسعره (flash_offer_id على البند)
+      await db.execute(sql`CREATE TABLE IF NOT EXISTS flash_offers (
+        id SERIAL PRIMARY KEY, location_id INTEGER NOT NULL, menu_item_id INTEGER NOT NULL, item_name VARCHAR(150) NOT NULL,
+        base_price DECIMAL(10,2) NOT NULL, offer_price DECIMAL(10,2) NOT NULL, started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        ends_at TIMESTAMPTZ NOT NULL, stopped_at TIMESTAMPTZ, stop_reason TEXT, created_by INTEGER, stopped_by INTEGER)`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_flash_offers_loc ON flash_offers(location_id, started_at DESC)`);
+      await db.execute(sql`ALTER TABLE order_items ADD COLUMN IF NOT EXISTS flash_offer_id INTEGER`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_order_items_flash ON order_items(flash_offer_id) WHERE flash_offer_id IS NOT NULL`);
+      // نافذة العرض لكلّ لاعب: صفٌّ واحد في venue_alerts (ظهر / قرأه) لكلّ عرض
+      await db.execute(sql`ALTER TABLE venue_alerts ADD COLUMN IF NOT EXISTS offer_id INTEGER`);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_venue_alerts_flash ON venue_alerts(offer_id, player_id) WHERE kind = 'flash'`);
       // 🔁 ملفٌّ مفتوحٌ واحد ينتظر الإرسال لكلّ لاعبٍ في الليلة — «وُصِّل» متتالٍ يؤجّل الموعد ولا يضيف رسالة
       await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_invoice_wa_open_pending ON invoice_wa_jobs(activity_id, player_id)
         WHERE status = 'pending' AND kind IN ('open', 'auto')`);

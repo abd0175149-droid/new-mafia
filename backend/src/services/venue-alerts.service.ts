@@ -12,12 +12,12 @@
  */
 import { sql } from 'drizzle-orm';
 import type { Database } from '../config/db.js';
-import { getDB } from '../config/db.js';
+import { readVenueFlag, setVenueFlag, venueFlagActiveFor, REMINDER_FLAG, type VenueFlag } from './venue-flags.js';
 import { nightLedger } from './fnb-ledger.service.js';
 import { buildInvoiceData, minChargeOverrides, playersWhoPlayed, minWaivedPlayers } from './fnb-invoice.service.js';
-import { reminderCopy, consoleStatus, cashierProof, type ReminderCopy } from './venue-alerts-copy.js';
+import { reminderCopy, consoleStatus, cashierProof, flashCopy, type ReminderCopy, type FlashCopy } from './venue-alerts-copy.js';
+import { activeOffer, offerUsedBy, flashActiveFor } from './flash-offers.service.js';
 
-const FLAG = 'venue_min_reminder';
 export const MAX_REMINDERS = 2;
 /** التذكير المنتظر يخصّ الليلة: ما أُرسل قبل أكثر من هذا لا يظهر */
 const PENDING_MAX_AGE_MS = 8 * 3600_000;
@@ -28,32 +28,13 @@ const rowsOf = (r: any): any[] => r?.rows ?? r ?? [];
 const n = (x: unknown) => parseFloat(String(x ?? '0')) || 0;
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
-let flagCache: { on: boolean; at: number } | null = null;
-
-export async function reminderFlag(): Promise<{ enabled: boolean; by?: string; at?: string }> {
-  const db = getDB(); if (!db) return { enabled: false };
-  try {
-    const [r] = rowsOf(await db.execute(sql`SELECT value FROM wa_runtime_flags WHERE key = ${FLAG} LIMIT 1`));
-    return { enabled: r?.value?.enabled === true, by: r?.value?.by, at: r?.value?.at };
-  } catch { return { enabled: false }; }
+/** المفتاح نفسه بشكله الجديد (الكلّ أو أماكن بعينها) — venue-flags.ts */
+export async function reminderFlag(): Promise<VenueFlag> { return readVenueFlag(REMINDER_FLAG); }
+export async function setReminderFlag(patch: { enabled?: boolean; locations?: number[] }, by: string): Promise<VenueFlag> {
+  return setVenueFlag(REMINDER_FLAG, patch, by);
 }
-
-export async function setReminderFlag(enabled: boolean, by: string): Promise<void> {
-  const db = getDB(); if (!db) return;
-  await db.execute(sql`INSERT INTO wa_runtime_flags (key, value, updated_at)
-    VALUES (${FLAG}, ${JSON.stringify({ enabled, by, at: new Date().toISOString() })}::jsonb, NOW())
-    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`);
-  flagCache = null;
-}
-
-/** هل يعمل التذكير في هذا المكان الآن؟ موقع الاختبار دائماً، وغيره بالمفتاح */
-export async function reminderActiveFor(locId: number): Promise<boolean> {
-  const db = getDB(); if (!db) return false;
-  const [l] = rowsOf(await db.execute(sql`SELECT is_test_location FROM locations WHERE id = ${locId} LIMIT 1`));
-  if (l?.is_test_location === true) return true;
-  if (!flagCache || Date.now() - flagCache.at > 15_000) flagCache = { on: (await reminderFlag()).enabled, at: Date.now() };
-  return flagCache.on;
-}
+/** هل يعمل التذكير في هذا المكان الآن؟ موقع الاختبار دائماً، وغيره بالمفتاح أو بقائمة الأماكن */
+export const reminderActiveFor = (locId: number) => venueFlagActiveFor(REMINDER_FLAG, locId);
 
 export interface AlertRow {
   id: number; activityId: number; playerId: number; sentAt: Date; liveAtSend: boolean;
@@ -202,7 +183,16 @@ async function minFigures(db: Database, locId: number, activityId: number, playe
 }
 
 /** تذكير اللاعب المنتظر (آخر واحدٍ لم يُقرأ ولم يُلغَ) — ويُلغى هنا إن غطّى حدّه */
-export async function pendingForPlayer(db: Database, io: any, playerId: number): Promise<null | { id: number; sentAt: string; copy: ReminderCopy }> {
+/** تنبيه اللاعب المنتظر: تذكير حدّ الطلب أوّلاً (أرسله موظّفٌ بعينه)، ثمّ العرض السريع الشغّال في مكانه */
+export type PendingAlert =
+  | { kind: 'min_reminder'; id: number; sentAt: string; copy: ReminderCopy }
+  | { kind: 'flash'; id: number; sentAt: string; itemId: number; copy: FlashCopy };
+
+export async function pendingForPlayer(db: Database, io: any, playerId: number): Promise<PendingAlert | null> {
+  return (await pendingReminder(db, io, playerId)) ?? (await pendingFlash(db, playerId));
+}
+
+async function pendingReminder(db: Database, io: any, playerId: number): Promise<PendingAlert | null> {
   let rs: any[] = [];
   try {
     // آخر تذكيرٍ وحده: الثاني يحلّ محلّ الأوّل، فقراءته تُنهي الاثنين
@@ -218,7 +208,56 @@ export async function pendingForPlayer(db: Database, io: any, playerId: number):
     await cancelRow(db, io, a.id, locId, a.activityId, 'طلب');
     return null;
   }
-  return { id: a.id, sentAt: a.sentAt.toISOString(), copy: reminderCopy({ ...f, sentAt: a.sentAt, liveAtSend: a.liveAtSend }) };
+  // 🏷️ عرضٌ شغّال يغطّي الباقي ولم يستعمله ⟵ سطرٌ يربط التذكير به
+  let tie: { itemName: string; offerPrice: number } | null = null;
+  if (await flashActiveFor(locId)) {
+    const o = await activeOffer(db, locId);
+    if (o && o.offerPrice >= f.remaining - 0.004 && !(await offerUsedBy(db, o.id, playerId))) tie = { itemName: o.itemName, offerPrice: o.offerPrice };
+  }
+  return { kind: 'min_reminder', id: a.id, sentAt: a.sentAt.toISOString(), copy: reminderCopy({ ...f, sentAt: a.sentAt, liveAtSend: a.liveAtSend, tie }) };
+}
+
+/** غرفة اللاعب الحيّة الآن (آخر جلوس) — العرض يصل من يجلس في غرفةٍ حيّة بالمكان */
+export async function liveRoomOf(db: Database, playerId: number): Promise<{ locId: number; activityId: number } | null> {
+  const since = new Date(Date.now() - LIVE_SESSION_MAX_AGE_MS).toISOString();
+  const [x] = rowsOf(await db.execute(sql`SELECT a.location_id, s.activity_id FROM session_players sp
+    JOIN sessions s ON s.id = sp.session_id JOIN activities a ON a.id = s.activity_id
+    WHERE sp.player_id = ${playerId} AND s.status = 'active' AND s.created_at >= ${since}::timestamptz AND s.deleted_at IS NULL
+      AND a.deleted_at IS NULL AND a.menu_ordering_enabled = true
+    ORDER BY sp.joined_at DESC LIMIT 1`));
+  return x ? { locId: Number(x.location_id), activityId: Number(x.activity_id) } : null;
+}
+
+async function pendingFlash(db: Database, playerId: number): Promise<PendingAlert | null> {
+  let room: { locId: number; activityId: number } | null = null;
+  try { room = await liveRoomOf(db, playerId); } catch { return null; }
+  if (!room || !(await flashActiveFor(room.locId))) return null;
+  const o = await activeOffer(db, room.locId);
+  if (!o || (await offerUsedBy(db, o.id, playerId))) return null;
+  // صفٌّ واحد لكلّ لاعبٍ لكلّ عرض — يحمل «ظهر» و«قرأه»
+  await db.execute(sql`INSERT INTO venue_alerts (location_id, activity_id, player_id, kind, offer_id, live_at_send)
+    VALUES (${room.locId}, ${room.activityId}, ${playerId}, 'flash', ${o.id}, true)
+    ON CONFLICT (offer_id, player_id) WHERE kind = 'flash' DO NOTHING`);
+  const [x] = rowsOf(await db.execute(sql`SELECT id, sent_at, ack_at FROM venue_alerts WHERE kind = 'flash' AND offer_id = ${o.id} AND player_id = ${playerId}`));
+  if (!x || x.ack_at) return null;
+  const f = await minFigures(db, room.locId, room.activityId, playerId);
+  const covers = !!f && !f.fullComp && f.remaining > 0.004 && o.offerPrice >= f.remaining - 0.004;
+  const [l] = rowsOf(await db.execute(sql`SELECT name FROM locations WHERE id = ${room.locId}`));
+  return {
+    kind: 'flash', id: Number(x.id), sentAt: new Date(x.sent_at).toISOString(), itemId: o.menuItemId,
+    copy: flashCopy({ venue: String(l?.name || ''), itemName: o.itemName, basePrice: o.basePrice, offerPrice: o.offerPrice, endsAt: o.endsAt, covers }),
+  };
+}
+
+/** إطلاق عرضٍ أو إيقافه ⟵ كلّ جالسٍ في غرفةٍ حيّة بالمكان يسأل عن تنبيهه فوراً */
+export async function notifyLivePlayers(db: Database, io: any, locId: number): Promise<number> {
+  if (!io) return 0;
+  const live = await liveSeats(db, locId);
+  const ids = new Set<number>();
+  for (const room of live.values()) for (const s of room.seats) ids.add(s.playerId);
+  for (const pid of ids) { try { io.to(`player:${pid}`).emit('venue:alert', { kind: 'flash' }); } catch { /* يقرؤه بالمسح */ } }
+  try { io.to(`location:${locId}`).emit('fnb:flash', {}); } catch { /* */ }
+  return ids.size;
 }
 
 async function cancelRow(db: Database, io: any, id: number, locId: number, activityId: number, reason: string) {
@@ -241,13 +280,17 @@ export async function cancelSatisfied(db: Database, io: any, activityId: number,
   for (const x of rs) await cancelRow(db, io, Number(x.id), locId, activityId, 'طلب');
 }
 
+/** التذكير: «شوف المنيو» menu / «تمام» ok · العرض: «اطلبها» order / «مش هسّا» later */
+const ACK_ACTIONS = ['menu', 'ok', 'order', 'later'];
 async function touch(db: Database, io: any, playerId: number, id: number, set: 'shown' | 'ack', action?: string): Promise<boolean> {
   const r = rowsOf(set === 'shown'
-    ? await db.execute(sql`UPDATE venue_alerts SET shown_at = COALESCE(shown_at, NOW()) WHERE id = ${id} AND player_id = ${playerId} RETURNING location_id, activity_id`)
-    : await db.execute(sql`UPDATE venue_alerts SET shown_at = COALESCE(shown_at, NOW()), ack_at = COALESCE(ack_at, NOW()), ack_action = COALESCE(ack_action, ${action === 'menu' ? 'menu' : 'ok'})
-        WHERE id = ${id} AND player_id = ${playerId} RETURNING location_id, activity_id`));
+    ? await db.execute(sql`UPDATE venue_alerts SET shown_at = COALESCE(shown_at, NOW()) WHERE id = ${id} AND player_id = ${playerId} RETURNING location_id, activity_id, kind`)
+    : await db.execute(sql`UPDATE venue_alerts SET shown_at = COALESCE(shown_at, NOW()), ack_at = COALESCE(ack_at, NOW()),
+        ack_action = COALESCE(ack_action, ${ACK_ACTIONS.includes(String(action)) ? String(action) : 'ok'})
+        WHERE id = ${id} AND player_id = ${playerId} RETURNING location_id, activity_id, kind`));
   if (!r.length) return false;
-  try { io?.to(`location:${Number(r[0].location_id)}`).emit('fnb:min-reminder', { activityId: Number(r[0].activity_id) }); } catch { /* */ }
+  const ev = r[0].kind === 'flash' ? 'fnb:flash' : 'fnb:min-reminder';
+  try { io?.to(`location:${Number(r[0].location_id)}`).emit(ev, { activityId: Number(r[0].activity_id) }); } catch { /* */ }
   return true;
 }
 export const markShown = (db: Database, io: any, playerId: number, id: number) => touch(db, io, playerId, id, 'shown');

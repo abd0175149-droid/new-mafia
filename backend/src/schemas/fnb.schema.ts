@@ -127,6 +127,8 @@ export const orderItems = pgTable('order_items', {
   // ⚙️ لقطة خيارات الصنف نفسه — [{ group, value, priceDelta }]. يراها موظّف التحضير
   // وتُطبع في الفاتورة: بلا هذا يُحضَّر الطلب خطأً (نكهة/حجم مجهولان).
   optionsSnapshot: jsonb('options_snapshot').default([]),
+  // 🏷️ وحدةٌ بسعر العرض السريع (flash_offers) — يُعرف بها «استعمل العرض» ويُعدّ ما طُلب به
+  flashOfferId: integer('flash_offer_id'),
 });
 
 // ── 💨 طلبات خدمة الأرجيلة ──────────────────────────
