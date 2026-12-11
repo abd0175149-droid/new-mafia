@@ -860,10 +860,10 @@ function MinReminderBlock({ room, onSend }: { room: MinRoom; onSend: (ids: numbe
             </label>
             <Btn h={40} disabled={sendable.length === 0} aria-pressed={allOn}
               onClick={() => setPick(p => allOn ? p.filter(id => !sendable.includes(id)) : [...p, ...sendable.filter(id => !p.includes(id))])}>
-              {allOn ? 'ولا حدا' : <>الكلّ (<span className="vc-num">{sendable.length}</span>)</>}
+              {allOn ? 'ولا حدا' : `الكلّ (${sendable.length})`}
             </Btn>
           </div>
-          <div className="grid gap-1.5 mt-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(196px, 1fr))' }}>
+          <div className="grid gap-1.5 mt-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(232px, 1fr))' }}>
             {shown.map(t => {
               const on = picked.includes(t.playerId);
               return (
@@ -896,7 +896,7 @@ function MinReminderBlock({ room, onSend }: { room: MinRoom; onSend: (ids: numbe
           <Btn kind="primary" full h={46} className="mt-2" disabled={!picked.length || busy} onClick={go}
             style={{ opacity: !picked.length || busy ? 0.5 : 1 }}>
             <Icon name="bell" size={17} />
-            {busy ? 'يُرسل…' : picked.length ? <>أرسل التذكير لـ<span className="vc-num">{picked.length}</span></> : 'اختر من ترسل له'}
+            {busy ? 'يُرسل…' : picked.length ? `أرسل التذكير لـ${picked.length}` : 'اختر من ترسل له'}
           </Btn>
         </>
       )}
