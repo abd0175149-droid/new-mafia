@@ -121,7 +121,8 @@ class _WaFamilyCardState extends State<WaFamilyCard> with WidgetsBindingObserver
 
   Widget _member(Map<String, dynamic> m) {
     final color = _hex(m['color']?.toString(), _rose);
-    final image = (m['image'] ?? '').toString();
+    // مسارٌ نسبيّ (/personas/…) يُحلّ على عنوان الخادم — لا بروكسي في التطبيق
+    final image = ApiClient.instance.upload((m['image'] ?? '').toString());
     final isDone = m['done'] == true;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
