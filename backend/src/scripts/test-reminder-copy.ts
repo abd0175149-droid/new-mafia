@@ -3,7 +3,7 @@
  *    npx tsx src/scripts/test-reminder-copy.ts
  * النصوص بالعامّيّة كما اعتمدها المالك في المحاكي، بأرقامٍ تُحسب لا تُكتب.
  */
-import { reminderCopy, consoleStatus, cashierProof, reminderLine, stripText } from '../services/venue-alerts-copy.js';
+import { reminderCopy, consoleStatus, cashierProof, reminderLine, stripText, flashCopy, nightEnd } from '../services/venue-alerts-copy.js';
 
 let pass = 0, fail = 0;
 function ok(name: string, cond: boolean, extra = '') {
@@ -50,6 +50,22 @@ ok('الكاشير: قرأه', cashierProof({ ...sent, shownAt: at('22:08'), ack
 ok('سطر الفاتورة بساعة الظهور', reminderLine(at('22:08')) === 'وصلك تذكير بحدّ الطلب الساعة 22:08');
 ok('الشريط: عليه باقٍ', stripText(2, 0.5, 1.5) === 'حدّ الطلب الليلة 2 · طلبت 0.50');
 ok('الشريط: غطّاه', stripText(2, 2.5, 0) === 'غطّيت حدّ الطلب الليلة');
+
+// ٧ · العرض السريع (المرحلة ٣) — نصوص المحاكي
+let fc = flashCopy({ venue: 'The Hub', itemName: 'كراميل فرابيه', basePrice: 3.25, offerPrice: 2, endsAt: at('23:00'), covers: false });
+ok('العرض: العنوان الصغير', fc.label === 'عرض هسّا بـ The Hub', fc.label);
+ok('العرض: الاسم والسعران', fc.name === 'كراميل فرابيه' && fc.was === '3.25' && fc.now === '2.00', JSON.stringify(fc));
+ok('العرض: السطر بالساعة', fc.line === 'الليلة بس، لحدّ الساعة 23:00 · وحدة لكل لاعب', fc.line);
+ok('العرض: الزرّان', fc.go === 'اطلبها بـ2.00' && fc.no === 'مش هسّا', fc.go + ' / ' + fc.no);
+ok('العرض: بلا «بتغطّي» لمن لا حدّ عليه', fc.covers === null);
+fc = flashCopy({ venue: 'The Hub', itemName: 'كراميل فرابيه', basePrice: 3.25, offerPrice: 2, endsAt: at('23:00'), covers: true });
+ok('العرض: «وبتغطّي حدّ الطلب كامل»', fc.covers === 'وبتغطّي حدّ الطلب كامل', String(fc.covers));
+const rt = reminderCopy({ venue: 'The Hub', minimum: 2, ordered: 0, remaining: 2, sentAt: at('22:06'), liveAtSend: true, tie: { itemName: 'كراميل فرابيه', offerPrice: 2 } });
+ok('التذكير مع عرضٍ يغطّي: سطر الربط', rt.tie === 'كراميل فرابيه هسّا بـ2.00، وبتغطّي حدّك كامل', String(rt.tie));
+ok('التذكير بلا عرض: بلا سطر ربط', reminderCopy({ venue: 'X', minimum: 2, ordered: 0, remaining: 2, sentAt: at('22:06'), liveAtSend: true }).tie === null);
+// «لنهاية الليلة» = الخامسة فجراً بتوقيت عمّان التالية
+ok('نهاية الليلة من 21:30 ⟵ 05:00 الغد', nightEnd(at('21:30')).toISOString() === new Date('2026-12-12T05:00:00+03:00').toISOString(), nightEnd(at('21:30')).toISOString());
+ok('نهاية الليلة من 01:10 ⟵ 05:00 اليوم نفسه', nightEnd(new Date('2026-12-12T01:10:00+03:00')).toISOString() === new Date('2026-12-12T05:00:00+03:00').toISOString());
 
 console.log(`\n${pass} ✅ · ${fail} ❌`);
 process.exit(fail ? 1 : 0);

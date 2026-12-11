@@ -20,12 +20,17 @@ function titleOf(minimum: number): string {
   return `الـ${minNum(m)} دينار محسوبين… خلّيهم بإشي بتحبّه`;
 }
 
-export interface ReminderCopy { title: string; body: string; rule: string; back: string | null; help: string; go: string; ok: string }
+export interface ReminderCopy { title: string; body: string; rule: string; back: string | null; help: string; go: string; ok: string; tie: string | null }
 
-export function reminderCopy(p: { venue: string; minimum: number; ordered: number; remaining: number; sentAt: Date; liveAtSend: boolean }): ReminderCopy {
+export function reminderCopy(p: {
+  venue: string; minimum: number; ordered: number; remaining: number; sentAt: Date; liveAtSend: boolean;
+  /** 🏷️ عرضٌ شغّال سعره يغطّي الباقي — سطرٌ يربط التذكير به */
+  tie?: { itemName: string; offerPrice: number } | null;
+}): ReminderCopy {
   const some = p.ordered > 0.004;
   const y = f2(p.remaining);
   return {
+    tie: p.tie ? `${p.tie.itemName} هسّا بـ${f2(p.tie.offerPrice)}، وبتغطّي حدّك كامل` : null,
     title: titleOf(p.minimum),
     body: `بـ ${p.venue} في حدّ أدنى للطلب ${minNum(p.minimum)} دينار للشخص، ${some ? `وطلباتك لحدّ هسّا ${f2(p.ordered)}.` : 'وإنت لسّا ما طلبت إشي.'}`,
     rule: some
@@ -65,4 +70,32 @@ export function reminderLine(shownAt: Date): string {
 /** الشريط أعلى المنيو */
 export function stripText(minimum: number, ordered: number, remaining: number): string {
   return remaining > 0.004 ? `حدّ الطلب الليلة ${minNum(minimum)} · طلبت ${f2(ordered)}` : 'غطّيت حدّ الطلب الليلة';
+}
+
+// ══════════════════════════════════════════════════════
+// 🏷️ العرض السريع (المرحلة ٣) — نصوص المحاكي كما اعتمدها المالك
+// ══════════════════════════════════════════════════════
+export interface FlashCopy { label: string; name: string; was: string; now: string; line: string; covers: string | null; go: string; no: string }
+
+export function flashCopy(p: { venue: string; itemName: string; basePrice: number; offerPrice: number; endsAt: Date; covers: boolean }): FlashCopy {
+  const now = f2(p.offerPrice);
+  return {
+    label: `عرض هسّا بـ ${p.venue}`,
+    name: p.itemName,
+    was: f2(p.basePrice),
+    now,
+    line: `الليلة بس، لحدّ الساعة ${hm(p.endsAt)} · وحدة لكل لاعب`,
+    covers: p.covers ? 'وبتغطّي حدّ الطلب كامل' : null,
+    go: `اطلبها بـ${now}`,
+    no: 'مش هسّا',
+  };
+}
+
+/** «لنهاية الليلة»: الخامسة فجراً بتوقيت عمّان التالية (الأردن على +03:00 ثابتة) */
+export function nightEnd(from: Date): Date {
+  const AMMAN_MS = 3 * 60 * 60 * 1000;
+  const local = new Date(new Date(from).getTime() + AMMAN_MS);           // ساعة عمّان على حقول UTC
+  const five = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), 5, 0, 0);
+  const target = local.getTime() < five ? five : five + 24 * 60 * 60 * 1000;
+  return new Date(target - AMMAN_MS);
 }
