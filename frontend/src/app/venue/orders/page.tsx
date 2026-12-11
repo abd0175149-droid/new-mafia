@@ -58,6 +58,19 @@ interface MinRoom {
 }
 const MAX_REMINDERS = 2;
 
+// 🏷️ العرض السريع: صنفٌ واحد بسعرٍ أقلّ لمدّةٍ قصيرة، وحدة لكلّ لاعب
+interface FlashItem { id: number; name: string; price: number; clubShare: number }
+interface FlashActive {
+  id: number; menuItemId: number; itemName: string; basePrice: number; offerPrice: number;
+  startedAt: string; endsAt: string; ordered: number;
+}
+interface FlashBoard { enabled: boolean; active: FlashActive | null; items: FlashItem[] }
+const FLASH_DURATIONS: { minutes: number | null; label: string }[] = [
+  { minutes: 15, label: '15 د' }, { minutes: 30, label: '30 د' }, { minutes: 60, label: 'ساعة' }, { minutes: null, label: 'لنهاية الليلة' },
+];
+const hmAmman = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Amman' });
+const r2 = (x: number) => Math.round(x * 100) / 100;
+
 /** عتبة «متأخّر» في السكّة — ١٠ دقائق على عمر المرحلة (نفس عتبة heatPill.late).
  *  تذكير الخادم يبقى على ٥ دقائق (STALL_SEC): ذاك نداءٌ مبكر، وهذا ترتيبٌ للعين. */
 const LATE_SEC = 600;
@@ -225,6 +238,38 @@ export default function VenueOrdersPage() {
       .then(({ ok, data: d }) => { if (ok) setMinBoard({ enabled: !!d.enabled, rooms: d.rooms || [] }); })
       .catch(() => {});
   }, [locationId]);
+  // 🏷️ العرض السريع — اللوحة تُطلب دائماً؛ الخادم يقول إن كان مفعّلاً للمكان
+  const [flash, setFlash] = useState<FlashBoard>({ enabled: false, active: null, items: [] });
+  const loadFlash = useCallback(() => {
+    if (!locationId) return;
+    apiRef.current.get('/api/venue/flash')
+      .then(({ ok, data: d }) => { if (ok && d.success) setFlash({ enabled: !!d.enabled, active: d.active || null, items: d.items || [] }); })
+      .catch(() => {});
+  }, [locationId]);
+  // ⏱️ انتهى وقته ⟵ يختفي من الشاشة مع النبضة نفسها، لا بعد نصف دقيقة
+  useEffect(() => {
+    if (flash.active && Date.parse(flash.active.endsAt) <= now) loadFlash();
+  }, [now, flash.active, loadFlash]);
+  const launchFlash = async (body: { menuItemId: number; price: number; minutes: number | null }): Promise<boolean> => {
+    try {
+      const r = await api.send('/api/venue/flash', 'POST', body);
+      if (!r.ok) { show(r.data?.error || 'ما انطلق العرض', { tone: 'bad' }); return false; }
+      const n = Number(r.data?.reached || 0);
+      show(n > 0 ? `انطلق العرض — وصل ${n} في الغرفة` : 'انطلق العرض — ما في حدا بالغرفة هسّا، بيشوفوه بالمنيو');
+      return true;
+    } catch { show('ما انطلق العرض', { tone: 'bad' }); return false; }
+    finally { loadFlash(); }
+  };
+  const stopFlash = async (): Promise<boolean> => {
+    try {
+      const r = await api.send('/api/venue/flash/stop', 'POST');
+      if (!r.ok) { show(r.data?.error || 'تعذّر الإيقاف', { tone: 'bad' }); return false; }
+      show('وقف العرض — رجعت الأسعار كما هي');
+      return true;
+    } catch { show('تعذّر الإيقاف', { tone: 'bad' }); return false; }
+    finally { loadFlash(); }
+  };
+
   const sendMin = async (activityId: number, playerIds: number[]): Promise<boolean> => {
     try {
       const r = await api.send('/api/venue/min-reminders', 'POST', { activityId, playerIds });
@@ -239,8 +284,8 @@ export default function VenueOrdersPage() {
   };
 
   // مستمعو السوكيت يُسجَّلون مرّةً لكلّ مكان — والمحمِّلات تُقرأ من مرجعٍ حديث
-  const loadersRef = useRef({ load, loadSvc, loadRooms, loadMin });
-  loadersRef.current = { load, loadSvc, loadRooms, loadMin };
+  const loadersRef = useRef({ load, loadSvc, loadRooms, loadMin, loadFlash });
+  loadersRef.current = { load, loadSvc, loadRooms, loadMin, loadFlash };
 
   const resolveSvc = async (s: VSvc) => {
     setSvcList(prev => prev.filter(x => x.id !== s.id));   // تفاؤليّ — الشاشة لا تنتظر
@@ -253,7 +298,7 @@ export default function VenueOrdersPage() {
     } catch { show('تعذّر الإغلاق — أُعيد الطلب', { tone: 'bad' }); loadSvc(); }
   };
 
-  useEffect(() => { load(); loadSvc(); loadRooms(); loadMin(); }, [load, loadSvc, loadRooms, loadMin]);
+  useEffect(() => { load(); loadSvc(); loadRooms(); loadMin(); loadFlash(); }, [load, loadSvc, loadRooms, loadMin, loadFlash]);
 
   // ⏱️ زمن تحضير الليلة (2026-11-01): من وصول الطلب إلى «سُلّم» — أقلّ / متوسّط / أعلى. يُعاد مع كلّ تغيّرٍ في الطلبات
   const [prep, setPrep] = useState<{ count: number; minSec: number | null; maxSec: number | null; avgSec: number | null } | null>(null);
@@ -281,6 +326,7 @@ export default function VenueOrdersPage() {
       show(`طلب جديد من ${data.order.playerName}`);
       L().loadRooms();   // 👥 صاحب الطلب ينتقل فوراً من «لم يطلبوا» إلى «طلبوا»
       L().loadMin();
+      L().loadFlash();   // 🏷️ «طُلب بالعرض: N» يعدّ أمام النادل
       refreshBadges();
     };
     const onUpdated = (data: { orderId: number; status: string }) => {
@@ -288,7 +334,7 @@ export default function VenueOrdersPage() {
       setOrdersList(prev => prev.map(o => o.id === data.orderId
         ? { ...o, status: data.status, statusChangedAt: new Date().toISOString() } : o));
       // 👥 إلغاء طلبٍ وحيد يعيد صاحبه إلى «لم يطلبوا»
-      if (data.status === 'cancelled') { L().loadRooms(); L().loadMin(); }
+      if (data.status === 'cancelled') { L().loadRooms(); L().loadMin(); L().loadFlash(); }
       refreshBadges();
     };
     // ⏰ الخادم يذكّر بطلبٍ تجاوز ٥ دقائق في مرحلته
@@ -325,10 +371,13 @@ export default function VenueOrdersPage() {
     // 🔔 تذكيرٌ أُرسل / ظهر / قُرئ / أُلغي ⟵ الحالة تتحدّث أمام النادل
     const onMin = () => L().loadMin();
     s.on('fnb:min-reminder', onMin);
+    // 🏷️ عرضٌ انطلق / وقف / طُلب — من أيّ جهاز في المكان
+    const onFlash = () => L().loadFlash();
+    s.on('fnb:flash', onFlash);
 
     const refresh = () => {
       if (document.visibilityState !== 'visible') return;
-      const l = L(); l.load(); l.loadSvc(); l.loadRooms(); l.loadMin();
+      const l = L(); l.load(); l.loadSvc(); l.loadRooms(); l.loadMin(); l.loadFlash();
     };
     const iv = setInterval(refresh, 30000);
     document.addEventListener('visibilitychange', refresh);
@@ -343,6 +392,7 @@ export default function VenueOrdersPage() {
       s.off('fnb:service-stalled', onSvcStalled);
       s.off('fnb:push-blackout', onBlackout);
       s.off('fnb:min-reminder', onMin);
+      s.off('fnb:flash', onFlash);
       clearInterval(iv);
       document.removeEventListener('visibilitychange', refresh);
       setLive(false);
@@ -548,6 +598,11 @@ export default function VenueOrdersPage() {
     );
   };
 
+  // ── 🏷️ العرض السريع — لمن يدير الطلبات فقط، وحين يكون مفعّلاً للمكان ──
+  const flashSection = canManage && flash.enabled
+    ? <FlashBlock board={flash} now={now} onLaunch={launchFlash} onStop={stopFlash} />
+    : null;
+
   // ── 👥 في الغرفة — من جلس ولم يطلب بعد يُرى ويُذكَّر ──
   //    نفس سُلّم الجمرة: الجالس بلا طلبٍ «يسخن» بمرور الوقت كالتذكرة المتروكة
   const roomSections = rooms.map(room => {
@@ -700,6 +755,7 @@ export default function VenueOrdersPage() {
             {col('قيد التحضير', SHARE.venue, preparing)}
             <aside className="flex flex-col gap-4 sticky self-start" style={{ top: 128 }}>
               {serviceSection(true)}
+              {flashSection}
               <section aria-label="سُلّم مؤخّراً" className="rounded-[18px] p-3.5"
                 style={{ background: '#101412', border: '1px solid #1F2622' }}>
                 <h2 className="text-[15px] font-extrabold mb-2">
@@ -786,6 +842,7 @@ export default function VenueOrdersPage() {
         </section>
       ))}
 
+      {flashSection}
       {roomSections}
 
       {/* ── السجلّ — مطويّ بعيداً عن العين ── */}
@@ -822,6 +879,201 @@ export default function VenueOrdersPage() {
 // تذكرةٍ مع نبضة الساعة — فتُعاد حركة الدخول ويضيع التركيز من الزرّ.
 /** 🔔 «حدّ الطلب» داخل «في الغرفة»: النادل يختار من عليه تكملة ويرسل له التذكير على هاتفه.
  *  الحالة من الخادم كما هي («أُرسل 22:40 · التطبيق مغلق» …) — لا نخمّن هنا ما وصل. */
+function FlashBlock({ board, now, onLaunch, onStop }: {
+  board: FlashBoard; now: number;
+  onLaunch: (b: { menuItemId: number; price: number; minutes: number | null }) => Promise<boolean>;
+  onStop: () => Promise<boolean>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [itemId, setItemId] = useState<number | null>(null);
+  const [price, setPrice] = useState<number | null>(null);
+  const [custom, setCustom] = useState('');
+  const [minutes, setMinutes] = useState<number | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [askStop, setAskStop] = useState(false);
+  const box = { background: 'rgba(204,127,34,.07)', border: '1px solid rgba(204,127,34,.32)' };
+  const head = (
+    <h2 className="flex items-center gap-2 text-[13.5px] font-extrabold" style={{ color: TX.amber }}>
+      <Icon name="tag" size={16} stroke={2} />
+      عرض سريع
+    </h2>
+  );
+
+  // ── عرضٌ شغّال: السعران، والوقت، والعدّاد، والإيقاف ──
+  const a = board.active;
+  if (a) {
+    const leftMin = Math.max(0, Math.ceil((new Date(a.endsAt).getTime() - now) / 60000));
+    return (
+      <section aria-label="العرض السريع الشغّال" className="rounded-2xl p-3" style={box}>
+        {head}
+        <div className="mt-2 text-[16px] font-extrabold leading-snug">{a.itemName}</div>
+        <div className="flex items-baseline gap-2 mt-0.5">
+          <s className="vc-num text-[13.5px]" style={{ color: TX.dim }}>{a.basePrice.toFixed(2)}</s>
+          <span className="vc-num text-[20px] font-semibold" style={{ color: TX.amberHi }}>{a.offerPrice.toFixed(2)}</span>
+          <span className="text-[12px]" style={{ color: TX.dim }}>د.أ</span>
+        </div>
+        <div className="text-[12.5px] mt-1 leading-relaxed" style={{ color: TX.sub }}>
+          العرض شغّال لحدّ <span className="vc-num">{hmAmman(a.endsAt)}</span>
+          {leftMin <= 60 && <> (باقي <span className="vc-num">{leftMin}</span> د)</>}
+          <br />طُلب بالعرض: <b className="vc-num" style={{ color: EM.text }}>{a.ordered}</b>
+        </div>
+        {askStop ? (
+          <div className="vc-enter mt-2.5 p-2.5 rounded-xl" style={{ background: 'rgba(224,73,43,.08)', border: '1px solid rgba(224,73,43,.35)' }}>
+            <div className="text-[13.5px] font-extrabold">توقف العرض الآن؟</div>
+            <div className="text-[12.5px] mt-0.5" style={{ color: TX.sub }}>اللي طلبوا بالعرض بضل سعرهم؛ الجديد بالسعر العادي.</div>
+            <div className="flex gap-2 mt-2">
+              <Btn kind="danger" h={42} className="flex-1" disabled={busy}
+                onClick={async () => { setBusy(true); const ok = await onStop(); setBusy(false); if (ok) setAskStop(false); }}>
+                {busy ? 'جارٍ…' : 'نعم، أوقفه'}
+              </Btn>
+              <Btn kind="ghost" h={42} className="flex-1" disabled={busy} onClick={() => setAskStop(false)}>لا، خلّيه</Btn>
+            </div>
+          </div>
+        ) : (
+          <Btn kind="ghost" full h={44} className="mt-2.5" onClick={() => setAskStop(true)}>أوقف العرض الآن</Btn>
+        )}
+      </section>
+    );
+  }
+
+  // ── لا عرض: زرٌّ واحد مطويّ — الإعداد يُفتح عند الحاجة ──
+  if (!open) {
+    return (
+      <section aria-label="عرض سريع" className="rounded-2xl" style={box}>
+        <button type="button" onClick={() => setOpen(true)} aria-expanded={false}
+          className="vc-press w-full flex items-center gap-2.5 px-3.5 text-right" style={{ minHeight: 52, color: TX.amber }}>
+          <Icon name="tag" size={18} />
+          <span className="flex-1 min-w-0">
+            <span className="block text-[14px] font-extrabold">عرض سريع</span>
+            <span className="block text-[12.5px]" style={{ color: TX.sub }}>صنف بسعر أقلّ لكلّ من في الغرفة، لفترة قصيرة</span>
+          </span>
+          <Icon name="chevron" size={16} color={TX.dim} />
+        </button>
+      </section>
+    );
+  }
+
+  const q = query.trim();
+  const item = board.items.find(i => i.id === itemId) || null;
+  const matches = item ? [] : board.items.filter(i => !q || i.name.includes(q)).slice(0, 8);
+  const valid = (p: number) => !!item && p > 0 && p < item.price && p >= item.clubShare;
+  // نصّ السعر، 1.00، 1.50 — ما يصحّ منها فقط، بلا تكرار
+  const chips = item
+    ? [r2(item.price / 2), 1, 1.5].filter((p, i, arr) => valid(p) && arr.indexOf(p) === i)
+    : [];
+  const customNum = Number(custom.replace(',', '.'));
+  const chosen = custom.trim() ? (Number.isFinite(customNum) ? r2(customNum) : NaN) : price;
+  const priceOk = chosen != null && Number.isFinite(chosen) && valid(chosen);
+  const priceHint = item && custom.trim() && !priceOk
+    ? (chosen != null && Number.isFinite(chosen) && chosen < item.clubShare && chosen > 0
+      ? `أقلّ سعر ممكن ${item.clubShare.toFixed(2)} (حصّة النادي)`
+      : `لازم يكون أقلّ من ${item.price.toFixed(2)}`)
+    : '';
+  const ready = !!item && priceOk && minutes !== undefined && !busy;
+  const reset = () => { setItemId(null); setPrice(null); setCustom(''); setMinutes(undefined); setQuery(''); };
+  const go = async () => {
+    if (!ready || !item || chosen == null) return;
+    setBusy(true);
+    const ok = await onLaunch({ menuItemId: item.id, price: chosen, minutes: minutes ?? null });
+    setBusy(false);
+    if (ok) { reset(); setOpen(false); }
+  };
+  const chip = (on: boolean) => ({
+    background: on ? 'rgba(204,127,34,.18)' : EM.card,
+    border: `1px solid ${on ? '#CC7F22' : EM.line2}`,
+    color: on ? TX.amberHi : EM.text,
+  });
+  const step = (t: string) => <div className="text-[12.5px] font-bold mt-3 mb-1.5" style={{ color: TX.dim }}>{t}</div>;
+
+  return (
+    <section aria-label="إطلاق عرض سريع" className="rounded-2xl p-3" style={box}>
+      <div className="flex items-center gap-2">
+        <div className="flex-1">{head}</div>
+        <button type="button" onClick={() => { reset(); setOpen(false); }} aria-label="إغلاق العرض السريع"
+          className="vc-press w-10 h-10 rounded-[10px] flex items-center justify-center" style={{ color: TX.sub }}>
+          <Icon name="x" size={17} stroke={2} />
+        </button>
+      </div>
+
+      {step('الصنف')}
+      {item ? (
+        <button type="button" onClick={() => { setItemId(null); setPrice(null); setCustom(''); }}
+          className="vc-press w-full flex items-center gap-2 rounded-xl px-3 text-right" style={{ minHeight: 46, ...chip(true) }}>
+          <span className="flex-1 min-w-0 truncate text-[14px] font-extrabold">{item.name}</span>
+          <span className="vc-num text-[13px]" style={{ color: TX.sub }}>{item.price.toFixed(2)}</span>
+          <span className="text-[12px]" style={{ color: TX.dim }}>غيّر</span>
+        </button>
+      ) : (
+        <>
+          <label className="flex items-center gap-1.5 rounded-lg px-2.5" style={{ background: EM.card, border: `1px solid ${EM.line2}`, height: 40 }}>
+            <Icon name="search" size={15} color={TX.dim} />
+            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="ابحث عن صنف"
+              inputMode="search" aria-label="ابحث عن صنف للعرض"
+              className="flex-1 min-w-0 bg-transparent outline-none text-[14px]" style={{ color: EM.text }} />
+          </label>
+          <div className="flex flex-col gap-1 mt-1.5">
+            {matches.map(i => (
+              <button key={i.id} type="button" onClick={() => { setItemId(i.id); setPrice(null); setCustom(''); }}
+                className="vc-press flex items-center gap-2 rounded-lg px-2.5 text-right" style={{ minHeight: 40, background: EM.card }}>
+                <span className="flex-1 min-w-0 truncate text-[13.5px] font-bold">{i.name}</span>
+                <span className="vc-num text-[12.5px]" style={{ color: TX.sub }}>{i.price.toFixed(2)}</span>
+              </button>
+            ))}
+            {matches.length === 0 && <p className="text-[12.5px] py-1.5" style={{ color: TX.dim }}>ما في صنف بهالاسم</p>}
+          </div>
+        </>
+      )}
+
+      {item && (
+        <>
+          {step('سعر العرض')}
+          <div className="flex flex-wrap gap-1.5">
+            {chips.map(p => (
+              <button key={p} type="button" aria-pressed={!custom.trim() && price === p}
+                onClick={() => { setPrice(p); setCustom(''); }}
+                className="vc-press rounded-lg px-3 text-[14px] font-extrabold" style={{ height: 40, ...chip(!custom.trim() && price === p) }}>
+                <span className="vc-num">{p.toFixed(2)}</span>{p === r2(item.price / 2) ? ' (النصّ)' : ''}
+              </button>
+            ))}
+            <label className="flex items-center gap-1 rounded-lg px-2.5" style={{ height: 40, ...chip(!!custom.trim()) }}>
+              <input value={custom} onChange={e => setCustom(e.target.value)} placeholder="سعر ثاني"
+                inputMode="decimal" aria-label="سعر عرض مخصّص"
+                className="w-[78px] bg-transparent outline-none text-[14px] vc-num" style={{ color: EM.text }} />
+            </label>
+          </div>
+          {priceHint && <p className="text-[12px] mt-1" style={{ color: TX.bad }}>{priceHint}</p>}
+          {chips.length === 0 && !custom.trim() && (
+            <p className="text-[12px] mt-1" style={{ color: TX.dim }}>
+              اكتب سعراً بين {item.clubShare.toFixed(2)} و{item.price.toFixed(2)}
+            </p>
+          )}
+
+          {step('المدّة')}
+          <div className="flex flex-wrap gap-1.5">
+            {FLASH_DURATIONS.map(d => (
+              <button key={d.label} type="button" aria-pressed={minutes === d.minutes}
+                onClick={() => setMinutes(d.minutes)}
+                className="vc-press rounded-lg px-3 text-[13.5px] font-extrabold" style={{ height: 40, ...chip(minutes === d.minutes) }}>
+                {d.label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      <Btn kind="primary" full h={48} className="mt-3" disabled={!ready} onClick={go}
+        style={{ opacity: ready ? 1 : 0.5 }}>
+        <Icon name="tag" size={17} />
+        {busy ? 'يُطلق…' : 'أطلق العرض لكلّ من في الغرفة'}
+      </Btn>
+      <p className="text-[12px] mt-1.5 leading-relaxed" style={{ color: TX.dim }}>
+        وحدة لكلّ لاعب. بتوصل اللي بالغرفة بلحظة هدوء، وبتظهر بالمنيو لكلّ من يفتحه.
+      </p>
+    </section>
+  );
+}
+
 function MinReminderBlock({ room, onSend }: { room: MinRoom; onSend: (ids: number[]) => Promise<boolean> }) {
   const [pick, setPick] = useState<number[]>([]);
   const [query, setQuery] = useState('');

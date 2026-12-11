@@ -26,8 +26,10 @@ interface SwitchDef {
   /** يُعاد الجلب كلّ هذه المدّة (فواتير واتساب كانت تُحدَّث كلّ دقيقة) */
   pollMs?: number;
   hint: (s: any) => ReactNode;
-  extra?: (s: any) => ReactNode;
+  extra?: (s: any, ctl: SwitchCtl) => ReactNode;
 }
+/** ما يحتاجه سطرٌ إضافيّ ليبدّل جزءاً من المفتاح (أماكن بعينها) بنفس مسار PUT */
+interface SwitchCtl { put: (body: object) => Promise<void>; isAdmin: boolean; busy: boolean }
 
 function SwitchRow({ def, isAdmin, onState }: { def: SwitchDef; isAdmin: boolean; onState: (key: string, st: 'ok' | 'hidden') => void }) {
   const [s, setS] = useState<any>(null);
@@ -51,12 +53,12 @@ function SwitchRow({ def, isAdmin, onState }: { def: SwitchDef; isAdmin: boolean
     return () => clearInterval(iv);
   }, [load, def.pollMs]);
 
-  const toggle = async () => {
+  const put = async (body: object) => {
     if (!s || busy || !isAdmin) return;
     setBusy(true); setErr('');
     try {
       const r = await fetch(`${API_URL}${def.putPath}`, {
-        method: 'PUT', headers: { ...auth(), 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: !s.enabled }),
+        method: 'PUT', headers: { ...auth(), 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) setErr(d.error || (r.status === 403 ? 'التبديل للأدمن فقط' : 'تعذّر التبديل'));
@@ -64,6 +66,7 @@ function SwitchRow({ def, isAdmin, onState }: { def: SwitchDef; isAdmin: boolean
     } catch { setErr('خطأ في الاتصال'); }
     setBusy(false);
   };
+  const toggle = () => put({ enabled: !s?.enabled });
 
   if (hidden) return null;
   if (!s) return <Setting title={def.title} hint={<Skel h={14} w="70%" />} />;
@@ -73,7 +76,7 @@ function SwitchRow({ def, isAdmin, onState }: { def: SwitchDef; isAdmin: boolean
       title={def.title}
       hint={<>
         {def.hint(s)}
-        {def.extra?.(s)}
+        {def.extra?.(s, { put, isAdmin, busy })}
         {err && <span className="dash-sw-err" role="alert">{err}</span>}
       </>}
     >
@@ -113,6 +116,31 @@ function WaGateNeeds({ s }: { s: any }) {
   );
 }
 
+/** تنبيهات المكان: التشغيل لأماكن بعينها قبل الكلّ — كلّ مكانٍ زرّ */
+function VenueChips({ s, ctl }: { s: any; ctl: SwitchCtl }) {
+  const venues: { id: number; name: string }[] = Array.isArray(s.venues) ? s.venues : [];
+  const on: number[] = Array.isArray(s.locations) ? s.locations.map(Number) : [];
+  if (venues.length === 0) return null;
+  if (s.enabled) return <span className="dash-sw-more">يعمل في كلّ الأماكن — أطفئه لتختار أماكن بعينها.</span>;
+  const flip = (id: number) => ctl.put({ locations: on.includes(id) ? on.filter(x => x !== id) : [...on, id] });
+  return <>
+    <span className="dash-sw-more">أو شغّله في أماكن بعينها:</span>
+    <span className="wa-chips" style={{ flexWrap: 'wrap', marginTop: 6 }} role="group" aria-label="الأماكن">
+      {venues.map(v => (
+        <button key={v.id} type="button" className="wa-chip" aria-pressed={on.includes(v.id)}
+          disabled={!ctl.isAdmin || ctl.busy} onClick={() => flip(v.id)}>
+          {v.name}
+        </button>
+      ))}
+    </span>
+  </>;
+}
+const venuesOnLine = (s: any): string => {
+  const on: number[] = Array.isArray(s.locations) ? s.locations.map(Number) : [];
+  const names = (Array.isArray(s.venues) ? s.venues : []).filter((v: any) => on.includes(Number(v.id))).map((v: any) => v.name);
+  return names.length ? `يعمل في: ${names.join('، ')}` : '';
+};
+
 const SWITCHES: SwitchDef[] = [
   {
     key: 'invoice-wa', getPath: '/api/admin/invoice-wa', putPath: '/api/admin/invoice-wa', pollMs: 60_000,
@@ -143,9 +171,21 @@ const SWITCHES: SwitchDef[] = [
     hint: s => <>
       {s.enabled
         ? 'يعمل في كلّ الأماكن — النادل يرسل التذكير من «في الغرفة»، ويظهر على هاتف اللاعب بين الأدوار'
-        : 'مطفأ في الأماكن الحقيقيّة — يُشغَّل بعد وصول التحديث لهواتف اللاعبين'}
+        : (venuesOnLine(s) || 'مطفأ في الأماكن الحقيقيّة — يُشغَّل بعد وصول التحديث لهواتف اللاعبين')}
       <span className="dash-sw-more">موقع الاختبار يعمل دائماً.{s.by ? ` · آخر تبديل: ${s.by}` : ''}</span>
     </>,
+    extra: (s, ctl) => <VenueChips s={s} ctl={ctl} />,
+  },
+  {
+    key: 'flash-sale', getPath: '/api/venue-alerts/flash/admin', putPath: '/api/venue-alerts/flash',
+    title: 'العرض السريع',
+    hint: s => <>
+      {s.enabled
+        ? 'يعمل في كلّ الأماكن — مدير الطلبات يطلق صنفاً بسعر أقلّ لكلّ من في الغرفة، وحدة لكلّ لاعب'
+        : (venuesOnLine(s) || 'مطفأ في الأماكن الحقيقيّة — يُشغَّل بعد وصول التحديث لهواتف اللاعبين')}
+      <span className="dash-sw-more">موقع الاختبار يعمل دائماً.{s.by ? ` · آخر تبديل: ${s.by}` : ''}</span>
+    </>,
+    extra: (s, ctl) => <VenueChips s={s} ctl={ctl} />,
   },
   {
     key: 'wa-gate', getPath: '/api/admin/wa-gate', putPath: '/api/admin/wa-gate',
