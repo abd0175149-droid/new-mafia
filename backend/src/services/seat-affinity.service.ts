@@ -214,7 +214,7 @@ export async function buildAffinityPairs(params: {
 // ══════════════════════════════════════════════════════
 
 export interface PairRule {
-  kind: 'block' | 'separate' | 'affinity';
+  kind: 'block' | 'separate' | 'affinity' | 'together';
   personA: string;
   personB: string;
   nameA?: string;
@@ -267,7 +267,7 @@ export async function loadPairRules(params: {
 
 /** يسجّل قاعدة زوج (upsert على النطاق نفسه) */
 export async function upsertPairRule(rule: {
-  kind: 'block' | 'separate' | 'affinity';
+  kind: 'block' | 'separate' | 'affinity' | 'together';
   personA: string;
   personB: string;
   nameA?: string;
@@ -307,6 +307,7 @@ export async function upsertPairRule(rule: {
 export function mergeRulesIntoAffinity(map: Map<string, number>, rules: PairRule[]): Map<string, number> {
   for (const r of rules) {
     if (r.kind === 'block') continue; // الصارمة تذهب إلى NO_ADJACENT_PAIRS لا هنا
+    if (r.kind === 'together') continue; // «لا يُفصلان» يقرؤه فهرس الأصحاب، وليس وزن تباعد
     const k = pairKey(r.personA, r.personB);
     map.set(k, Math.max(map.get(k) ?? 0, r.weight)); // المسجَّل يفوز صعوداً
   }

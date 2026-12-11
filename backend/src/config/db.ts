@@ -171,6 +171,25 @@ async function runAutoMigrations(pool: pg.Pool): Promise<void> {
       ON seat_pair_rules (scope, activity_id, room_id)
     `);
 
+    // ── 4.3 🤝 سجلّ تعيين المقاعد (2026-12-11): أيّ مسارٍ أجلس مَن، ومن لاصق من أصحابه ──
+    // ليلة ١٠/١٢ خُرق فيها تباعد مجموعة السبعة ولم نعرف المسار؛ هذا يجيب عن السؤال لاحقاً.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS seat_assignment_log (
+        id          SERIAL PRIMARY KEY,
+        at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        activity_id INTEGER,
+        session_id  INTEGER,
+        room_id     VARCHAR(50),
+        player_id   INTEGER,
+        name        VARCHAR(255),
+        seat        INTEGER,
+        path        VARCHAR(20),
+        touching    INTEGER NOT NULL DEFAULT 0,
+        violations  JSONB
+      )
+    `);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_seat_assignment_log_session ON seat_assignment_log (session_id, at)`);
+
     // ── 4.5 🪑 عمود إعدادات التخطيط المستطيل (3D) في قوالب المقاعد ──
     try {
       const tblExists = await client.query(`SELECT to_regclass('public.seat_templates') AS t`);
