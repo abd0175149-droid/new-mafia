@@ -1221,7 +1221,7 @@ const OrderPanel = forwardRef<OrderPanelHandle, Props>(function OrderPanel({
               <p className="flex-1 min-w-0 text-[14.5px] font-bold leading-snug" style={{ color: GOLD.fg }}>
                 عرض {offerLive.itemName} (حبّة وحدة)
               </p>
-              <b className="text-[15px] font-extrabold tabular-nums shrink-0" style={{ color: GOLD.fg }}>−{money(offerOff)}</b>
+              <b className="text-[15px] font-extrabold tabular-nums shrink-0" style={{ color: GOLD.fg }} dir="ltr">−{money(offerOff)}</b>
             </div>
           )}
           <input value={note} onChange={e => setNote(e.target.value)} maxLength={300} enterKeyHint="done" aria-label="ملاحظة للمكان"

@@ -1039,7 +1039,7 @@ function FlashBlock({ board, now, onLaunch, onStop }: {
             <label className="flex items-center gap-1 rounded-lg px-2.5" style={{ height: 40, ...chip(!!custom.trim()) }}>
               <input value={custom} onChange={e => setCustom(e.target.value)} placeholder="سعر ثاني"
                 inputMode="decimal" aria-label="سعر عرض مخصّص"
-                className="w-[78px] bg-transparent outline-none text-[14px] vc-num" style={{ color: EM.text }} />
+                className="w-[78px] bg-transparent outline-none text-[14px]" style={{ color: EM.text }} />
             </label>
           </div>
           {priceHint && <p className="text-[12px] mt-1" style={{ color: TX.bad }}>{priceHint}</p>}
