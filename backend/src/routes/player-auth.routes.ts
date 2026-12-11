@@ -511,10 +511,22 @@ router.get('/me', authenticatePlayer, async (req: Request, res: Response) => {
 router.post('/wa-number/start', authenticatePlayer, rateLimit({ windowMs: 15 * 60 * 1000, max: 20, keyPrefix: 'wa-number-start' }), async (req: Request, res: Response) => {
   try {
     const { startPhoneChange } = await import('../services/wa-number-gate.service.js');
-    const r = await startPhoneChange(req.playerAccount!.playerId, String(req.body?.phone || ''));
+    // inbound: التطبيق الجديد — الرمز يرسله اللاعب من واتسابه (العيلة ق٥)
+    const r = await startPhoneChange(req.playerAccount!.playerId, String(req.body?.phone || ''), { inbound: req.body?.inbound === true });
     return res.json({ success: true, ...r });
   } catch (e: any) {
     return res.status(e?.status || 500).json({ success: false, code: e?.code || 'ERROR', error: e?.message || 'تعذّر التحقّق' });
+  }
+});
+
+// التطبيق ينتظر وصول رمزه من واتساب (يُسأل كلّ ثلاث ثوانٍ تقريباً)
+router.get('/wa-number/status', authenticatePlayer, rateLimit({ windowMs: 15 * 60 * 1000, max: 400, keyPrefix: 'wa-number-status' }), async (req: Request, res: Response) => {
+  try {
+    const { inboundStatus } = await import('../services/wa-number-gate.service.js');
+    const r = await inboundStatus(req.playerAccount!.playerId, String(req.query?.phone || ''));
+    return res.json({ success: true, ...r });
+  } catch (e: any) {
+    return res.status(e?.status || 500).json({ success: false, code: e?.code || 'ERROR', error: e?.message || 'تعذّر' });
   }
 });
 

@@ -122,8 +122,30 @@ export async function checkNow(local: string, timeoutMs = 8000): Promise<boolean
 // ── تغيير الرقم: فحص ⟵ رمز ⟵ اعتماد ────────────────────
 export class GateError extends Error { constructor(public code: string, message: string, public status = 400) { super(message); } }
 
-/** الخطوة ١: الرقم الجديد صالح؟ غير مأخوذ؟ عليه واتساب؟ ⟵ رمزٌ واحد عبر واتساب */
-export async function startPhoneChange(playerId: number, raw: string): Promise<{ phone: string; codeSent: boolean; sameNumber?: boolean }> {
+// ── 👨‍👩‍👦 العيلة ق٥: الرمز يرسله اللاعب (لا رسالة باردة منّا) ─────
+// التطبيق الجديد يطلب inbound: يُعرض الرمز ورقمٌ من أرقامنا، ويفتح واتساب والرسالة جاهزة. حين تصل من الرقم
+// نفسه وفيها الرمز يُعتمد الرقم فوراً، والتطبيق يسأل /wa-number/status حتّى يرى «تمّ».
+// التطبيق القديم (بلا inbound) يبقى على الرمز الصادر كما كان.
+const IN_TTL_MS = 15 * 60_000;
+
+export interface InboundTarget { lineId: number; name: string; emoji: string; phone: string; intl: string }
+/** الرقم الذي يُرسل له الرمز: الأعمال الأوّل إن كان جاهزاً، وإلّا ميتا. null = لا أحد ⟵ الرمز الصادر */
+export async function inboundTarget(): Promise<InboundTarget | null> {
+  const L = await import('./wa-transport/lines.js');
+  const { isLineReady } = await import('./wa-transport/router.js');
+  const { intlOf } = await import('./wa-transport/family.js');
+  const web = L.resolveWebLine(null);
+  const cands = [web && isLineReady(web.id) ? web : null, L.cloudLine()].filter(Boolean) as any[];
+  for (const l of cands) {
+    const intl = intlOf(l.phone);
+    if (intl.length >= 11 && L.lineConfigured(l)) return { lineId: l.id, name: l.persona.name, emoji: l.persona.emoji, phone: '+' + intl, intl };
+  }
+  return null;
+}
+export const inboundText = (code: string) => `رمز تأكيد رقمي في نادي المافيا: ${code}`;
+
+/** الخطوة ١: الرقم الجديد صالح؟ غير مأخوذ؟ عليه واتساب؟ ⟵ رمزٌ واحد عبر واتساب (أو يرسله اللاعب: inbound) */
+export async function startPhoneChange(playerId: number, raw: string, opts: { inbound?: boolean } = {}): Promise<{ phone: string; codeSent: boolean; sameNumber?: boolean; inbound?: { code: string; to: string; name: string; emoji: string; text: string; link: string; expiresInSec: number } }> {
   const db = getDB(); if (!db) throw new GateError('DB', 'قاعدة البيانات غير متوفرة', 503);
   const c = canonicalPhone(raw);
   if (!c) throw new GateError('INVALID', 'اكتب رقم موبايل كاملاً — 10 خانات تبدأ بـ 07');
@@ -143,6 +165,16 @@ export async function startPhoneChange(playerId: number, raw: string): Promise<{
   const code = String(crypto.randomInt(100000, 1000000));
   const hash = crypto.createHash('sha256').update(`${playerId}:${c.local}:${code}`).digest('hex');
   await db.execute(sql`UPDATE phone_change_otps SET used_at = NOW() WHERE player_id = ${playerId} AND used_at IS NULL`);
+  const target = opts.inbound ? await inboundTarget() : null;
+  if (target) {
+    await db.execute(sql`INSERT INTO phone_change_otps (player_id, phone, code_hash, expires_at, mode)
+      VALUES (${playerId}, ${c.local}, ${hash}, ${new Date(Date.now() + IN_TTL_MS).toISOString()}::timestamptz, 'in')`);
+    const text = inboundText(code);
+    return {
+      phone: c.local, codeSent: false,
+      inbound: { code, to: target.phone, name: target.name, emoji: target.emoji, text, link: `https://wa.me/${target.intl}?text=${encodeURIComponent(text)}`, expiresInSec: IN_TTL_MS / 1000 },
+    };
+  }
   await db.execute(sql`INSERT INTO phone_change_otps (player_id, phone, code_hash, expires_at)
     VALUES (${playerId}, ${c.local}, ${hash}, ${new Date(Date.now() + OTP_TTL_MS).toISOString()}::timestamptz)`);
   const { sendMessage } = await import('./whatsapp-inbox.service.js');
@@ -165,8 +197,9 @@ export async function confirmPhoneChange(playerId: number, raw: string, code: st
   if (!me) throw new GateError('GONE', 'الحساب غير موجود', 404);
 
   if (me.phone !== c.local || code) {
+    // 🔒 رمز «يرسله اللاعب» (mode='in') يعرضه التطبيق نفسه — لا يُقبل هنا، وإلّا سقط إثبات ملكيّة الرقم
     const [otp] = rows(await db.execute(sql`SELECT id, code_hash, attempts, expires_at > NOW() AS live FROM phone_change_otps
-      WHERE player_id = ${playerId} AND phone = ${c.local} AND used_at IS NULL ORDER BY id DESC LIMIT 1`));
+      WHERE player_id = ${playerId} AND phone = ${c.local} AND used_at IS NULL AND mode = 'out' ORDER BY id DESC LIMIT 1`));
     if (!otp || !otp.live) throw new GateError('EXPIRED', 'انتهت صلاحيّة الرمز — اطلب رمزاً جديداً');
     if (Number(otp.attempts) >= OTP_MAX_ATTEMPTS) throw new GateError('LOCKED', 'محاولاتٌ كثيرة — اطلب رمزاً جديداً');
     const hash = crypto.createHash('sha256').update(`${playerId}:${c.local}:${String(code || '').trim()}`).digest('hex');
@@ -181,11 +214,17 @@ export async function confirmPhoneChange(playerId: number, raw: string, code: st
     if (!chk?.on_wa) throw new GateError('NOT_ON_WA', 'لم يثبت أنّ هذا الرقم على واتساب — أعد المحاولة');
   }
 
+  return applyPhoneChange(playerId, me.phone, c.local);
+}
+
+/** الاعتماد نفسه (الرمز الصادر والوارد): رقم الدخول، سجلّ التغيير، ربط المحادثة، الفحص */
+async function applyPhoneChange(playerId: number, old: string, local: string): Promise<{ phone: string }> {
+  const db = getDB(); if (!db) throw new GateError('DB', 'قاعدة البيانات غير متوفرة', 503);
+  const c = { local };
   const [taken] = await db.select({ id: players.id }).from(players)
     .where(and(eq(players.phone, c.local), ne(players.id, playerId), isNull(players.deletedAt))).limit(1);
   if (taken) throw new GateError('TAKEN', 'هذا الرقم مسجّل لحسابٍ آخر', 409);
 
-  const old = me.phone;
   if (old !== c.local) {
     await db.update(players).set({ phone: c.local } as any).where(eq(players.id, playerId));
     await db.execute(sql`INSERT INTO player_phone_changes (player_id, old_phone, new_phone, source) VALUES (${playerId}, ${old}, ${c.local}, 'wa_gate')`);
@@ -196,6 +235,49 @@ export async function confirmPhoneChange(playerId: number, raw: string, code: st
   const { recordCheck } = await import('./wa-transport/number-check.js');
   await recordCheck(c.local, true);
   return { phone: c.local };
+}
+
+/**
+ * وارد واتساب فيه ستّة أرقام: هل هو رمزٌ معلّق لهذا الرقم؟ null = لا رمز له (يمضي الوارد للبوت كالعادة).
+ * الرقم المرسِل هو الرقم المطلوب نفسه (هذا هو الإثبات)، والرمز يطابق بصمته.
+ */
+export async function verifyInboundCode(fromPhone: string, code: string): Promise<null | { ok: boolean; playerId?: number; message?: string }> {
+  const db = getDB(); if (!db) return null;
+  const c = canonicalPhone(fromPhone);
+  if (!c) return null;
+  const pend = rows(await db.execute(sql`SELECT id, player_id, code_hash, attempts FROM phone_change_otps
+    WHERE phone = ${c.local} AND mode = 'in' AND used_at IS NULL AND expires_at > NOW() AND attempts < ${OTP_MAX_ATTEMPTS}
+    ORDER BY id DESC LIMIT 5`).catch(() => null));
+  if (!pend.length) return null;
+  const hit = pend.find((o: any) => crypto.createHash('sha256').update(`${o.player_id}:${c.local}:${code}`).digest('hex') === o.code_hash);
+  if (!hit) {
+    await db.execute(sql`UPDATE phone_change_otps SET attempts = attempts + 1 WHERE id = ${pend[0].id}`);
+    return { ok: false, message: 'هذا الرمز لا يطابق المطلوب. انسخ الرسالة من التطبيق كما هي وأرسلها.' };
+  }
+  await db.execute(sql`UPDATE phone_change_otps SET used_at = NOW(), verified_at = NOW() WHERE id = ${hit.id}`);
+  const [me] = await db.select({ phone: players.phone }).from(players).where(eq(players.id, Number(hit.player_id))).limit(1);
+  try {
+    if (!me) throw new GateError('GONE', 'الحساب غير موجود', 404);
+    await applyPhoneChange(Number(hit.player_id), me.phone, c.local);
+    await db.execute(sql`UPDATE phone_change_otps SET outcome = 'ok' WHERE id = ${hit.id}`);
+    return { ok: true, playerId: Number(hit.player_id) };
+  } catch (e: any) {
+    await db.execute(sql`UPDATE phone_change_otps SET outcome = ${String(e?.code || 'ERROR').slice(0, 20)} WHERE id = ${hit.id}`);
+    return { ok: false, message: e?.code === 'TAKEN' ? 'هذا الرقم مسجّل لحسابٍ آخر. إن كان رقمك راجع موظّف الباب.' : 'تعذّر اعتماد الرقم الآن. جرّب من التطبيق بعد دقيقة.' };
+  }
+}
+
+/** التطبيق ينتظر: هل وصل الرمز من واتساب واعتُمد؟ */
+export async function inboundStatus(playerId: number, raw: string): Promise<{ state: 'waiting' | 'done' | 'expired' | 'failed'; phone: string | null; code?: string }> {
+  const db = getDB(); if (!db) throw new GateError('DB', 'قاعدة البيانات غير متوفرة', 503);
+  const c = canonicalPhone(raw);
+  if (!c) throw new GateError('INVALID', 'رقمٌ غير صالح');
+  const [o] = rows(await db.execute(sql`SELECT verified_at, outcome, expires_at > NOW() AS live, used_at FROM phone_change_otps
+    WHERE player_id = ${playerId} AND phone = ${c.local} AND mode = 'in' ORDER BY id DESC LIMIT 1`));
+  if (!o) return { state: 'expired', phone: c.local };
+  if (o.verified_at) return o.outcome === 'ok' ? { state: 'done', phone: c.local } : { state: 'failed', phone: c.local, code: String(o.outcome || 'ERROR') };
+  if (o.used_at || !o.live) return { state: 'expired', phone: c.local };
+  return { state: 'waiting', phone: c.local };
 }
 
 // ── الموظّف في القاعة (القرار ٤): يُحفظ بتنبيه ─────────

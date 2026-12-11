@@ -74,10 +74,12 @@ export interface TransportSettings {
    *  push           — حين لا رقم يصل اللاعب: إشعار التطبيق بدل الرسالة (للمقيّد بوقت والفواتير).
    *  cold           — البارد المحدود (ق١٠): من رقمٍ ناضج بلا حادثةٍ منذ cleanDays يوماً، base يوميّاً يزيد ١ أسبوعيّاً
    *                   حتّى max، ورسالةٌ واحدة للشخص كلّ perPersonDays يوماً، تأكيدٌ أو فاتورة فقط.
-   *  reward         — مكافأة «تعرّف على العيلة»: رقائق لمن راسل كلّ الأرقام (مرّة واحدة). */
+   *  reward         — مكافأة «تعرّف على العيلة»: رقائق لمن راسل كلّ الأرقام (مرّة واحدة).
+   *  announce       — حين ينضمّ فرد: الأساسيّ يكتب لكلّ لاعب بصوته ومعه رابط الفرد الجديد، وإشعارٌ في التطبيق. */
   family: {
     transition: 'auto' | 'on' | 'off'; transitionPct: number; transitionEndedAt: string | null;
     push: boolean;
+    announce: boolean;
     cold: { enabled: boolean; base: number; max: number; perPersonDays: number; cleanDays: number };
     reward: { enabled: boolean; chips: number };
   };
@@ -107,6 +109,7 @@ export const DEFAULT_TRANSPORT_SETTINGS: TransportSettings = {
   family: {
     transition: 'auto', transitionPct: 60, transitionEndedAt: null,
     push: true,
+    announce: true,
     cold: { enabled: true, base: 3, max: 8, perPersonDays: 30, cleanDays: 30 },
     reward: { enabled: true, chips: 50 },
   },

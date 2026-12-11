@@ -1394,6 +1394,11 @@ async function main() {
         id SERIAL PRIMARY KEY, player_id INTEGER NOT NULL, phone VARCHAR(20) NOT NULL, code_hash VARCHAR(64) NOT NULL,
         attempts INTEGER DEFAULT 0 NOT NULL, expires_at TIMESTAMPTZ NOT NULL, used_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL)`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_phone_otps_player ON phone_change_otps(player_id, created_at)`);
+      // 👨‍👩‍👦 العيلة ق٥: الرمز يرسله اللاعب من واتسابه (mode='in') — يُعتمد لحظة وصوله (verified_at · outcome)
+      await db.execute(sql`ALTER TABLE phone_change_otps ADD COLUMN IF NOT EXISTS mode VARCHAR(4) DEFAULT 'out' NOT NULL`);
+      await db.execute(sql`ALTER TABLE phone_change_otps ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ`);
+      await db.execute(sql`ALTER TABLE phone_change_otps ADD COLUMN IF NOT EXISTS outcome VARCHAR(20)`);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_phone_otps_in ON phone_change_otps(phone) WHERE mode = 'in' AND used_at IS NULL`);
       await db.execute(sql`CREATE TABLE IF NOT EXISTS player_phone_changes (
         id SERIAL PRIMARY KEY, player_id INTEGER NOT NULL, old_phone VARCHAR(30), new_phone VARCHAR(30) NOT NULL,
         source VARCHAR(20) NOT NULL, details JSONB DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL)`);

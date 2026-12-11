@@ -580,6 +580,13 @@ async function handleInboundMessage(db: any, msg: any, contacts: any[], channel:
       return;
     }
   }
+  // ── 👨‍👩‍👦 العيلة (ق٥) — حتميّ بلا نموذج: رمز تأكيد رقمٍ يرسله اللاعب (كلّ الأوضاع) · تحيّة بطاقة التعارف
+  //    ⟵ رسالة تعارف الفرد · من راسل الكلّ ⟵ هديّته. عولج ⟵ لا بوت ──
+  try {
+    const F = await import('./wa-transport/family.js');
+    if (await F.onFamilyInbound(updatedConv, String(body || ''), inLine, msgType)) return;
+  } catch (err: any) { console.warn('⚠️ family inbound:', err?.message); }
+
   // ── 👤 جهة اتّصال مُشارَكة (ق٢٦): تُحفظ في «أصحابي» ويُعرض «ضيفه لحجزي» ──
   if (msgType === 'contacts') {
     try { if (await handleSharedContact(db, updatedConv, msg)) return; }

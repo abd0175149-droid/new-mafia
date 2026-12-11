@@ -276,6 +276,12 @@ export function startStages(): void {
     try { await refreshStages(); } catch (e: any) { console.warn('⚠️ WA stages:', e?.message); }
     try { await swapDeadPrimaries(); } catch (e: any) { console.warn('⚠️ WA primary swap:', e?.message); }
     try { await checkTransition(); } catch (e: any) { console.warn('⚠️ WA transition:', e?.message); }
+    // 👨‍👩‍👦 ق٥: هاتف ميتا من ميتا (مرّة) · إعلان من انضمّ (مرّة لكلّ فرد)
+    try {
+      const F = await import('./family.js');
+      await F.ensureCloudPhone();
+      await F.runFamilyAnnounce();
+    } catch (e: any) { console.warn('⚠️ WA family announce:', e?.message); }
   };
   void run();
   timer = setInterval(() => { void run(); }, 10 * 60e3);

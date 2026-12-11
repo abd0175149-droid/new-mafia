@@ -224,6 +224,19 @@ router.get('/whatsapp-bot', authenticatePlayer, async (_req: Request, res: Respo
   }
 });
 
+// ══════════════════════════════════════════════════════
+// 👨‍👩‍👦 «تعرّف على العيلة» (ق٥): أفراد العيلة، من راسله اللاعب منهم، ورابط كلٍّ بتحيّته الجاهزة، والهديّة.
+//    enabled=false خارج وضع العيلة أو بفردٍ واحد — البطاقة لا تظهر.
+// ══════════════════════════════════════════════════════
+router.get('/wa-family', authenticatePlayer, async (req: Request, res: Response) => {
+  try {
+    const { playerFamily } = await import('../services/wa-transport/family.js');
+    res.json({ success: true, ...(await playerFamily(req.playerAccount!.playerId)) });
+  } catch (e: any) {
+    res.json({ success: true, enabled: false, members: [], done: 0, total: 0 });
+  }
+});
+
 router.get('/search', authenticatePlayer, async (req: Request, res: Response) => {
   const db = getDB();
   if (!db) return res.status(503).json({ error: 'DB unavailable' });

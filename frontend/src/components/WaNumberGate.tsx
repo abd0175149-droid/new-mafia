@@ -4,6 +4,8 @@
 // 📱 بوّابة رقم الواتساب (2026-10-30)
 // لاعبٌ رقمه بلا واتساب (أو غير صالح، أو مشترك مع حسابٍ آخر) لا يتجاوزها حتّى يربط رقماً عليه
 // واتساب: يكتب الرقم ⟵ الخادم يفحصه بصمت ⟵ رمز ٦ أرقام يصله على واتساب ⟵ يُعتمد رقماً للدخول.
+// 👨‍👩‍👦 العيلة ق٥: الرمز يرسله اللاعب هو (inbound) — زرٌّ يفتح واتساب والرسالة جاهزة، والصفحة تنتظر وصولها.
+//    لا رقمَ جاهزاً عند الخادم ⟵ يعود الرمز الصادر كما كان، ويبقى «أرسلوا لي الرمز» احتياطاً.
 // الخادم يقرّر متى تظهر (/me ⟵ waGate): المفتاح من الداشبورد، ولا تُقطع لعبةٌ جارية.
 // ══════════════════════════════════════════════════════
 
@@ -12,6 +14,11 @@ import { usePlayer } from '@/context/PlayerContext';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 type Gate = { required: true; reason: 'none' | 'invalid' | 'shared'; phone: string } | null;
+type Inbound = { code: string; to: string; name: string; emoji: string; text: string; link: string; expiresInSec: number };
+const FAIL: Record<string, string> = {
+  TAKEN: 'هذا الرقم مسجّل لحسابٍ آخر. إن كان رقمك راجع موظّف الباب.',
+  GONE: 'الحساب غير موجود.',
+};
 
 const REASON: Record<string, (p: string) => string> = {
   none: p => `الرقم المسجّل في حسابك ${p} ليس عليه واتساب.`,
@@ -22,7 +29,9 @@ const REASON: Record<string, (p: string) => string> = {
 export default function WaNumberGate() {
   const { player, setPlayer } = usePlayer();
   const [gate, setGate] = useState<Gate>(null);
-  const [step, setStep] = useState<'phone' | 'code' | 'done'>('phone');
+  const [step, setStep] = useState<'phone' | 'send' | 'code' | 'done'>('phone');
+  const [inb, setInb] = useState<Inbound | null>(null);
+  const [opened, setOpened] = useState(false);
   const [phone, setPhone] = useState('');
   const [sentTo, setSentTo] = useState('');
   const [code, setCode] = useState('');
@@ -62,15 +71,38 @@ export default function WaNumberGate() {
     setStep('done');
   };
 
-  const start = async () => {
+  // inbound=true: الرمز يرسله اللاعب. outbound (احتياط): نرسله نحن كما كان
+  const start = async (outbound = false) => {
     setError(''); setBusy(true);
     try {
-      const d = await call('start', { phone });
+      const d = await call('start', outbound ? { phone } : { phone, inbound: true });
       if (d.sameNumber) { await call('confirm', { phone: d.phone }); finish(d.phone); }
+      else if (d.inbound) { setSentTo(d.phone); setInb(d.inbound); setOpened(false); setStep('send'); }
       else { setSentTo(d.phone); setCode(''); setStep('code'); }
     } catch (e: any) { setError(e.message); }
     finally { setBusy(false); }
   };
+
+  // ⏳ بانتظار رسالته: يُسأل الخادم كلّ ثلاث ثوانٍ (وفور العودة من واتساب)
+  useEffect(() => {
+    if (step !== 'send' || !sentTo) return;
+    let stop = false;
+    const tick = async () => {
+      try {
+        const r = await fetch(`${API_URL}/api/player-auth/wa-number/status?phone=${encodeURIComponent(sentTo)}`, { headers: { Authorization: `Bearer ${token()}` } });
+        const d = await r.json().catch(() => ({}));
+        if (stop || !d?.success) return;
+        if (d.state === 'done') finish(d.phone || sentTo);
+        else if (d.state === 'expired') { setError('انتهت مهلة الرمز. اطلب رمزاً جديداً.'); setStep('phone'); }
+        else if (d.state === 'failed') { setError(FAIL[d.code] || 'تعذّر اعتماد الرقم. حاول مجدّداً.'); setStep('phone'); }
+      } catch { /* الشبكة: المحاولة التالية */ }
+    };
+    const t = setInterval(tick, 3000);
+    const onVis = () => { if (document.visibilityState === 'visible') tick(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { stop = true; clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, sentTo]);
 
   const confirm = async () => {
     setError(''); setBusy(true);
@@ -98,6 +130,30 @@ export default function WaNumberGate() {
             </p>
             <button onClick={() => setGate(null)} className="w-full py-3.5 rounded-xl font-black bg-emerald-500 text-black">متابعة</button>
           </>
+        ) : step === 'send' && inb ? (
+          <>
+            <h2 className="text-xl font-black text-center mb-2 text-white">أرسل الرمز من واتسابك</h2>
+            <p className="text-gray-400 text-sm leading-relaxed text-center mb-4">
+              من واتساب الرقم <b className="font-mono text-gray-200" dir="ltr">{sentTo}</b> أرسل هذه الرسالة إلى {inb.emoji} {inb.name}. الزرّ يفتحها جاهزة، وأنت تضغط إرسال.
+            </p>
+            <div className="rounded-2xl bg-black/50 border border-white/10 py-4 mb-4 text-center">
+              <div className="text-[12px] text-gray-500 mb-1">الرمز</div>
+              <div className="font-mono text-3xl font-black tracking-[0.35em] text-white" dir="ltr">{inb.code}</div>
+              <div className="text-[12px] text-gray-500 mt-1" dir="ltr">{inb.to}</div>
+            </div>
+            <a href={inb.link} target="_blank" rel="noopener noreferrer" onClick={() => setOpened(true)}
+              className="flex items-center justify-center gap-2 w-full py-3.5 rounded-xl font-black bg-emerald-500 text-black">
+              افتح واتساب وأرسل
+            </a>
+            <p className="text-sm text-center mt-3 min-h-[1.5rem]" aria-live="polite">
+              {opened ? <span className="text-amber-300">بانتظار رسالتك… حين تصلنا يتأكّد رقمك وحده.</span> : <span className="text-gray-500">صالح ١٥ دقيقة.</span>}
+            </p>
+            {error && <p role="alert" className="text-rose-400 text-sm mb-2 text-center">{error}</p>}
+            <button onClick={() => start(true)} disabled={busy} className="w-full py-3 mt-1 rounded-xl font-bold text-gray-300 border border-white/10 disabled:opacity-40">
+              {busy ? 'لحظة…' : 'ما زبط؟ أرسلوا لي الرمز'}
+            </button>
+            <button onClick={() => { setStep('phone'); setError(''); }} className="w-full py-2.5 mt-2 rounded-xl font-bold text-gray-500">رقمٌ آخر</button>
+          </>
         ) : step === 'code' ? (
           <>
             <h2 className="text-xl font-black text-center mb-2 text-white">أدخل رمز التأكيد</h2>
@@ -123,10 +179,10 @@ export default function WaNumberGate() {
             <input id="wa-gate-phone" value={phone} onChange={e => setPhone(e.target.value)} inputMode="tel" autoComplete="tel" placeholder="07XXXXXXXX" dir="ltr"
               className="w-full bg-black/50 border border-white/15 rounded-xl px-4 py-3 text-white text-right text-lg font-mono mb-3 focus:outline-none focus:border-emerald-500" />
             {error && <p role="alert" className="text-rose-400 text-sm mb-3">{error}</p>}
-            <button onClick={start} disabled={busy || phone.trim().length < 9} className="w-full py-3.5 rounded-xl font-black bg-emerald-500 text-black disabled:opacity-40">
+            <button onClick={() => start()} disabled={busy || phone.trim().length < 9} className="w-full py-3.5 rounded-xl font-black bg-emerald-500 text-black disabled:opacity-40">
               {busy ? 'نتحقّق من الرقم على واتساب…' : 'تحقّق واعتمد'}
             </button>
-            <p className="text-[12px] text-gray-500 mt-3 text-center">لا نرسل شيئاً للرقم لنفحصه — بعد الفحص يصلك رمزٌ واحد للتأكيد.</p>
+            <p className="text-[12px] text-gray-500 mt-3 text-center">لا نرسل شيئاً للرقم لنفحصه. بعد الفحص ترسل لنا رمزاً من واتسابك، فيتأكّد أنّه رقمك.</p>
           </>
         )}
       </div>

@@ -48,6 +48,7 @@ const REASON_LABEL: Record<string, string> = {
   drop_first_match: '🎉 أول مباراة',
   reward_top3: '🏅 مكافأة توب-3',
   reward_birthday: '🎂 هديّة ميلاد',
+  reward_wa_family: '👨‍👩‍👦 هديّة العيلة',
   rent_item: '🛒 استئجار عنصر',
   renew_item: '🔄 تجديد إيجار',
   refund: '↩️ استرجاع',

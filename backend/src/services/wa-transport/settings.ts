@@ -87,6 +87,7 @@ export function normalizeSettings(raw: any): TransportSettings {
       transitionPct: num(r.family?.transitionPct, d.family.transitionPct, 1, 100),
       transitionEndedAt: r.family?.transitionEndedAt && Number.isFinite(Date.parse(r.family.transitionEndedAt)) ? String(r.family.transitionEndedAt) : null,
       push: typeof r.family?.push === 'boolean' ? r.family.push : d.family.push,
+      announce: typeof r.family?.announce === 'boolean' ? r.family.announce : d.family.announce,
       cold: {
         enabled: typeof r.family?.cold?.enabled === 'boolean' ? r.family.cold.enabled : d.family.cold.enabled,
         base: num(r.family?.cold?.base, d.family.cold.base, 0, 50),

@@ -17,6 +17,7 @@ import { LoyaltyHomeBanner } from '@/components/LoyaltyStamps';
 import { GuideHomeBanner } from '@/components/guide/GuideEntries';
 import LaunchEntryCard from '@/components/LaunchEntryCard';
 import BingoEntryCard from '@/components/bingo/BingoEntryCard';
+import WaFamilyCard from '@/components/WaFamilyCard';
 
 // مجموعة الواتساب ليست حساب أعمال — رابط دعوة عاديّ لا يمسّه إجراء ميتا، فيبقى.
 // 🔴 المجموعةُ العامّة احتياطاً فقط: الخادمُ يقرّر أيَّ مجموعةٍ حسب مدينة
@@ -415,6 +416,8 @@ export default function HomePage() {
       <LaunchEntryCard />
       {/* 🎱 باب البنجو — حين تكون لعبة مفتوحة، ولمن فُتح له البنجو (المفتاح، أو حساب مرتبط بأدمن) */}
       <BingoEntryCard />
+      {/* 🌹 «تعرّف على العيلة» — في وضع العيلة وحده، وتختفي حين يسلّم على الكلّ ويأخذ هديّته */}
+      <WaFamilyCard />
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}

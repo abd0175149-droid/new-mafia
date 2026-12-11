@@ -21,6 +21,7 @@ import '../../core/storage/session_store.dart';
 import '../staff/admin_webview_screen.dart';
 import '../launch/launch_entry_card.dart';
 import '../bingo/bingo_entry_card.dart';
+import 'wa_family_card.dart';
 import '../games/games_widgets.dart' show BingoPill;
 import '../../models/fnb.dart';
 import '../../models/home.dart';
@@ -209,6 +210,8 @@ class _HomeScreenState extends State<HomeScreen> {
               const LaunchEntryCard(),
               // 🎱 باب البنجو — حين تُفتح أبواب ليلة بنجو حجزها اللاعب (يدخل بلا رمز)
               const BingoEntryCard(),
+              // 🌹 «تعرّف على العيلة» — في وضع العيلة وحده، وتختفي حين يسلّم على الكلّ ويأخذ هديّته
+              const WaFamilyCard(),
               GuideTarget(id: 'home-card', child: _ProfileCard(profile: _profile!)),
               const SizedBox(height: 16),
               _StatsGrid(stats: _profile!.stats),

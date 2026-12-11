@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../app/app_state.dart';
+import '../../app/router.dart' show navigateTo;
 import '../../core/api/api_client.dart';
 import '../../core/storage/session_store.dart';
 import '../../models/player.dart';
@@ -12,6 +15,8 @@ import '../profile/profile_palette.dart';
 // لاعبٌ رقمه بلا واتساب (أو غير صالح، أو مشترك مع حسابٍ آخر) لا يتجاوزها حتّى يربط رقماً
 // عليه واتساب: يكتب الرقم ⟵ الخادم يفحصه بصمت ⟵ رمز ٦ أرقام على واتساب ⟵ يُعتمد رقماً للدخول.
 // الخادم يقرّر متى تظهر (/me ⟵ waGate): مفتاح الداشبورد، ولا تُقطع لعبةٌ جارية.
+// 👨‍👩‍👦 العيلة ق٥: الرمز يرسله اللاعب (inbound) — زرٌّ يفتح واتساب والرسالة جاهزة، والبوّابة تسأل
+//    /wa-number/status كلّ ثلاث ثوانٍ وعند العودة للتطبيق. لا رقم جاهز ⟵ الرمز الصادر كما كان.
 //
 // 🔴 Overlay خاصّ: البوّابة فوق الـNavigator (MaterialApp.builder)، وحقل النصّ يحتاج Overlay
 //    لمقابض التحديد وشريط النسخ واللصق — بدونه يرمي عند الضغط المطوّل.
@@ -27,16 +32,63 @@ class WaNumberGate extends StatefulWidget {
   State<WaNumberGate> createState() => _WaNumberGateState();
 }
 
-class _WaNumberGateState extends State<WaNumberGate> {
+class _WaNumberGateState extends State<WaNumberGate> with WidgetsBindingObserver {
   final _phone = TextEditingController();
   final _code = TextEditingController();
-  String _step = 'phone';   // phone | code | done
+  String _step = 'phone';   // phone | send | code | done
   String _sentTo = '';
   bool _busy = false;
   String? _error;
+  Map<String, dynamic>? _inb;   // {code, to, name, emoji, text, link}
+  bool _opened = false;
+  Timer? _poll;
+
+  static const _fail = {
+    'TAKEN': 'هذا الرقم مسجّل لحسابٍ آخر. إن كان رقمك راجع موظّف الباب.',
+    'GONE': 'الحساب غير موجود.',
+  };
 
   @override
-  void dispose() { _phone.dispose(); _code.dispose(); super.dispose(); }
+  void initState() { super.initState(); WidgetsBinding.instance.addObserver(this); }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _poll?.cancel();
+    _phone.dispose(); _code.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _step == 'send') _tick();
+  }
+
+  void _waitForMessage() {
+    _poll?.cancel();
+    _poll = Timer.periodic(const Duration(seconds: 3), (_) => _tick());
+  }
+
+  Future<void> _tick() async {
+    if (_step != 'send' || _sentTo.isEmpty) return;
+    try {
+      final r = await ApiClient.instance.get('/api/player-auth/wa-number/status', query: {'phone': _sentTo});
+      if (!mounted || r is! Map || _step != 'send') return;
+      switch (r['state']) {
+        case 'done':
+          _poll?.cancel();
+          await _linked((r['phone'] ?? _sentTo).toString());
+        case 'expired':
+          _poll?.cancel();
+          setState(() { _step = 'phone'; _error = 'انتهت مهلة الرمز. اطلب رمزاً جديداً.'; });
+        case 'failed':
+          _poll?.cancel();
+          setState(() { _step = 'phone'; _error = _fail[r['code']] ?? 'تعذّر اعتماد الرقم. حاول مجدّداً.'; });
+      }
+    } catch (_) {
+      // الشبكة: المحاولة التالية
+    }
+  }
 
   String get _reason {
     final p = (widget.gate['phone'] ?? '').toString();
@@ -53,15 +105,23 @@ class _WaNumberGateState extends State<WaNumberGate> {
     if (mounted) setState(() { _step = 'done'; _sentTo = phone; _busy = false; });
   }
 
-  Future<void> _start() async {
+  // inbound: الرمز يرسله اللاعب. outbound (احتياط «أرسلوا لي الرمز»): نرسله نحن كما كان
+  Future<void> _start({bool outbound = false}) async {
     setState(() { _busy = true; _error = null; });
+    _poll?.cancel();
     try {
-      final r = await ApiClient.instance.post('/api/player-auth/wa-number/start', body: {'phone': _phone.text.trim()});
+      final r = await ApiClient.instance.post('/api/player-auth/wa-number/start',
+          body: outbound ? {'phone': _phone.text.trim()} : {'phone': _phone.text.trim(), 'inbound': true});
       final m = r is Map ? r : const {};
       final phone = (m['phone'] ?? '').toString();
       if (m['sameNumber'] == true) {
         await ApiClient.instance.post('/api/player-auth/wa-number/confirm', body: {'phone': phone});
         await _linked(phone);
+        return;
+      }
+      if (m['inbound'] is Map) {
+        if (mounted) setState(() { _sentTo = phone; _inb = Map<String, dynamic>.from(m['inbound']); _opened = false; _step = 'send'; _busy = false; });
+        _waitForMessage();
         return;
       }
       if (mounted) setState(() { _sentTo = phone; _code.clear(); _step = 'code'; _busy = false; });
@@ -130,6 +190,43 @@ class _WaNumberGateState extends State<WaNumberGate> {
         _button('متابعة', AppState.instance.markWaLinked),
       ];
     }
+    if (_step == 'send' && _inb != null) {
+      final inb = _inb!;
+      return [
+        Text('أرسل الرمز من واتسابك', style: ar(21, color: Colors.white, weight: FontWeight.w900)),
+        const SizedBox(height: 8),
+        Text('من واتساب الرقم $_sentTo أرسل هذه الرسالة إلى ${inb['emoji'] ?? ''} ${inb['name'] ?? ''}. الزرّ يفتحها جاهزة، وأنت تضغط إرسال.',
+            textAlign: TextAlign.center, style: ar(13.5, color: const Color(0xFFB3A895))),
+        const SizedBox(height: 16),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          decoration: BoxDecoration(color: Colors.white.withValues(alpha: .04), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white.withValues(alpha: .1))),
+          child: Column(children: [
+            Text('الرمز', style: ar(11.5, color: const Color(0xFF6B655C))),
+            const SizedBox(height: 4),
+            Text('${inb['code'] ?? ''}', textDirection: TextDirection.ltr, style: mono(30, color: Colors.white, weight: FontWeight.w900)),
+            const SizedBox(height: 4),
+            Text('${inb['to'] ?? ''}', textDirection: TextDirection.ltr, style: mono(12, color: const Color(0xFF6B655C))),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        _button('افتح واتساب وأرسل', () { setState(() => _opened = true); navigateTo((inb['link'] ?? '').toString()); }),
+        const SizedBox(height: 10),
+        Text(_opened ? 'بانتظار رسالتك… حين تصلنا يتأكّد رقمك وحده.' : 'صالح ١٥ دقيقة.',
+            textAlign: TextAlign.center, style: ar(13, color: _opened ? const Color(0xFFFCD34D) : const Color(0xFF6B655C))),
+        ..._errorLine(),
+        const SizedBox(height: 6),
+        TextButton(
+          onPressed: _busy ? null : () => _start(outbound: true),
+          child: Text(_busy ? 'لحظة…' : 'ما زبط؟ أرسلوا لي الرمز', style: ar(13.5, color: const Color(0xFFCFC8BC), weight: FontWeight.w700)),
+        ),
+        TextButton(
+          onPressed: _busy ? null : () { _poll?.cancel(); setState(() { _step = 'phone'; _error = null; }); },
+          child: Text('رقمٌ آخر', style: ar(13, color: const Color(0xFF9E978C), weight: FontWeight.w700)),
+        ),
+      ];
+    }
     if (_step == 'code') {
       return [
         Text('أدخل رمز التأكيد', style: ar(21, color: Colors.white, weight: FontWeight.w900)),
@@ -159,7 +256,7 @@ class _WaNumberGateState extends State<WaNumberGate> {
       const SizedBox(height: 14),
       _button(_busy ? null : 'تحقّق واعتمد', _busy || _phone.text.trim().length < 9 ? null : _start),
       const SizedBox(height: 10),
-      Text('لا نرسل شيئاً للرقم لنفحصه — بعد الفحص يصلك رمزٌ واحد للتأكيد.',
+      Text('لا نرسل شيئاً للرقم لنفحصه. بعد الفحص ترسل لنا رمزاً من واتسابك، فيتأكّد أنّه رقمك.',
           textAlign: TextAlign.center, style: ar(11.5, color: const Color(0xFF6B655C))),
     ];
   }
