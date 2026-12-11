@@ -112,6 +112,14 @@ export default function ChannelsSection({ apiFetch }: { apiFetch: Fetcher }) {
     if (m !== 'cloud_only' && !web.linked) {
       swalToast('اربط رقم الأعمال أوّلاً — لا يمكن الإرسال منه وهو غير مربوط', 'warning'); return;
     }
+    // 👨‍👩‍👦 العيلة لا تُشغَّل ورقمٌ مسجَّل لم يُربط — وإلّا أُعلنت عيلةٌ ناقصة للكلّ وصُرفت هديّتها مبكّراً
+    if (m === 'family') {
+      const b = await apiFetch('/api/whatsapp/lines/brief').catch(() => null);
+      const pending: string[] = Array.isArray(b?.pending) ? b.pending : [];
+      if (pending.length) {
+        swalToast(`اربط ${pending.join(' و')} أوّلاً من «الأرقام»، ثمّ شغّل وضع العيلة.`, 'warning'); return;
+      }
+    }
     if (!(await swalConfirm(`تبديل الوضع إلى «${MODE_INFO[m].title}»؟\n\n${MODE_INFO[m].desc}\n\nالتبديل فوريّ ويمكن الرجوع عنه بضغطة.`, { confirmText: 'بدّل الآن' }))) return;
     await save({ ...draft, mode: m });
   };

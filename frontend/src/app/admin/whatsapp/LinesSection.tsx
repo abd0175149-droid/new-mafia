@@ -97,6 +97,7 @@ function FamilyPanel({ d, apiFetch, reload }: { d: any; apiFetch: Fetcher; reloa
   return (
     <Card title="👨‍👩‍👦 العيلة" aside={f.on ? 'الوضع مفعّل' : 'الوضع غير مفعّل'}>
       {!f.on && <Banner tone="info" flat>العيلة تعمل حين يُختار وضع «العيلة» في القنوات. حتّى ذلك الحين تبقى الأرقام والشخصيّات جاهزة ولا يتغيّر شيء.</Banner>}
+      {!!f.pending?.length && <Banner tone="warn" flat>{f.pending.join(' و')} لم {f.pending.length > 1 ? 'تُربط' : 'يُربط'} بعد. بطاقة التعارف والإعلان والهديّة متوقّفة حتّى {f.pending.length > 1 ? 'تُربط' : 'يُربط'}، ووضع العيلة لا يُشغَّل قبل ذلك.</Banner>}
       <div className="wa-tiles" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8, marginBlock: 12 }}>
         <Tile k="دفء من حجز (٣٠ يوماً)" v={`${t.pct}%`} h={`${t.warm} من ${t.booked} · الهدف ${t.target}%`} tone={t.pct >= t.target ? 'ok' : undefined} />
         <Tile k="فترة الانتقال" v={t.active ? 'جارية' : 'منتهية'} h={t.endedAt ? `انتهت ${new Date(t.endedAt).toLocaleDateString('ar-JO')}` : 'رسائل الخدمة من الأساسيّ لمن لم يراسله'} />
@@ -136,7 +137,7 @@ function FamilyPanel({ d, apiFetch, reload }: { d: any; apiFetch: Fetcher; reloa
         <button type="button" className="wa-btn primary" disabled={!dirty || busy} onClick={save}>{busy ? <Loader2 className="spin" /> : <Save />}حفظ</button>
         {dirty && <button type="button" className="wa-btn ghost" onClick={() => setDraft(f.settings)}><Undo2 />تراجع</button>}
         <span style={{ flex: 1 }} />
-        <button type="button" className="wa-btn" disabled={busy || !f.on} onClick={announce}><Megaphone />أعلن الآن</button>
+        <button type="button" className="wa-btn" disabled={busy || !f.on || !!f.pending?.length} onClick={announce}><Megaphone />أعلن الآن</button>
       </div>
     </Card>
   );

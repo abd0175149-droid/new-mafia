@@ -787,6 +787,11 @@ export default function AdminNotificationsPage() {
                   color: result.success ? '#22c55e' : '#ef4444', fontSize: 13,
                 }}>
                   {result.success ? `✅ تم الإرسال بنجاح — ${result.sentCount || 0} مستلم` : `❌ ${result.error}`}
+                  {result.success && (
+                    <a href="/admin/whatsapp?tab=service&view=push" style={{ display: 'block', marginTop: 6, color: 'inherit', textDecoration: 'underline', fontWeight: 600 }}>
+                      تابع وصولها: كم وصل الهواتف، وكم فُتح، وكم قُرئ ←
+                    </a>
+                  )}
                 </div>
               )}
 

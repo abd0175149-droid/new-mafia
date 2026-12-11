@@ -88,6 +88,8 @@ async function familyView(db: any): Promise<any> {
     mode: s.mode, on: s.mode === 'family', settings: s.family, bulkOpen: s.guard.webBulk,
     transition: { active: transitionActive(), ...share, target: s.family.transitionPct, endedAt: s.family.transitionEndedAt },
     members: F.familyMembers().map(l => l.code),
+    // رقمٌ مسجَّل لم يُربط: البطاقة والإعلان والهديّة متوقّفة حتّى يُربط
+    pending: F.pendingMembers().map(l => l.persona.name),
     reward: { granted: Number(reward.n || 0), chips: Number(reward.chips || 0), completeConversations: Number(complete) },
     announce: await F.announceState(),
   };
@@ -95,8 +97,10 @@ async function familyView(db: any): Promise<any> {
 
 // ── المختصر للمركز والبثّ: هويّة كلّ رقم (اسم، رمز، لون) والوضع — بلا عدّادات ──
 router.get('/lines/brief', authenticate, async (_req: Request, res: Response) => {
+  const { pendingMembers } = await import('../services/wa-transport/family.js');
   res.json({
     success: true, mode: transportSettings().mode,
+    pending: pendingMembers().map(l => l.persona.name),
     lines: allLines().map(l => ({ id: l.id, code: l.code, kind: l.kind, enabled: l.enabled, retired: l.retired,
       name: l.persona.name, title: l.persona.title, emoji: l.persona.emoji, color: l.persona.color, image: l.persona.image || null })),
   });

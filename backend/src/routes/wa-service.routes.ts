@@ -164,8 +164,10 @@ router.get('/push-receipts', authenticate, adminOnly, async (req: Request, res: 
   const db = getDB();
   if (!db) return res.status(503).json({ success: false, message: 'DB unavailable' });
   try {
-    const { receiptStats } = await import('../services/push-receipts.service.js');
-    res.json({ success: true, ...(await receiptStats(db, Number(req.query.days) || 7)) });
+    const { receiptStats, batchStats } = await import('../services/push-receipts.service.js');
+    const days = Number(req.query.days) || 7;
+    // الإرسالات الجماعيّة (صفحة الإشعارات والتلقائيّ) — كلّ واحدة بأعدادها
+    res.json({ success: true, ...(await receiptStats(db, days)), batches: await batchStats(db, days) });
   } catch (e: any) {
     console.error('push-receipts:', e?.message);
     res.status(500).json({ success: false, message: 'تعذّر جلب متابعة الإشعارات' });

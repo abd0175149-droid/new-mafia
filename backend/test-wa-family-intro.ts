@@ -107,6 +107,47 @@ function ok(cond: boolean, name: string, extra = '') {
   ok(/'family_intro', \{ noWrap: true \}/.test(fam), 'رسالة التعارف بصوت الفرد بلا لفٍّ ثانٍ');
   ok(/!input\.meta\?\.noWrap/.test(inbox), 'noWrap يمنع اللفّ');
 
+  // ── درس 2026-12-11: الوضع شُغِّل قبل ربط لوتشيا ⟵ عيلةٌ من فردين: إعلانٌ لـ٦٠٢ لاعباً وهديّتان ──
+  console.log('— العيلة الناقصة: رقمٌ مسجَّل لم يُربط');
+  L.__setLinesForTest([
+    { id: DON, code: 'don', kind: 'web', phone: '962789842240', sessionId: 's-don', sort: 0, persona: L.PERSONA_DON },
+    { id: META, code: 'meta', kind: 'cloud', phone: '962781495972', sort: 100, persona: L.PERSONA_META },
+    { id: LUCIA, code: 'lucia', kind: 'web', phone: '', sessionId: 's-lucia', gatewayUrl: 'http://mafia-wa2:2785', apiKeyEnv: 'OPENWA2_API_KEY', sort: 1, persona: L.PERSONA_LUCIA },
+  ]);
+  __setTransportSettingsForTest({ mode: 'family' });
+  ok(F.pendingMembers().map(l => l.code).join(',') === 'lucia', 'لوتشيا مسجَّلة ومهيّأة بلا هاتف ⟵ معلّقة', F.pendingMembers().map(l => l.code).join(','));
+  ok(F.familyMembers().map(l => l.code).join(',') === 'don,meta', 'الأفراد الظاهرون: الدون وسالفو');
+  ok(F.familyReady() === false, 'الوضع مفعّل لكنّ العيلة ليست جاهزة');
+  const card = await F.playerFamily(7);
+  ok(card.enabled === false && card.members.length === 0, 'لا بطاقة للاعب والعيلة ناقصة');
+  ok(await F.grantFamilyReward(7) === false, 'لا هديّة على فردين والثالث لم يُربط');
+  L.__setLinesForTest([
+    { id: DON, code: 'don', kind: 'web', phone: '962789842240', sessionId: 's-don', sort: 0, persona: L.PERSONA_DON },
+    { id: META, code: 'meta', kind: 'cloud', phone: '962781495972', sort: 100, persona: L.PERSONA_META },
+    { id: LUCIA, code: 'lucia', kind: 'web', phone: '962790000001', sessionId: 's-lucia', gatewayUrl: 'http://mafia-wa2:2785', apiKeyEnv: 'OPENWA2_API_KEY', sort: 1, persona: L.PERSONA_LUCIA },
+  ]);
+  ok(F.pendingMembers().length === 0 && F.familyReady() === true, 'بعد الربط (هاتفها محفوظ) ⟵ العيلة جاهزة');
+  ok(F.familyMembers().map(l => l.code).join(',') === 'don,lucia,meta', 'والثلاثة أفراد');
+  L.__setLinesForTest([
+    { id: DON, code: 'don', kind: 'web', phone: '962789842240', sessionId: 's-don', sort: 0, persona: L.PERSONA_DON },
+    { id: LUCIA, code: 'lucia', kind: 'web', phone: '', sessionId: 's-lucia', gatewayUrl: 'http://mafia-wa2:2785', apiKeyEnv: 'MISSING_KEY', sort: 1, persona: L.PERSONA_LUCIA },
+  ]);
+  ok(F.pendingMembers().length === 0, 'رقمٌ غير مهيّأ (بلا مفتاح) لا يعلّق العيلة — ليس مسجَّلاً للعمل بعد');
+  __setTransportSettingsForTest({ mode: 'dual' });
+  ok(F.familyReady() === false, 'الوضع مزدوج ⟵ ليست جاهزة');
+  __setTransportSettingsForTest({ mode: 'family' });
+  const annStart = fam.indexOf('export async function runFamilyAnnounce');
+  const annGuard = fam.indexOf('if (pendingMembers().length) return null;', annStart);
+  ok(annStart > 0 && annGuard > annStart && annGuard < fam.indexOf('const members = familyMembers();', annStart), 'الإعلان (ولو يدويّاً) يتوقّف قبل أيّ شيء ورقمٌ معلّق');
+  ok(/if \(!familyReady\(\) \|\| members\.length < 2\) return \{ enabled: false/.test(fam), 'البطاقة بشرط الجاهزيّة');
+  ok(/if \(!familyReady\(\) \|\| !s\.reward\.enabled/.test(fam), 'الهديّة بشرط الجاهزيّة');
+  const linesR = fs.readFileSync('src/routes/wa-lines.routes.ts', 'utf8');
+  ok(/pending: F\.pendingMembers\(\)\.map\(l => l\.persona\.name\)/.test(linesR) && /pending: pendingMembers\(\)\.map\(l => l\.persona\.name\)/.test(linesR), 'الإدارة تعرف المعلّقين (اللوحة والمختصر)');
+  const chan = fs.readFileSync('../frontend/src/app/admin/whatsapp/ChannelsSection.tsx', 'utf8');
+  ok(/if \(m === 'family'\) \{[\s\S]{0,200}lines\/brief[\s\S]{0,300}if \(pending\.length\) \{[\s\S]{0,160}return;/.test(chan), 'القنوات ترفض تشغيل العيلة ورقمٌ لم يُربط');
+  const ls = fs.readFileSync('../frontend/src/app/admin/whatsapp/LinesSection.tsx', 'utf8');
+  ok(/disabled=\{busy \|\| !f\.on \|\| !!f\.pending\?\.length\}/.test(ls) && /f\.pending\.join\(' و'\)/.test(ls), '«أعلن الآن» معطّل، وتنبيهٌ باسم من لم يُربط');
+
   console.log(`\n${fail ? '❌' : '✅'} ${pass}/${pass + fail}`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

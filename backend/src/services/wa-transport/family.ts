@@ -28,6 +28,14 @@ export function familyMembers(): WaLine[] {
     .sort((a, b) => (a.kind === b.kind ? a.sort - b.sort : a.kind === 'web' ? -1 : 1));
 }
 
+/** رقمٌ مسجَّل ومفعَّل لم يُربط بعد (بلا هاتف): العيلة ناقصة. يُحفظ الهاتف عند أوّل ربط، فهذا قبل الربط الأوّل وحده.
+ *  درس 2026-12-11: تشغيل الوضع قبل ربط لوتشيا جعل «العيلة» الدون وسالفو وحدهما — إعلانٌ لـ٦٠٢ لاعباً وهديّتان. */
+export function pendingMembers(): WaLine[] {
+  return activeLines().filter(l => lineConfigured(l) && intlOf(l.phone).length < 11);
+}
+/** العيلة تعمل للاعب (بطاقة، هديّة، إعلان) حين يكون الوضع مفعّلاً وكلّ رقمٍ مسجَّل مربوطاً */
+export const familyReady = (): boolean => familyOn() && pendingMembers().length === 0;
+
 /** التحيّة الجاهزة في رابط الفرد — بلا إيموجي (wa.me يتلفها) */
 export const greetingFor = (p: Persona): string => `مرحبا ${p.name}`;
 export const memberLink = (l: WaLine): string => `https://wa.me/${intlOf(l.phone)}?text=${encodeURIComponent(greetingFor(l.persona))}`;
@@ -76,7 +84,7 @@ export async function playerDoneLines(playerId: number): Promise<Set<number>> {
 export async function playerFamily(playerId: number): Promise<any> {
   const members = familyMembers();
   const s = transportSettings().family;
-  if (!familyOn() || members.length < 2) return { enabled: false, members: [], done: 0, total: 0 };
+  if (!familyReady() || members.length < 2) return { enabled: false, members: [], done: 0, total: 0 };
   const done = await playerDoneLines(playerId);
   const granted = await rewardGranted(playerId);
   const list = members.map(l => ({
@@ -105,7 +113,7 @@ const grantedSeen = new Set<number>();   // من أخذها — لا استعل�
 /** يصرف الهديّة إن راسل الكلّ ولم يأخذها. true = صُرفت الآن */
 export async function grantFamilyReward(playerId: number): Promise<boolean> {
   const s = transportSettings().family;
-  if (!familyOn() || !s.reward.enabled || s.reward.chips <= 0 || grantedSeen.has(playerId)) return false;
+  if (!familyReady() || !s.reward.enabled || s.reward.chips <= 0 || grantedSeen.has(playerId)) return false;
   const members = familyMembers();
   if (members.length < 2) return false;
   const done = await playerDoneLines(playerId);
@@ -232,6 +240,8 @@ export async function runFamilyAnnounce(opts: { force?: boolean; by?: string } =
   const db = getDB(); if (!db) return null;
   const s = transportSettings();
   if (s.mode !== 'family' || (!s.family.announce && !opts.force)) return null;
+  // رقمٌ مسجَّل لم يُربط: لا إعلان ولو يدويّاً — إعلان عيلةٍ ناقصة يذهب للكلّ ولا يُسترجع
+  if (pendingMembers().length) return null;
   const members = familyMembers();
   if (members.length < 2) return null;
   const { isLineReady } = await import('./router.js');

@@ -10,6 +10,7 @@ import { getMessaging } from '../config/firebase.js';
 import { playerFcmTokens, staffFcmTokens, playerNotifications } from '../schemas/notification.schema.js';
 import { notifications, staff } from '../schemas/admin.schema.js';
 import { players } from '../schemas/player.schema.js';
+import type { BatchOpts } from './push-receipts.service.js';
 
 // ── Web Push لدعم Safari/iOS (lazy init) ──
 // المفاتيح من مصدر واحد ثابت (config/vapid.ts) لضمان تطابقها مع ما يشترك به العميل
@@ -338,8 +339,10 @@ export async function sendPushToPlayers(
   body: string,
   type: string,
   data: Record<string, any> = {},
-) {
+  opts: BatchOpts = {},
+): Promise<{ batchId: number | null; sent: number } | void> {
   const db = getDB();
+  playerIds = Array.from(new Set(playerIds.map(Number).filter(n => Number.isInteger(n) && n > 0)));
   if (!db || playerIds.length === 0) return;
   // ✂️ الصندوق: العنوانُ في حدود عموده والنصُّ كاملاً · الجهاز: مقصوصان (انظر PUSH_*_MAX)
   const fullBody = body;
@@ -389,12 +392,22 @@ export async function sendPushToPlayers(
   // ملاحظة: أُزيل بثّ io.emit('notification:new') العام (غير مُستهلَك في الواجهة + يسرّب
   // محتوى الإشعار لكل المتصلين). التحديث اللحظي يتم عبر SW (PUSH_RECEIVED) + onMessage + polling.
 
+  // 📣 متابعة الإرسال الجماعيّ: صفّ الإرسالة، ولكلّ لاعب رقم إشعاره وتوقيعه في حمولته وحده
+  const { ackFields, startBatch, recordSentMany, finishBatch } = await import('./push-receipts.service.js');
+  const nidOf = new Map<number, number>();
+  for (const r of insertedRows) if (r.playerId && !nidOf.has(r.playerId)) nidOf.set(r.playerId, r.id);
+  const dataFor = (pid: number | null) => ({ ...data, ...ackFields(pid ? nidOf.get(pid) : null) });
+  // إشعارٌ تلقائيٌّ للاعبٍ واحد (رسالة محادثة مثلاً) ليس «إرسالة»: إيصاله يُحفظ ويُحسب في نوعه، بلا صفّ إرسالة
+  const batchId = opts.source === 'admin' || playerIds.length > 1
+    ? await startBatch(db, { type, title, body, recipients: playerIds.length, ...opts })
+    : null;
+
   // جلب tokens مع معرّف اللاعب — لتتبّع النجاح الفعلي لكل لاعب
   const tokenRows = await db.select({ playerId: playerFcmTokens.playerId, token: playerFcmTokens.fcmToken })
     .from(playerFcmTokens)
     .where(and(inArray(playerFcmTokens.playerId, playerIds), eq(playerFcmTokens.isActive, true)));
 
-  if (tokenRows.length === 0) return;
+  if (tokenRows.length === 0) { await finishBatch(db, batchId, { withDevice: 0, sent: 0 }); return { batchId, sent: 0 }; }
 
   // فصل FCM عن WebPush مع الاحتفاظ بمعرّف اللاعب لكل توكن
   const fcmRows = tokenRows.filter(r => !r.token.startsWith('WEBPUSH::'));
@@ -407,13 +420,15 @@ export async function sendPushToPlayers(
     const messaging = getMessaging();
     if (messaging) {
       // 🔴 دفعاتٌ من ٥٠٠: نداءٌ واحدٌ بأكثر منها يُرمى فلا يصل أيُّ جهاز أندرويد/كروم
+      // رسالةٌ لكلّ جهاز (sendEach) بدل حمولةٍ واحدة للكلّ: كلّ لاعب يحمل رقم إشعاره، فيردّ «وصل» و«فُتح» عنه وحده
       let delivered = 0;
       for (let off = 0; off < fcmRows.length; off += FCM_BATCH) {
         const batch = fcmRows.slice(off, off + FCM_BATCH);
         try {
-          const response = await messaging.sendEachForMulticast(
-            buildFCMPayload(batch.map(r => r.token), pushTitle, pushBody, type, data)
-          );
+          const response = await messaging.sendEach(batch.map(r => {
+            const { tokens: _t, ...msg } = buildFCMPayload([], pushTitle, pushBody, type, dataFor(r.playerId));
+            return { ...msg, token: r.token };
+          }));
           delivered += response.successCount;
           response.responses.forEach((r, i) => {
             const row = batch[i];
@@ -434,7 +449,7 @@ export async function sendPushToPlayers(
   // WebPush (Safari/iOS)
   let wpSuccessCount = 0;
   for (const wp of webpushRows) {
-    const r = await sendWebPush(wp.token.slice(9), pushTitle, pushBody, type, data); // إزالة "WEBPUSH::"
+    const r = await sendWebPush(wp.token.slice(9), pushTitle, pushBody, type, dataFor(wp.playerId)); // إزالة "WEBPUSH::"
     if (r.ok) {
       wpSuccessCount++;
       if (wp.playerId) successfulPlayerIds.add(wp.playerId);
@@ -459,11 +474,20 @@ export async function sendPushToPlayers(
       console.log(`✅ Updated isPushSent=true for ${successfulRowIds.length} notification rows`);
     }
   }
+
+  // 📬 إيصال لكلّ لاعب قبله المزوّد، والإرسالة تُغلق بأعدادها
+  try {
+    const kind = typeof data?.kind === 'string' ? data.kind : '';
+    await recordSentMany(db, Array.from(successfulPlayerIds).filter(pid => nidOf.has(pid)).map(pid => ({ nid: nidOf.get(pid)!, playerId: pid })), type, kind, batchId);
+  } catch (e: any) { console.warn('⚠️ push receipts (batch):', e?.message); }
+  const withDevice = new Set(tokenRows.map(r => r.playerId).filter(Boolean)).size;
+  await finishBatch(db, batchId, { withDevice, sent: successfulPlayerIds.size });
+  return { batchId, sent: successfulPlayerIds.size };
 }
 
 // ── إرسال Push لكل اللاعبين ──────────────────────────
 // 🔴 كان يشمل المحذوفين والمجهَّلين — حسابٌ معطَّل لا يُرسَل إليه خبرُ فعاليّة.
-export async function sendPushToAllPlayers(title: string, body: string, type: string, data: Record<string, any> = {}) {
+export async function sendPushToAllPlayers(title: string, body: string, type: string, data: Record<string, any> = {}, opts: BatchOpts = {}) {
   const db = getDB();
   if (!db) return;
 
@@ -472,13 +496,13 @@ export async function sendPushToAllPlayers(title: string, body: string, type: st
   const ids = allPlayers.map(p => p.id);
   if (ids.length === 0) return;
 
-  await sendPushToPlayers(ids, title, body, type, data);
+  return sendPushToPlayers(ids, title, body, type, data, { target: 'كلّ اللاعبين', ...opts });
 }
 
 // ── 🏙️ إرسال Push للاعبي مدينة ──────────────────────
 // المستهدفون = مدينتُهم الأساسيّة هي هذه المدينة ∪ لهم صفُّ إحصاءاتٍ فيها هذا الموسم ∪ حجزوا فعاليّةً في أماكنها.
 // (قرار ٤ — فعاليّةٌ جديدة تصل من يعنيه أمرُها؛ إطلاقُ مدينةٍ جديدة يستعمل «الكلّ» صراحةً.)
-export async function sendPushToCityPlayers(cityId: number, title: string, body: string, type: string, data: Record<string, any> = {}) {
+export async function sendPushToCityPlayers(cityId: number, title: string, body: string, type: string, data: Record<string, any> = {}, opts: BatchOpts = {}) {
   const db = getDB();
   if (!db || !cityId) return;
   const res: any = await db.execute(sql`
@@ -494,7 +518,9 @@ export async function sendPushToCityPlayers(cityId: number, title: string, body:
   const ids = (res?.rows ?? res ?? []).map((r: any) => Number(r.id)).filter((n: number) => n > 0);
   console.log(`🏙️ City push → city #${cityId}: ${ids.length} recipients`);
   if (ids.length === 0) return;
-  await sendPushToPlayers(ids, title, body, type, { ...data, cityId: String(cityId) });
+  let cityName = '';
+  try { cityName = String(((await db.execute(sql`SELECT name FROM cities WHERE id = ${cityId}`)) as any)?.rows?.[0]?.name || ''); } catch { /* الاسم للعرض فقط */ }
+  return sendPushToPlayers(ids, title, body, type, { ...data, cityId: String(cityId) }, { target: cityName ? `مدينة ${cityName}` : `مدينة #${cityId}`, ...opts });
 }
 
 // ══════════════════════════════════════════════════════

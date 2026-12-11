@@ -31,7 +31,7 @@ const H = 3600e3;
   ok(p1.name === 'ريتا', 'يُقصّ الفراغ');
   ok(p1.title.length === 40, 'حدّ اللقب ٤٠', String(p1.title.length));
   ok(p1.color === base.color, 'لونٌ غير سداسيّ ⟵ يبقى القديم');
-  ok(!p1.image, 'رابط صورة غير آمن ⟵ يُرفض');
+  ok(p1.image === (base.image || '') && !/javascript:/i.test(String(p1.image)), 'رابط صورة غير آمن ⟵ يُرفض وتبقى الصورة السابقة', String(p1.image));
   ok(p1.formality === 3 && p1.length === base.length && p1.emojiLevel === 0, 'الأرقام تُحصر في مداها (والصفر الباطل يُبقي القديم)');
   ok(p1.fem === false, 'المؤنّث يُطفأ صراحةً');
   ok(p1.voice === base.voice, 'نوعٌ خاطئ ⟵ يبقى القديم');

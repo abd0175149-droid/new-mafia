@@ -72,12 +72,14 @@ router.post('/send-custom', authenticate, adminOnly, async (req: Request, res: R
 
   const audience = targetAudience || 'players';
   let sentCount = 0;
+  // 📣 متابعة الإرسالة (واتساب ← رسائل الخدمات ← إشعارات التطبيق): مصدرها، ولمن، ومن أرسلها
+  const by = String((req.user as any)?.displayName || (req.user as any)?.username || '');
 
   try {
     // ── إرسال للاعبين ──
     if (audience === 'players' || audience === 'both') {
       if (target === 'all') {
-        await sendPushToAllPlayers(title, body, 'custom', data || {});
+        await sendPushToAllPlayers(title, body, 'custom', data || {}, { source: 'admin', by });
         const [count] = await db.select({ c: sql<number>`COUNT(*)::int` }).from(players);
         sentCount += count?.c || 0;
       } else if (target === 'booked' && activityId) {
@@ -85,18 +87,20 @@ router.post('/send-custom', authenticate, adminOnly, async (req: Request, res: R
           .where(eq(bookings.activityId, activityId));
         const ids = bookers.filter(b => b.playerId).map(b => b.playerId!);
         if (ids.length > 0) {
-          await sendPushToPlayers(ids, title, body, 'custom', data || {});
+          const an: any = await db.execute(sql`SELECT name FROM activities WHERE id = ${Number(activityId)}`).catch(() => null);
+          const actName = String((an?.rows ?? an ?? [])[0]?.name || `#${activityId}`);
+          await sendPushToPlayers(ids, title, body, 'custom', data || {}, { source: 'admin', by, target: `حاجزو «${actName}»` });
           sentCount += ids.length;
         }
       } else if (target === 'specific' && Array.isArray(targetIds) && targetIds.length > 0) {
-        await sendPushToPlayers(targetIds, title, body, 'custom', data || {});
+        await sendPushToPlayers(targetIds, title, body, 'custom', data || {}, { source: 'admin', by, target: `قائمة مختارة (${targetIds.length})` });
         sentCount += targetIds.length;
       } else if (target === 'city') {
         // 🏙️ لاعبو مدينة (مدينتُهم الأساسيّة أو لعبوا/حجزوا فيها)
         const cityId = parseInt(String(req.body.cityId));
         if (!Number.isFinite(cityId) || cityId <= 0) return res.status(400).json({ error: 'المدينة مطلوبة', code: 'CITY_REQUIRED' });
         const { sendPushToCityPlayers } = await import('../services/fcm.service.js');
-        await sendPushToCityPlayers(cityId, title, body, 'custom', data || {});
+        await sendPushToCityPlayers(cityId, title, body, 'custom', data || {}, { source: 'admin', by });
         const cnt: any = await db.execute(sql`
           SELECT COUNT(DISTINCT p.id)::int AS n FROM players p
           WHERE p.deleted_at IS NULL AND (p.home_city_id = ${cityId}

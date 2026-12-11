@@ -52,15 +52,52 @@ function pushState(p: Row['push']): { ar: string; tone: Tone; at: string | null 
 }
 
 const PUSH_TYPE_AR: Record<string, string> = {
-  wa_fallback: 'بديل واتساب', booking_confirmed: 'تأكيد حجز', reminder: 'تذكير', custom: 'مخصّص',
-  new_activity: 'فعاليّة جديدة', game_ended: 'نهاية لعبة', friend_booked: 'صديقك حجز', level_up: 'ترقية رتبة',
-  comeback: 'اشتقنالك', wa_family: 'العيلة', chips: 'رقاقات', survey: 'استبيان',
+  wa_fallback: 'بديل واتساب', booking_confirmed: 'تأكيد حجز', reminder: 'تذكير', custom: 'من صفحة الإشعارات',
+  new_activity: 'فعاليّة جديدة', game_ended: 'نهاية لعبة', game_over: 'نهاية لعبة', friend_booked: 'صديقك حجز',
+  level_up: 'ترقية مستوى', rank_up: 'صعود رتبة', rank_down: 'نزول رتبة', rank_bonus: 'مكافأة رتبة', promoted: 'ترقية',
+  comeback: 'اشتقنالك', wa_family: 'العيلة', chips: 'رقاقات', survey: 'استبيان', feedback_survey: 'استبيان التجربة',
+  experience_review: 'تقييم التجربة', whatsapp: 'محادثة واتساب', order_status: 'طلب المنيو', service_done: 'خدمة المكان',
+  loyalty_reminder: 'تذكير الولاء', loyalty_missed: 'فاتك ختم', loyalty_stamp: 'ختم الولاء', loyalty_reset: 'تصفير الولاء',
+  loyalty_reward: 'جائزة الولاء', wa_reward: 'مكافأة واتساب', activity_started: 'بدأت الفعاليّة',
+  activity_schedule: 'موعد الفعاليّة', penalty: 'عقوبة', no_show: 'غياب', group_invite: 'دعوة مجموعة', wa_health: 'صحّة واتساب',
 };
+interface Batch {
+  id: number; type: string; title: string; body: string; source: 'admin' | 'auto'; target: string; by: string;
+  recipients: number; withDevice: number; sent: number; tracked: number; delivered: number; opened: number; read: number;
+  createdAt: string | null; finishedAt: string | null;
+}
+
+/** إرسالةٌ جماعيّة: لمن، وكم وصل وفُتح وقُرئ — النسبة من «أُرسل» (من قبله المزوّد) */
+function BatchRow({ b }: { b: Batch }) {
+  const base = b.sent || b.tracked;
+  return (
+    <div className="wa-push-batch">
+      <div className="hd">
+        <b>{b.title || '—'}</b>
+        <span>{b.createdAt ? `${fmtDay(b.createdAt)} ${fmtTime(b.createdAt)}` : ''}</span>
+      </div>
+      <div className="meta">
+        <Badge tone={b.source === 'admin' ? 'gold' : 'info'}>{b.source === 'admin' ? 'من صفحة الإشعارات' : `تلقائيّ · ${PUSH_TYPE_AR[b.type] || b.type}`}</Badge>
+        {b.target && <span>{b.target}</span>}
+        {b.by && <span>أرسلها {b.by}</span>}
+      </div>
+      {b.body && <p className="body">{b.body}</p>}
+      <div className="nums">
+        المستهدفون {n(b.recipients)} · لهم جهاز {n(b.withDevice)} · أُرسل {n(b.sent)}
+        {!b.finishedAt && <> · <b>يُرسَل الآن…</b></>}
+      </div>
+      <HBar label="وصل" pct={pct(b.delivered, base)} value={`${pct(b.delivered, base)}% · ${n(b.delivered)}`} tone={base && pct(b.delivered, base) < 60 ? 'danger' : 'info'} />
+      <HBar label="فُتح" pct={pct(b.opened, base)} value={`${pct(b.opened, base)}% · ${n(b.opened)}`} tone="gold" />
+      <HBar label="قُرئ" pct={pct(b.read, base)} value={`${pct(b.read, base)}% · ${n(b.read)}`} />
+    </div>
+  );
+}
 const secs = (v: number | null) => (v == null ? '—' : v < 60 ? `${v} ث` : v < 3600 ? `${Math.round(v / 60)} د` : `${Math.round(v / 3600)} س`);
 
 /** 📬 متابعة الإشعارات: لكلّ نوع — أُرسل، وصل الهاتف، فُتح، قُرئ (الإشعارات الفرديّة) */
 function PushReceipts({ apiFetch }: { apiFetch: Fetcher }) {
   const [days, setDays] = useState<'1' | '7' | '30'>('7');
+  const [src, setSrc] = useState<'' | 'admin' | 'auto'>('');
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -72,9 +109,10 @@ function PushReceipts({ apiFetch }: { apiFetch: Fetcher }) {
     return () => { live = false; };
   }, [apiFetch, days]);
   const T = d?.total || { sent: 0, delivered: 0, opened: 0, read: 0 };
+  const batches: Batch[] = (d?.batches || []).filter((b: Batch) => !src || b.source === src);
   return (
     <div className="wa-service">
-      <PageHead title="إشعارات التطبيق" sub="أُرسل لا يعني وصل: كلّ إشعار يردّ من الهاتف حين يصله وحين يُضغط.">
+      <PageHead title="إشعارات التطبيق" sub="أُرسل لا يعني وصل: كلّ إشعار يردّ من الهاتف حين يصله وحين يُضغط — الفرديّ والجماعيّ.">
         <Seg label="النافذة" value={days} onChange={setDays} options={[['1', 'يوم'], ['7', 'أسبوع'], ['30', 'شهر']] as const} />
       </PageHead>
       {err && <Banner tone="danger">{err}</Banner>}
@@ -86,7 +124,15 @@ function PushReceipts({ apiFetch }: { apiFetch: Fetcher }) {
           <Tile k="قُرئ في «إشعاراتي»" v={`${pct(T.read, T.sent)}%`} tone="gold" h={`${n(T.read)} إشعاراً`} />
         </>}
       </div>
-      {d && !d.byType.length && <Empty title="لا إشعارات فرديّة في هذه النافذة">الإيصالات تبدأ مع هذا الإصدار، والإشعارات الجماعيّة لا تُتابَع فرداً فرداً.</Empty>}
+      {d && (
+        <Card title="الإرسالات الجماعيّة" aside="من صفحة الإشعارات والتلقائيّ — الأحدث أوّلاً">
+          <Seg label="المصدر" value={src} onChange={setSrc} options={[['', 'الكلّ'], ['admin', 'من صفحة الإشعارات'], ['auto', 'تلقائيّ']] as const} />
+          {!batches.length
+            ? <Empty title="لا إرسالات جماعيّة في هذه النافذة">متابعة الجماعيّ تبدأ مع هذا التحديث: كلّ إرسالةٍ من صفحة الإشعارات تظهر هنا بأعدادها.</Empty>
+            : batches.map(b => <BatchRow key={b.id} b={b} />)}
+        </Card>
+      )}
+      {d && !d.byType.length && <Empty title="لا إشعارات في هذه النافذة">الإيصالات تبدأ مع إصدار المتابعة.</Empty>}
       {d && !!d.byType.length && (
         <Card title="بالنوع" aside="وصل · فُتح · متوسّط زمن الوصول">
           {d.byType.map((t: any) => (
@@ -111,7 +157,8 @@ function PushReceipts({ apiFetch }: { apiFetch: Fetcher }) {
 }
 
 export default function ServiceTab({ apiFetch, onOpenConv }: { apiFetch: Fetcher; onOpenConv: (id: number) => void }) {
-  const [view, setView] = useState<'wa' | 'push'>('wa');
+  // ?view=push يفتح «إشعارات التطبيق» مباشرة (الرابط من صفحة الإشعارات بعد الإرسال)
+  const [view, setView] = useState<'wa' | 'push'>(() => (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('view') === 'push' ? 'push' : 'wa'));
   return (
     <div className="wa-service">
       <Seg block label="العرض" value={view} onChange={setView} options={[['wa', 'رسائل واتساب'], ['push', 'إشعارات التطبيق']] as const} />
