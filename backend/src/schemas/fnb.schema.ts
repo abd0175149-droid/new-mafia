@@ -164,6 +164,8 @@ export const orderInvoices = pgTable('order_invoices', {
   ordersTotal: decimal('orders_total', { precision: 10, scale: 2 }).default('0'),
   // 💳 تكملة الحدّ الأدنى للاستهلاك (لقطة وقت الإصدار — لا تُعاد بعد الدفع)
   minTopup: decimal('min_topup', { precision: 10, scale: 2 }).default('0'),
+  /** 💳 ما انخصم من هذه الفاتورة من تكملةٍ مدفوعة سابقاً في الليلة نفسها (قرار المالك 2026-12-11) */
+  minCredit: decimal('min_credit', { precision: 10, scale: 2 }).default('0'),
   // 💧 الماء التلقائيّ (لقطة كذلك)
   waterCharge: decimal('water_charge', { precision: 10, scale: 2 }).default('0'),
   // 🎟️ خصم مشروب الولاء (لقطة) ومرجع المكافأة

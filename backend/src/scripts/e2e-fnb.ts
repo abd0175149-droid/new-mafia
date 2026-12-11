@@ -56,7 +56,7 @@ async function main() {
     const ss = await q(sql`SELECT id FROM sessions WHERE session_name LIKE ${'%' + E2E_TAG + '%'}`);
     for (const s of ss) await q(sql`DELETE FROM session_players WHERE session_id = ${s.id}`);
     await q(sql`DELETE FROM sessions WHERE session_name LIKE ${'%' + E2E_TAG + '%'}`);
-    await q(sql`DELETE FROM players WHERE phone IN ('0700000998', '0700000996', '0700000995', '0700000994', '0700000993', '0700000992', '0700000991', '0700000990', '0700000989', '0700000988', '0700000987', '0700000986')`);
+    await q(sql`DELETE FROM players WHERE phone IN ('0700000998', '0700000996', '0700000995', '0700000994', '0700000993', '0700000992', '0700000991', '0700000990', '0700000989', '0700000988', '0700000987', '0700000986', '0700000985', '0700000984', '0700000983', '0700000982')`);
   }
   await cleanup();
 
@@ -926,6 +926,92 @@ async function main() {
   c15 = (await L15()).find(c => c.playerId === gV.id && c.kind === 'open');
   ok('إعادة فتحها ثمّ خصم 0 ⟵ يلغي الخصم: 4.50 + 0.36 + 3.00 = 7.86', c15?.grandTotal === 7.86 && c15?.venueDiscount === 0, JSON.stringify(c15 && { g: c15.grandTotal, v: c15.venueDiscount, err: r.body?.error }));
   await q(sql`UPDATE locations SET auto_water = ${locSaved15.aw === true}, min_charge_enabled = ${locSaved15.en === true}, minimum_charge = ${locSaved15.val}, service_rate = ${locSaved15.sr} WHERE id = ${LOC_TEST}`);
+
+  // ══ ١٦ · خصم التكملة المدفوعة + تحديث واتساب مع كلّ تغيير (قرار المالك 2026-12-11) ══
+  section('١٦ · خصم التكملة المدفوعة وتحديث واتساب');
+  {
+  const [locSaved16] = await q(sql`SELECT auto_water AS aw, min_charge_enabled AS en, minimum_charge AS val, service_rate AS sr FROM locations WHERE id = ${LOC_TEST}`);
+  await q(sql`UPDATE locations SET auto_water = false, min_charge_enabled = true, minimum_charge = 2.00, service_rate = 8 WHERE id = ${LOC_TEST}`);
+  const [act16] = await q(sql`INSERT INTO activities (name, date, base_price, status, location_id, menu_ordering_enabled, add_game_fee_to_bill)
+    VALUES (${E2E_TAG + ' min credit'}, NOW(), 3.00, 'planned', ${LOC_TEST}, true, true) RETURNING id`);
+  const gA = await mkP('0700000985', 'دفع الحدّ ثمّ طلب');
+  const gB = await mkP('0700000984', 'تكملته دين');
+  const gC = await mkP('0700000983', 'أُسقط حدّه بعد الدفع');
+  const gD = await mkP('0700000982', 'تحديث واتساب');
+  for (const g of [gA, gB, gC, gD]) {
+    await q(sql`INSERT INTO bookings (activity_id, name, phone, count, player_id, created_by, is_paid, is_free)
+      VALUES (${act16.id}, ${g.name}, '', 1, ${g.id}, 'e2e', false, false)`);
+  }
+  const [sess16] = await q(sql`INSERT INTO sessions (session_code, session_name, activity_id)
+    VALUES ('E2E16C', ${E2E_TAG + ' room16'}, ${act16.id}) RETURNING id`);
+  const [m16] = await q(sql`INSERT INTO matches (session_id, room_id, room_code, game_name, player_count)
+    VALUES (${sess16.id}, 'e2e-room16', 'E2E16C', ${E2E_TAG + ' game16'}, 4) RETURNING id`);
+  await q(sql`INSERT INTO match_players (match_id, player_id, physical_id, player_name, role)
+    VALUES (${m16.id}, ${gA.id}, 1, ${gA.name}, 'citizen'), (${m16.id}, ${gB.id}, 2, ${gB.name}, 'citizen'),
+           (${m16.id}, ${gC.id}, 3, ${gC.name}, 'citizen'), (${m16.id}, ${gD.id}, 4, ${gD.name}, 'mafia')`);
+  const tokOf = (g: any, ph: string) => ({ Authorization: `Bearer ${generatePlayerToken({ playerId: g.id, phone: ph, name: g.name })}`, 'Content-Type': 'application/json' });
+  const HA = tokOf(gA, '0700000985'), HB = tokOf(gB, '0700000984'), HC = tokOf(gC, '0700000983'), HD = tokOf(gD, '0700000982');
+  const order16 = (h: any, qty: number) => api('/api/fnb/orders', { method: 'POST', headers: h, body: JSON.stringify({ activityId: act16.id, items: [{ menuItemId: tea.id, quantity: qty }] }) });
+  const L16 = async () => ((await api(vURL(`/api/venue/invoices/candidates?activityId=${act16.id}`), { headers: A })).body?.candidates ?? []) as any[];
+  const open16 = async (g: any) => (await L16()).find(c => c.playerId === g.id && c.kind === 'open');
+  const pay16 = (g: any, expectedTotal: number) => api(vURL(`/api/venue/invoices/${act16.id}/${g.id}/pay`), { method: 'POST', headers: A, body: JSON.stringify({ expectedTotal }) });
+
+  // A: لعب بلا طلب ⟵ يدفع دخوليّة 3 + تكملة 2 = 5
+  let c16 = await open16(gA);
+  ok('A قبل الطلب: تكملة 2 + دخوليّة 3 = 5', c16?.minTopup === 2 && c16?.grandTotal === 5, JSON.stringify(c16 && { t: c16.minTopup, g: c16.grandTotal }));
+  r = await pay16(gA, 5);
+  ok('A يدفع 5.00', r.body?.success === true, JSON.stringify(r.body).slice(0, 160));
+  // ثمّ يطلب شايين 3.00 ⟵ الحدّ مغطّى، والتكملة المدفوعة 2 تنخصم: 3.00 − 2.00 + خدمة 0.24 = 1.24
+  r = await order16(HA, 2);
+  ok('A يطلب شايين بعد الدفع', r.body?.success === true, JSON.stringify(r.body).slice(0, 120));
+  c16 = await open16(gA);
+  ok('A الدفتر: ينخصم 2.00 ⟵ المطلوب 1.24', c16?.minCredit === 2 && c16?.minTopup === 0 && c16?.grandTotal === 1.24, JSON.stringify(c16 && { c: c16.minCredit, t: c16.minTopup, g: c16.grandTotal }));
+  r = await api(vURL(`/api/venue/invoices/${act16.id}/${gA.id}`), { headers: A });
+  ok('A الفاتورة الحيّة: نفس الخصم والمبلغ', r.body?.invoice?.minCredit === 2 && r.body?.invoice?.grandTotal === 1.24, JSON.stringify(r.body?.invoice && { c: r.body.invoice.minCredit, g: r.body.invoice.grandTotal }));
+  r = await pay16(gA, 1.24);
+  const inv16a = await q(sql`SELECT min_credit, grand_total FROM order_invoices WHERE activity_id = ${act16.id} AND player_id = ${gA.id} AND is_paid ORDER BY id`);
+  ok('A التحصيل يجمّد الخصم: 2.00 على الفاتورة الثانية بمبلغ 1.24', r.body?.success === true && inv16a.length === 2 && inv16a[1]?.min_credit === '2.00' && inv16a[1]?.grand_total === '1.24', JSON.stringify(inv16a));
+  const snapA = await api(vURL(`/api/venue/invoices/${act16.id}/${gA.id}?invoiceId=${(await q(sql`SELECT id FROM order_invoices WHERE activity_id = ${act16.id} AND player_id = ${gA.id} AND is_paid ORDER BY id DESC LIMIT 1`))[0].id}`), { headers: A });
+  ok('A لقطة المحصَّلة تعيد الخصم نفسه', snapA.body?.invoice?.minCredit === 2, JSON.stringify(snapA.body?.invoice && { c: snapA.body.invoice.minCredit, g: snapA.body.invoice.grandTotal }));
+  r = await order16(HA, 1);
+  c16 = await open16(gA);
+  ok('A طلب ثالث: لا خصم ثانٍ ⟵ 1.50 + 0.12 = 1.62', c16?.minCredit === 0 && c16?.grandTotal === 1.62, JSON.stringify(c16 && { c: c16.minCredit, g: c16.grandTotal }));
+  const money16 = await api(vURL(`/api/venue/money/night?activityId=${act16.id}`), { headers: A });
+  const t16 = money16.body?.totals;
+  ok('حساب الليلة: التكملة صافية بعد الخصم (0)، والمحصَّل 6.24 = مكان 3.24 + نادي 3', t16?.topup === 0 && t16?.venue === 3.24 && t16?.collected === 6.24 && t16?.club === 3, JSON.stringify(t16 && { t: t16.topup, v: t16.venue, c: t16.collected, cl: t16.club }));
+
+  // B: تكملته سُجّلت «دين» (لم تُحصَّل) ⟵ لا تُخصم من طلبه اللاحق
+  r = await api(vURL(`/api/venue/invoices/${act16.id}/${gB.id}/writeoff`), { method: 'POST', headers: A, body: JSON.stringify({ kind: 'debt', reason: 'غادر قبل الحساب', expectedTotal: 5 }) });
+  ok('B تُسجَّل دَيناً', r.body?.success === true, JSON.stringify(r.body).slice(0, 160));
+  r = await order16(HB, 2);
+  c16 = await open16(gB);
+  ok('B الدين لا يصير خصماً ⟵ 3.00 + 0.24 = 3.24', c16?.minCredit === 0 && c16?.grandTotal === 3.24, JSON.stringify(c16 && { c: c16.minCredit, g: c16.grandTotal }));
+
+  // C: دفع 5 ثمّ أُسقط عنه الحدّ ⟵ التكملة كلّها زائدة، تنخصم من طلبه بسقف قيمته
+  r = await pay16(gC, 5);
+  r = await api(vURL(`/api/venue/invoices/${act16.id}/${gC.id}/waive-min`), { method: 'POST', headers: A, body: JSON.stringify({ reason: 'زبون دائم' }) });
+  ok('C يُسقط حدّه بعد الدفع', r.body?.success === true, JSON.stringify(r.body).slice(0, 160));
+  r = await order16(HC, 1);
+  c16 = await open16(gC);
+  ok('C طلب 1.50 ⟵ ينخصم 1.50 (لا أكثر) ⟵ يبقى خدمة 0.12', c16?.minCredit === 1.5 && c16?.grandTotal === 0.12, JSON.stringify(c16 && { c: c16.minCredit, g: c16.grandTotal }));
+
+  // D: واتساب يُحدَّث فقط لمن وصلته فاتورة الليلة
+  const jobsD = async () => (await q(sql`SELECT id, kind, status FROM invoice_wa_jobs WHERE activity_id = ${act16.id} AND player_id = ${gD.id} ORDER BY id`)) as any[];
+  r = await order16(HD, 1);
+  const oD = r.body?.order?.id;
+  r = await api(vURL(`/api/venue/orders/${oD}/status`), { method: 'PUT', headers: A, body: JSON.stringify({ status: 'cancelled' }) });
+  await new Promise(res => setTimeout(res, 400));
+  ok('D إلغاء طلب لمن لم تصله فاتورة ⟵ لا رسالة', r.body?.success === true && (await jobsD()).length === 0, JSON.stringify(await jobsD()));
+  await q(sql`INSERT INTO invoice_wa_jobs (location_id, activity_id, player_id, kind, due_at, status, reason)
+    VALUES (${LOC_TEST}, ${act16.id}, ${gD.id}, 'open', NOW(), 'sent', ${E2E_TAG})`);
+  r = await order16(HD, 2);
+  r = await api(vURL(`/api/venue/invoices/${act16.id}/${gD.id}/venue-discount`), { method: 'POST', headers: A, body: JSON.stringify({ amount: 0.5, reason: 'فحص التحديث' }) });
+  await new Promise(res => setTimeout(res, 400));
+  const jd = await jobsD();
+  ok('D خصمٌ بعد فاتورةٍ مُرسلة ⟵ تحديثٌ واحد على واتساب', r.body?.success === true && jd.filter(j => j.kind === 'open' && j.status !== 'sent').length === 1, JSON.stringify(jd));
+
+  await q(sql`UPDATE locations SET auto_water = ${locSaved16.aw === true}, min_charge_enabled = ${locSaved16.en === true}, minimum_charge = ${locSaved16.val}, service_rate = ${locSaved16.sr} WHERE id = ${LOC_TEST}`);
+  }
 
   // ══ ٨ · الخلاصة والتنظيف ══
   section('النتيجة');

@@ -31,6 +31,8 @@ export interface InvoiceData {
   ordersTotal: number;
   /** 💳 تكملة الحدّ الأدنى للاستهلاك — صفر إن كان معطّلاً أو الطلبات بلغته أو اللاعب لم يلعب */
   minTopup: number;
+  /** 💳 تكملةٌ دُفعت سابقاً في الليلة وزادت عن حاجته (طلب بعدها) — تُطرح من المطلوب، بسقف قيمة طلبه */
+  minCredit: number;
   /** 💧 الماء التلقائيّ — صفر إن كان معطّلاً أو وصله ماءٌ من طلبه (مفرداً أو ضمن عرض) */
   waterCharge: number;
   /** 🎟️ خصم مشروب بطاقة الولاء (أغلى مشروبٍ مؤهَّل حتى السقف) — صفر بلا مكافأة متاحة */
@@ -304,7 +306,7 @@ export async function buildInvoiceData(
       playerId, playerName: snapOrders[0]?.playerName || p?.name || `لاعب #${playerId}`,
       bookingId: inv.bookingId ?? null,
       lines: mergeLines(snapItems), ordersCount: snapOrders.length,
-      ordersTotal: n(inv.ordersTotal), minTopup: n(inv.minTopup), waterCharge: n(inv.waterCharge),
+      ordersTotal: n(inv.ordersTotal), minTopup: n(inv.minTopup), minCredit: n((inv as any).minCredit), waterCharge: n(inv.waterCharge),
       loyaltyDiscount: n((inv as any).loyaltyDiscount), loyaltyRewardId: (inv as any).loyaltyRewardId ?? null, loyaltyItemName: null,
       // 🧾 المحصَّلة تحتفظ بالنسبة التي صدرت بها — تغيير نسبة المكان لاحقاً لا يمسّها
       serviceRate: n((inv as any).serviceRate), serviceAmount: n((inv as any).serviceAmount),
@@ -438,12 +440,18 @@ export async function buildInvoiceData(
   // 🏷️ خصم المكان: محفوظٌ على الفاتورة المفتوحة، يُطرح من قيمة المكان وحدها (سقفه venueDiscountOf).
   //    لا يدخل مقارنة الحدّ الأدنى — التكملة تُحسب من الاستهلاك قبل الخصم، فلا يولّد الخصمُ تكملة.
   const venueDiscount = fullComp ? 0 : venueDiscountOf((openInvoice as any)?.venueDiscount, ordersTotal, waterCharge, loyaltyDiscount);
+  // 💳 تكملةٌ حُصّلت (لا «دين» ولا «خسارة») وزادت عمّا تحتاجه الليلة الآن ⟵ تُطرح من طلبه اللاحق، مرّةً واحدة،
+  //    بسقف قيمة ما طلب من المكان. ضريبة الخدمة لا تتغيّر (على الطلبات كما هي).
+  const collectedTopup = priorPaid.filter(i => !['debt', 'loss'].includes(String((i as any).payMethod)))
+    .reduce((s, i) => s + (parseFloat(i.minTopup || '0') || 0), 0);
+  const priorCredit = priorPaid.reduce((s, i) => s + (parseFloat(String((i as any).minCredit ?? '0')) || 0), 0);
+  const minCredit = fullComp ? 0 : minCreditOf(collectedTopup, nightRequired, priorCredit, ordersTotal + waterCharge - loyaltyDiscount - venueDiscount);
   // 🧾 ضريبة الخدمة: على ما طُلب من الكافيه فعلاً (طلبات + ماء − مشروب الولاء − خصم المكان) — لا على التكملة ولا الدخوليّة.
   //    ليست استهلاكاً: لا تدخل مقارنة الحدّ الأدنى أعلاه. الضيافة الكاملة بلا ضريبة خدمة.
   const serviceRate = fullComp ? 0 : serviceRateOf(loc?.serviceRate);
   const serviceAmount = fullComp ? 0 : serviceChargeOf(serviceRate, ordersTotal, waterCharge, loyaltyDiscount, venueDiscount);
   const grandTotal = fullComp ? 0
-    : Math.round((Math.max(0, ordersTotal + waterCharge + minTopup + gameFeeAmount - loyaltyDiscount - venueDiscount) + serviceAmount) * 100) / 100;
+    : Math.round((Math.max(0, ordersTotal + waterCharge + minTopup + gameFeeAmount - loyaltyDiscount - venueDiscount - minCredit) + serviceAmount) * 100) / 100;
   if (presenceOnly && grandTotal <= 0) {
     return { error: priorPaid.length > 0 ? 'لا شيء مستحقّ — فواتيره محصَّلة' : 'لا شيء مستحقّ على هذا اللاعب بعد' };
   }
@@ -461,6 +469,7 @@ export async function buildInvoiceData(
     ordersCount: playerOrders.length,
     ordersTotal,
     minTopup: minTopupFinal,
+    minCredit,
     waterCharge,
     loyaltyDiscount,
     loyaltyRewardId,
@@ -536,6 +545,7 @@ export async function issueInvoiceNumber(
       await tx.update(orderInvoices).set({
         ordersTotal: data.ordersTotal.toFixed(2),
         minTopup: data.minTopup.toFixed(2),
+        minCredit: (data.minCredit || 0).toFixed(2),
         waterCharge: data.waterCharge.toFixed(2),
         loyaltyDiscount: data.loyaltyDiscount.toFixed(2),
         loyaltyRewardId: data.loyaltyRewardId,
@@ -564,6 +574,7 @@ export async function issueInvoiceNumber(
       bookingId: data.bookingId,
       ordersTotal: data.ordersTotal.toFixed(2),
       minTopup: data.minTopup.toFixed(2),
+      minCredit: (data.minCredit || 0).toFixed(2),
       waterCharge: data.waterCharge.toFixed(2),
       loyaltyDiscount: data.loyaltyDiscount.toFixed(2),
       loyaltyRewardId: data.loyaltyRewardId,

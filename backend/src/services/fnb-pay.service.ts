@@ -111,7 +111,7 @@ export async function collectInvoices(db: Database, p: {
       for (const { inv, data } of rowsFor) {
         // 🔒 isPaid=false داخل الشرط: كاشيران يضغطان معاً — الثاني يجد 0 صفوف فتُرفض الدفعة كلّها
         const [row] = await tx.update(orderInvoices).set({
-          ordersTotal: data.ordersTotal.toFixed(2), minTopup: data.minTopup.toFixed(2), waterCharge: data.waterCharge.toFixed(2),
+          ordersTotal: data.ordersTotal.toFixed(2), minTopup: data.minTopup.toFixed(2), minCredit: (data.minCredit || 0).toFixed(2), waterCharge: data.waterCharge.toFixed(2),
           loyaltyDiscount: data.loyaltyDiscount.toFixed(2), loyaltyRewardId: data.loyaltyRewardId,
           serviceRate: data.serviceRate.toFixed(2), serviceAmount: data.serviceAmount.toFixed(2),
           gameFeeApplied: data.gameFeeApplied, gameFeeAmount: data.gameFeeAmount.toFixed(2), grandTotal: data.grandTotal.toFixed(2),

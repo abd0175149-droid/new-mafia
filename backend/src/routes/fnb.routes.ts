@@ -1700,6 +1700,7 @@ venueRouter.post('/invoices/:activityId/:playerId/waive-fee', authenticate, requ
         await db.update(orderInvoices).set({
           gameFeeApplied: data.gameFeeApplied,
           gameFeeAmount: data.gameFeeAmount.toFixed(2),
+          minCredit: (data.minCredit || 0).toFixed(2),
           serviceRate: data.serviceRate.toFixed(2),
           serviceAmount: data.serviceAmount.toFixed(2),
           grandTotal: data.grandTotal.toFixed(2),
@@ -1746,6 +1747,7 @@ venueRouter.post('/invoices/:activityId/:playerId/waive-min', authenticate, requ
       if (!('error' in data)) {
         await db.update(orderInvoices).set({
           minTopup: data.minTopup.toFixed(2),
+          minCredit: (data.minCredit || 0).toFixed(2),
           serviceRate: data.serviceRate.toFixed(2),
           serviceAmount: data.serviceAmount.toFixed(2),
           grandTotal: data.grandTotal.toFixed(2),
@@ -1804,6 +1806,7 @@ venueRouter.post('/invoices/:activityId/:playerId/venue-discount', authenticate,
     const data = await buildInvoiceData(db, locId, activityId, playerId);
     if (!('error' in data)) {
       await db.update(orderInvoices).set({
+        minCredit: (data.minCredit || 0).toFixed(2),
         serviceRate: data.serviceRate.toFixed(2),
         serviceAmount: data.serviceAmount.toFixed(2),
         grandTotal: data.grandTotal.toFixed(2),

@@ -561,6 +561,11 @@ export async function execExtTool(name: string, args: any, ctx: Ctx, h: ExtHelpe
         lines: inv.lines.map((l: any) => ({ item: l.name, qty: l.quantity, total: l.lineTotal })),
         ordersTotalJOD: inv.ordersTotal, waterJOD: inv.waterCharge, minimumTopupJOD: inv.minTopup,
         gameFeeJOD: inv.gameFeeApplied ? inv.gameFeeAmount : 0, loyaltyDrinkDiscountJOD: inv.loyaltyDiscount || 0, venueDiscountJOD: inv.venueDiscount || 0,
+        // 💳 تكملةٌ دفعها قبل وطلب بعدها ⟵ انخصمت من طلبه (2026-12-11)
+        ...((inv.minCredit || 0) > 0 ? {
+          paidTopupCreditJOD: inv.minCredit,
+          paidTopupCreditExplain: `انخصم ${inv.minCredit} د.أ من طلبه: تكملة حدّ الطلب اللي دفعها قبل الليلة صارت جزءاً من طلبه، فلا يدفعها مرّتين. اذكرها سطراً «انخصم منه ${inv.minCredit} د.أ من تكملة حدّ الطلب اللي دفعتها قبل».`,
+        } : {}),
         // 🧾 ضريبة الخدمة (نسبة المكان) — سطرٌ مستقلّ داخلٌ في grandTotalJOD
         ...(inv.serviceAmount > 0 ? {
           serviceChargeJOD: inv.serviceAmount, serviceChargePercent: inv.serviceRate,

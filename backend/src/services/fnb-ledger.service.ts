@@ -18,7 +18,7 @@ import type { Database } from '../config/db.js';
 import { orders, orderInvoices, venueHandovers } from '../schemas/fnb.schema.js';
 import { activities, bookings, locations, staff } from '../schemas/admin.schema.js';
 import { players } from '../schemas/player.schema.js';
-import { playersWhoPlayed, playersPresent, waterItemOf, SEAT_SOURCES, serviceRateOf, serviceChargeOf, venueDiscountOf, minWaivedPlayers, minChargeOverrides } from './fnb-invoice.service.js';
+import { playersWhoPlayed, playersPresent, waterItemOf, SEAT_SOURCES, serviceRateOf, serviceChargeOf, venueDiscountOf, minWaivedPlayers, minChargeOverrides, minCreditOf } from './fnb-invoice.service.js';
 
 const n = (x: unknown) => { const v = parseFloat(String(x ?? '0')); return Number.isFinite(v) ? v : 0; };
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -50,6 +50,8 @@ export interface LedgerRow {
   ordersCount: number;
   ordersTotal: number;
   minTopup: number;
+  /** 💳 تكملةٌ مدفوعة سابقاً تُطرح من هذا الصفّ (المحصَّلة من لقطتها) */
+  minCredit: number;
   waterCharge: number;
   loyaltyDiscount: number;
   /** 🧾 ضريبة الخدمة: النسبة (٪) والمبلغ — المحصَّلة من لقطتها، والمفتوحة بنسبة المكان الآن */
@@ -221,7 +223,7 @@ export async function nightLedger(db: Database, locId: number, activityId: numbe
         paidById: i.paidBy ?? null, paidByName: (i.paidBy && staffNames.get(i.paidBy)) || '',
         canUndoUntil: paidAt && now - paidAt.getTime() < UNDO_WINDOW_MS ? new Date(paidAt.getTime() + UNDO_WINDOW_MS).toISOString() : null,
         ordersCount: pOrders.filter(o => o.invoiceId === i.id).length,
-        ordersTotal: n(i.ordersTotal), minTopup: n(i.minTopup), waterCharge: n(i.waterCharge),
+        ordersTotal: n(i.ordersTotal), minTopup: n(i.minTopup), minCredit: n((i as any).minCredit), waterCharge: n(i.waterCharge),
         loyaltyDiscount: n((i as any).loyaltyDiscount),
         serviceRate: n((i as any).serviceRate), serviceAmount: n((i as any).serviceAmount),
         gameFee: n(i.gameFeeAmount), grandTotal: n(i.grandTotal),
@@ -260,7 +262,11 @@ export async function nightLedger(db: Database, locId: number, activityId: numbe
     // 🏷️ خصم المكان — من الفاتورة المفتوحة، بالسقف نفسه الذي تطبّقه الفاتورة
     const vdisc = comp ? 0 : venueDiscountOf((unpaidRow as any)?.venueDiscount, openTotal, waterOpen, loyalty);
     const serviceOpen = comp ? 0 : serviceChargeOf(serviceRate, openTotal, waterOpen, loyalty, vdisc);
-    const openGrand = comp ? 0 : r2(Math.max(0, openTotal + waterOpen + topupOpen + fee - loyalty - vdisc) + serviceOpen);
+    // 💳 التكملة المحصَّلة الزائدة عن حاجة الليلة الآن ⟵ تُطرح (كبناء الفاتورة: minCreditOf بالمدخلات نفسها)
+    const collectedTopup = paid.filter(i => !['debt', 'loss'].includes(String((i as any).payMethod))).reduce((s, i) => s + n(i.minTopup), 0);
+    const priorCredit = paid.reduce((s, i) => s + n((i as any).minCredit), 0);
+    const credit = comp ? 0 : minCreditOf(collectedTopup, required, priorCredit, openTotal + waterOpen - loyalty - vdisc);
+    const openGrand = comp ? 0 : r2(Math.max(0, openTotal + waterOpen + topupOpen + fee - loyalty - vdisc - credit) + serviceOpen);
     const hasOpen = comp ? (openOrders.length > 0 || !!unpaidRow)
       : (openOrders.length > 0 || !!unpaidRow || ((minCharge > 0 || !!water) && played && openGrand > 0)
         || (presentIds.has(pid) && openGrand > 0));
@@ -269,7 +275,7 @@ export async function nightLedger(db: Database, locId: number, activityId: numbe
         key: `open-${pid}`, kind: 'open', playerId: pid, playerName: name, seat, bookingId,
         invoiceId: unpaidRow?.id ?? null, invoiceNo: unpaidRow?.invoiceNo ?? null, printedAt: unpaidRow?.printedAt ?? null,
         isPaid: false, paidAt: null, paidById: null, paidByName: '', canUndoUntil: null,
-        ordersCount: openOrders.length, ordersTotal: r2(openTotal), minTopup: comp ? 0 : r2(topupOpen), waterCharge: comp ? 0 : r2(waterOpen),
+        ordersCount: openOrders.length, ordersTotal: r2(openTotal), minTopup: comp ? 0 : r2(topupOpen), minCredit: credit, waterCharge: comp ? 0 : r2(waterOpen),
         loyaltyDiscount: comp ? 0 : r2(loyalty),
         serviceRate: comp ? 0 : serviceRate, serviceAmount: serviceOpen,
         gameFee: comp ? 0 : r2(fee), grandTotal: r2(openGrand),
@@ -294,7 +300,7 @@ export async function nightLedger(db: Database, locId: number, activityId: numbe
     out.push({
       key: `debt-${d.id}`, kind: 'debt', playerId: pid, playerName: names.get(pid) || `لاعب #${pid}`, seat: seatBy.get(pid) ?? null,
       bookingId: null, invoiceId: Number(d.id), invoiceNo: Number(d.invoice_no), printedAt: null, isPaid: false, paidAt: d.paid_at,
-      paidById: null, paidByName: '', canUndoUntil: null, ordersCount: 0, ordersTotal: 0, minTopup: 0, waterCharge: 0,
+      paidById: null, paidByName: '', canUndoUntil: null, ordersCount: 0, ordersTotal: 0, minTopup: 0, minCredit: 0, waterCharge: 0,
       loyaltyDiscount: 0, serviceRate: 0, serviceAmount: 0, gameFee: 0, grandTotal: n(d.grand_total), isFree: false, noInvoice: false,
       payMethod: 'debt', paymentId: null, paidForBy: null, groupId: null, fullComp: false, compAmount: 0,
       venueDiscount: 0, venueDiscountReason: null,
@@ -402,7 +408,8 @@ async function paidByActivity(db: Database, locId: number, from: string, to: str
       COALESCE(SUM(i.grand_total) FILTER (WHERE ${COLLECTED}), 0)::numeric AS collected,
       COALESCE(SUM(i.orders_total) FILTER (WHERE ${COLLECTED}), 0)::numeric AS orders,
       COALESCE(SUM(i.comp_amount) FILTER (WHERE ${COLLECTED}), 0)::numeric AS comp,
-      COALESCE(SUM(i.min_topup) FILTER (WHERE ${COLLECTED}), 0)::numeric AS topup,
+      -- 💳 التكملة صافيةً: ما انخصم منها لاحقاً من طلبٍ (min_credit) دخل في orders_total فلا يُعدّ مرّتين
+      COALESCE(SUM(i.min_topup - COALESCE(i.min_credit, 0)) FILTER (WHERE ${COLLECTED}), 0)::numeric AS topup,
       COALESCE(SUM(i.water_charge) FILTER (WHERE ${COLLECTED}), 0)::numeric AS water,
       COALESCE(SUM(i.service_amount) FILTER (WHERE ${COLLECTED}), 0)::numeric AS service,
       COALESCE(SUM(i.game_fee_amount) FILTER (WHERE ${COLLECTED}), 0)::numeric AS fees,
