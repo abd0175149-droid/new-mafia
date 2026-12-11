@@ -28,6 +28,7 @@ import { createSession, addPlayerToSession, getSessionPlayers, removePlayerFromS
 import { remapPhysicalIds, validateRenumberChanges, planSeatInsert, applySeatInsert } from '../game/seat-remap.js';
 import { resolveSeatClaim, SEAT_CLAIM_ERRORS } from './seat-claim.js';
 import { mergeActivityPins } from '../game/seat-merge.js';
+import { PRIVATE_EVENT_NAME } from '../middleware/room-only.js';
 import { dealLockedList } from '../game/deal-engine.js';
 import { publicConfrontations } from '../game/confrontation-engine.js';
 import { resolveRoomCapacity, clampCapacity } from '../services/capacity.service.js';
@@ -62,6 +63,8 @@ export const activeRooms: Map<string, {
   // 🏙️ نطاق الاحتساب (للعرض في قوائم الليدر وشاشة العرض)
   locationId?: number | null; locationName?: string | null; cityId?: number | null; cityName?: string | null;
   seasonName?: string | null; counted?: boolean;
+  // 🔐 غرفة «فعالية خاصة»: لا تظهر في القوائم العامّة، ومنشئها وحده يديرها
+  privateEvent?: boolean; createdByStaffId?: number | null;
 }> = new Map();
 
 /**
@@ -749,6 +752,8 @@ export async function rehydrateActiveRooms(): Promise<void> {
         maxPlayers: state.config?.maxPlayers || 10,
         displayPin: state.config?.displayPin || '',
         activityId: state.activityId || undefined,
+        privateEvent: (state as any).privateEvent === true,
+        createdByStaffId: (state as any).createdByStaffId ?? null,
       });
     }
 
@@ -958,6 +963,13 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
     locationId?: number; // 📍 مكانٌ صريح لغرفةٍ «بدون نشاط» — بدونه (وبلا نشاط) لا تُحتسب النقاط
   }, callback) => {
     try {
+      // 🔐 حساب «فعالية خاصة»: غرفته بلا فعاليّة ولا مكان ولا جلسةٍ من الإدارة — فلا رتبة
+      //    ولا حجز ولا فاتورة ولا إشعار للحاجزين، ولا تمسّ لعبة الليلة بشيء.
+      const privateEvent = !!socket.data.authStaff?.roomOnly;
+      if (privateEvent) {
+        data = { ...data, activityId: undefined, existingSessionId: undefined, sessionCode: undefined, locationId: undefined };
+        if (!String(data.gameName || '').trim()) data.gameName = PRIVATE_EVENT_NAME;
+      }
       const gameName = data.gameName || 'لعبة مافيا';
       // 🎱 ليلة بنجو ما بتنفتح فيها غرفة مافيا (قرار المالك 2026-12-02) — كانت الواجهة بس بتقول هيك
       if (data.activityId) {
@@ -1053,6 +1065,7 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
       const creatorStaffId: number | null = socket.data.authStaff?.id || null;
       (state as any).createdByStaffId = creatorStaffId;
       (state as any).createdByStaffUsername = socket.data.authStaff?.username || null;
+      if (privateEvent) (state as any).privateEvent = true;
 
       let sessionId: number | null = null;
 
@@ -1128,6 +1141,8 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
         cityName: roomScope.cityName ?? null,
         seasonName: roomScope.seasonName ?? null,
         counted: !!roomScope.counted,
+        privateEvent,
+        createdByStaffId: creatorStaffId,
       });
 
       // 📐 تحميل مقاعد القالب فوراً عند إنشاء الغرفة — تظهر «المقاعد المحجوزة» في الغرفة الفارغة مباشرةً
@@ -1235,7 +1250,7 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
 
   // ── قائمة الألعاب النشطة ──────────────────────
   socket.on('room:list-active', (data: any, callback) => {
-    const rooms = getActiveRooms().map(r => ({
+    const rooms = getActiveRooms().filter(r => !r.privateEvent).map(r => ({   // 🔐 الخاصّة لا تُدرج
       roomId: r.roomId,
       roomCode: r.roomCode,
       gameName: r.gameName,
@@ -1384,9 +1399,12 @@ export function registerLobbyEvents(io: Server, socket: Socket) {
         const seated = !!authId && (state.players.some((p: any) => Number(p.playerId) === authId) || getSpectators(state).some((sp: any) => Number(sp.playerId) === authId));
         if (!seated) {
           if (!authId) return callback({ success: false, code: 'LOGIN_REQUIRED', error: 'سجّل دخولك بحسابك عشان تدخل الغرفة' });
-          const { canEnterActivity } = await import('../services/entry-gate.service.js');
-          const gate = await canEnterActivity(Number((state as any).activityId) || null, authId);
-          if (!gate.ok) return callback({ success: false, code: gate.code, activityId: (state as any).activityId ?? null, error: gate.message });
+          // 🔐 غرفة «فعالية خاصة»: كودها هو التذكرة — بلا فعاليّة فلا حجز يُطلب (الحساب والموافقة يبقيان)
+          if ((state as any).privateEvent !== true) {
+            const { canEnterActivity } = await import('../services/entry-gate.service.js');
+            const gate = await canEnterActivity(Number((state as any).activityId) || null, authId);
+            if (!gate.ok) return callback({ success: false, code: gate.code, activityId: (state as any).activityId ?? null, error: gate.message });
+          }
         }
       }
 
@@ -4360,7 +4378,7 @@ async function readSeatLayoutOnly(activityId: any): Promise<any> {
       }
 
       // 🎟️ الليدر بيضيف لاعب حاجز بس (بيتخطّى الموقع، مش الحجز) — قرار المالك 2026-12-02
-      if (preState && !(preState.config as any)?.isRemote) {
+      if (preState && !(preState.config as any)?.isRemote && (preState as any).privateEvent !== true) {   // 🔐 الخاصّة: إضافة ليدرها تكفي
         const { canEnterByPhone } = await import('../services/entry-gate.service.js');
         const gate = await canEnterByPhone(Number((preState as any).activityId) || null, data.phone);
         if (!gate.ok) return callback({ success: false, code: gate.code, error: `«${data.name || 'اللاعب'}»: ${gate.message}` });

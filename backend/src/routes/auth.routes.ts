@@ -13,6 +13,7 @@ import {
   type JwtPayload,
 } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/rate-limit.js';
+import { hasRoomOnlyPerm } from '../middleware/room-only.js';
 
 const router = Router();
 
@@ -55,6 +56,8 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
     username: user.username,
     role: user.role as JwtPayload['role'],
     displayName: user.displayName,
+    // 🔐 حساب «فعالية خاصة» — يُختم في الرمز فيُحصر من أوّل طلب
+    ...(hasRoomOnlyPerm(user.permissions) ? { roomOnly: true } : {}),
   };
 
   const token = generateToken(tokenPayload);

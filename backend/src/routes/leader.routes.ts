@@ -11,6 +11,7 @@ import { activeRooms } from '../sockets/lobby.socket.js';
 import { addPlayerToSession } from '../services/session.service.js';
 import { createPlayer, findPlayerByPhone } from '../services/player.service.js';
 import { rateLimit } from '../middleware/rate-limit.js';
+import { isRoomOnlyStaff } from '../middleware/room-only.js';
 
 const router = Router();
 
@@ -76,11 +77,14 @@ router.post('/login', rateLimit({ windowMs: 15 * 60 * 1000, max: 60, keyPrefix: 
       return res.status(401).json({ success: false, error: 'كلمة المرور غير صحيحة' });
     }
 
+    const { hasRoomOnlyPerm } = await import('../middleware/room-only.js');
+    const roomOnly = hasRoomOnlyPerm(user.permissions);
     const token = generateToken({
       id: user.id,
       username: user.username,
       role: user.role as any,
       displayName: user.displayName,
+      ...(roomOnly ? { roomOnly: true } : {}),   // 🔐 حساب «فعالية خاصة»
     });
 
     res.json({
@@ -88,6 +92,7 @@ router.post('/login', rateLimit({ windowMs: 15 * 60 * 1000, max: 60, keyPrefix: 
       token,
       displayName: user.displayName,
       username: user.username,
+      roomOnly,
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -111,6 +116,8 @@ router.get('/verify', (req: Request, res: Response) => {
     valid: true,
     username: result.payload.username,
     displayName: result.payload.displayName,
+    // 🔐 الواجهة تُخفي ما ليس لغرفته (الحصر الحقيقيّ في الخادم: room-only.ts)
+    roomOnly: isRoomOnlyStaff(result.payload),
   });
 });
 

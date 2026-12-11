@@ -140,7 +140,8 @@ export default function AdminDashboard() {
   const [phases, setPhases] = useState<Record<string, { phase: string; round: number }>>({});
   const loadRooms = useCallback(async () => {
     try {
-      const r = await fetch(`${API_URL}/api/game/leader-rooms`);
+      // بالرمز: الغرف الخاصّة («فعالية خاصة») تظهر للموظّفين وحدهم
+      const r = await fetch(`${API_URL}/api/game/leader-rooms`, { headers: { Authorization: `Bearer ${getToken()}` } });
       const d = await r.json();
       const list: LiveRoom[] = d?.success && Array.isArray(d.rooms) ? d.rooms : [];
       setRooms(list);

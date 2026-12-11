@@ -16,6 +16,8 @@ export interface JwtPayload {
   username: string;
   role: 'admin' | 'manager' | 'leader' | 'location_owner' | 'accountant';
   displayName: string;
+  /** 🔐 حساب «فعالية خاصة»: يدير غرفه وحده بلا داشبورد (middleware/room-only.ts) */
+  roomOnly?: boolean;
 }
 
 // إضافة المستخدم لـ Request

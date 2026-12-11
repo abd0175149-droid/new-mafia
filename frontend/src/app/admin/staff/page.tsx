@@ -340,6 +340,9 @@ export default function StaffManagementPage() {
                         <span className={`text-[10px] px-2 py-0.5 rounded-full border ${roleData.badge}`}>
                           {roleData.label}
                         </span>
+                        {(Array.isArray(u.permissions) ? u.permissions : []).includes('room_only') && (
+                          <span className="block mt-1 text-[10px] text-amber-300">🔐 فعالية خاصة</span>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-center text-gray-400 text-xs">{fmtDate(u.createdAt)}</td>
                       <td className="px-4 py-3 text-center text-gray-500 text-xs font-mono" dir="ltr">{fmtDateTime(u.lastLogin)}</td>
@@ -476,8 +479,18 @@ export default function StaffManagementPage() {
                       <p>يمتلك دور **المسؤول (Admin)** وصولاً كاملاً لكل أقسام ومزايا النظام، ويتجاوز تخصيص الصلاحيات هنا.</p>
                     </div>
                   ) : role === 'leader' ? (
-                     <div className="bg-purple-500/10 border border-purple-500/20 rounded-xl p-3 text-purple-400 text-sm">
-                      <p>يمتلك **قائد اللعبة (Leader)** وصولاً لمحرك تشغيل اللعبة والواجهات التشغيلية المرتبطة بجلسة اللعب فقط.</p>
+                    <div className="space-y-3">
+                      <div className="bg-purple-500/10 border border-purple-500/20 rounded-xl p-3 text-purple-400 text-sm">
+                        <p>يمتلك **قائد اللعبة (Leader)** وصولاً لمحرك تشغيل اللعبة والواجهات التشغيلية المرتبطة بجلسة اللعب فقط.</p>
+                      </div>
+                      {/* 🔐 حساب «فعالية خاصة» — الحصر يفرضه الخادم (middleware/room-only.ts) */}
+                      <label className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-500/5 border border-amber-500/25 cursor-pointer">
+                        <input type="checkbox" checked={permissions.includes('room_only')} onChange={() => togglePermission('room_only')} className="accent-amber-500 w-4 h-4 mt-0.5 cursor-pointer" />
+                        <span>
+                          <span className="block text-xs text-amber-300 font-bold">🔐 حساب فعالية خاصة</span>
+                          <span className="block text-[11px] text-gray-400 mt-0.5 leading-relaxed">بيدير الغرف اللي بيفتحها هو وبس. ما بيشوف غرف الليلة ولا بيدخل الداشبورد. غرفته ما بتظهر بالتطبيق، ما بتنحسب على الرتب، والدخول إلها بكودها.</span>
+                        </span>
+                      </label>
                     </div>
                   ) : role === 'accountant' ? (
                      <div className="bg-cyan-500/10 border border-cyan-500/20 rounded-xl p-3 text-cyan-400 text-sm">

@@ -415,9 +415,11 @@ export async function deleteSession(sessionId: number): Promise<boolean> {
 }
 
 // ── جلب الغرف المنتهية مع عدد ألعابها ─────────────
-export async function getClosedSessions() {
+export async function getClosedSessions(createdByStaffId: number | null = null) {
   const db = getDB();
   if (!db) return [];
+  // 🔐 حساب «فعالية خاصة» يرى غرفه وحدها
+  const byCreator = createdByStaffId != null ? sql`AND s.created_by = ${createdByStaffId}` : sql``;
 
   try {
     const rows = await db.execute(sql`
@@ -439,7 +441,7 @@ export async function getClosedSessions() {
       LEFT JOIN activities a ON a.id = s.activity_id
       LEFT JOIN locations l ON l.id = COALESCE(s.location_id, a.location_id)
       LEFT JOIN cities c ON c.id = l.city_id
-      WHERE s.is_active = false AND s.deleted_at IS NULL
+      WHERE s.is_active = false AND s.deleted_at IS NULL ${byCreator}
       GROUP BY s.id, a.name, l.name, c.name
       ORDER BY MAX(m.ended_at) DESC NULLS LAST, s.created_at DESC
     `);

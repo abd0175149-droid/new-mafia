@@ -99,6 +99,8 @@ function DisplayPageContent() {
   const [step, setStep] = useState<DisplayStep>('select-activity');
   const [pin, setPin] = useState('');
   const [pinError, setPinError] = useState('');
+  // 🔑 دخول الشاشة بكود الغرفة + الرقم السرّي — للغرف الخاصّة اللي ما بتظهر بالقائمة
+  const [codeEntry, setCodeEntry] = useState('');
   const [loading, setLoading] = useState(false);
   const [activityGroups, setActivityGroups] = useState<ActivityGroup[]>([]);
   const [selectedActivity, setSelectedActivity] = useState<ActivityGroup | null>(null);
@@ -1420,6 +1422,48 @@ function DisplayPageContent() {
                   ))}
                 </div>
               )}
+
+              {/* 🔑 دخول بكود الغرفة — الغرفة الخاصّة ما بتظهر بالقائمة، بتنفتح بكودها ورقمها السرّي */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const c = codeEntry.replace(/\D/g, '');
+                  if (c.length < 4 || pin.length < 4 || loading) return;
+                  verifyPinBySessionCode(c, pin);
+                }}
+                className="mt-8 pt-6 border-t border-[#2a2a2a]/40 space-y-3"
+              >
+                <p className="text-[#808080] text-sm">عندك كود الغرفة؟ اكتبه مع الرقم السرّي</p>
+                <div className="flex gap-2 justify-center" dir="ltr">
+                  <input
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={codeEntry}
+                    onChange={(e) => { setCodeEntry(e.target.value.replace(/\D/g, '').slice(0, 6)); setPinError(''); }}
+                    placeholder="CODE"
+                    aria-label="كود الغرفة"
+                    className="w-32 p-3 bg-[#050505] border border-[#2a2a2a] text-white text-center font-mono text-2xl tracking-[0.3em] focus:border-[#C5A059] focus:outline-none"
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={pin}
+                    onChange={(e) => { setPin(e.target.value.replace(/\D/g, '').slice(0, 6)); setPinError(''); }}
+                    placeholder="PIN"
+                    aria-label="الرقم السرّي"
+                    className="w-32 p-3 bg-[#050505] border border-[#2a2a2a] text-[#C5A059] text-center font-mono text-2xl tracking-[0.3em] focus:border-[#C5A059] focus:outline-none"
+                  />
+                </div>
+                {pinError && <p className="text-[#8A0303] font-bold text-sm">{pinError}</p>}
+                <button
+                  type="submit"
+                  disabled={codeEntry.length < 4 || pin.length < 4 || loading}
+                  className="btn-premium w-full max-w-[300px] mx-auto block disabled:opacity-50"
+                >
+                  <span>{loading ? '...' : 'افتح الشاشة'}</span>
+                </button>
+              </form>
             </motion.div>
           )}
 

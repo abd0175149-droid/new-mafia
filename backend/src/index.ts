@@ -5,6 +5,7 @@
 
 import express from 'express';
 import { isStaffTokenRevoked, startRevocationWatcher } from './middleware/token-revocation.js';
+import { isRoomOnlyStaff, roomOnlyRestGuard, roomOnlySocketGuard, startRoomOnlyWatcher, staffPayloadFromRequest } from './middleware/room-only.js';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import cors from 'cors';
@@ -150,7 +151,8 @@ io.use((socket, next) => {
         // 🔒 المقبس بابٌ ثانٍ للجلسة — إغلاقُ الجلسات يجب أن يغلقه أيضاً
         if (isStaffTokenRevoked(dec)) throw new Error('SESSION_REVOKED');
         if (dec && ['admin', 'manager', 'leader'].includes(dec.role)) {
-          socket.data.authStaff = { id: dec.id, role: dec.role, username: dec.username };
+          // 🔐 roomOnly: حساب «فعالية خاصة» — غرفه وحده (حارس socket.use أدناه)
+          socket.data.authStaff = { id: dec.id, role: dec.role, username: dec.username, roomOnly: isRoomOnlyStaff(dec) };
           socket.data.role = 'leader';
           break;
         } else if (dec && dec.role === 'location_owner') {
@@ -190,6 +192,8 @@ app.use(express.json({
   // 💬 التقاط الجسم الخام — لازم للتحقق من توقيع webhook واتساب (X-Hub-Signature-256)
   verify: (req, _res, buf) => { (req as any).rawBody = buf; },
 }));
+// 🔐 رمز حساب «فعالية خاصة» لا يفتح شيئاً في /api غير غرفته (بعد express.json لقراءة roomId من الجسم)
+app.use('/api', (req, res, next) => { void roomOnlyRestGuard(req, res, next); });
 // 🔒 uploads/private: صور الفواتير وفيها اسمٌ ومبلغ — تُقرأ من القرص للإرسال ولا تُخدَم لأحد (2026-10-30)
 app.use('/uploads/private', (_req, res) => { res.status(404).end(); });
 app.use('/uploads', express.static('uploads'));
@@ -389,9 +393,14 @@ import { activeRooms } from './sockets/lobby.socket.js';
 import { getRoom } from './game/state.js';
 import { registerPhoneHoldEvents } from './sockets/phone-hold.js';
 
-app.get('/api/game/leader-rooms', (_req, res) => {
+app.get('/api/game/leader-rooms', (req, res) => {
+  // 🔐 حساب «فعالية خاصة» يرى غرفه وحده؛ والغرف الخاصّة لا تظهر إلّا لرمز موظّف
+  const staffTok = staffPayloadFromRequest(req);
+  const roomOnlyId = staffTok && isRoomOnlyStaff(staffTok) ? Number(staffTok.id) : null;
+  const visible = Array.from(activeRooms.values()).filter(r =>
+    roomOnlyId != null ? Number(r.createdByStaffId) === roomOnlyId : (!r.privateEvent || !!staffTok));
   // 🏙️ + الفعاليّة والمكان والمدينة وحالة الاحتساب لكلّ غرفة (تُعرض في قائمة الليدر)
-  const rooms = Array.from(activeRooms.values()).map(r => ({
+  const rooms = visible.map(r => ({
     ...r,
     activityName: r.activityName || null,
     locationName: r.locationName ?? null,
@@ -405,7 +414,7 @@ app.get('/api/game/leader-rooms', (_req, res) => {
 
 // GET /api/game/active — الألعاب النشطة (لشاشة العرض)
 app.get('/api/game/active', (_req, res) => {
-  const rooms = Array.from(activeRooms.values()).map(r => ({
+  const rooms = Array.from(activeRooms.values()).filter(r => !r.privateEvent).map(r => ({
     roomId: r.roomId,
     roomCode: r.roomCode,
     gameName: r.gameName,
@@ -421,7 +430,8 @@ app.get('/api/game/active', (_req, res) => {
 // GET /api/game/activities-with-rooms — الأنشطة مع غرفها (لشاشة العرض)
 app.get('/api/game/activities-with-rooms', async (_req, res) => {
   try {
-    const rooms = Array.from(activeRooms.values());
+    // 🔐 الغرفة الخاصّة لا تُعرض في قائمة الشاشة — تُفتح بكودها ورقمها السرّيّ
+    const rooms = Array.from(activeRooms.values()).filter(r => !r.privateEvent);
 
     // تجميع الغرف حسب النشاط (🏙️ + اسم المدينة لكلّ مجموعة)
     const activitiesMap = new Map<string, { activityId: number | null; activityName: string; cityName: string | null; rooms: any[] }>();
@@ -591,8 +601,10 @@ app.post('/api/game/verify-pin-by-code', async (req, res) => {
 });
 
 // GET /api/game/closed-sessions — الغرف المنتهية
-app.get('/api/game/closed-sessions', async (_req, res) => {
-  const sessions = await getClosedSessions();
+app.get('/api/game/closed-sessions', async (req, res) => {
+  // 🔐 حساب «فعالية خاصة» يرى غرفه المنتهية وحدها
+  const staffTok = staffPayloadFromRequest(req);
+  const sessions = await getClosedSessions(staffTok && isRoomOnlyStaff(staffTok) ? Number(staffTok.id) : null);
   res.json({ success: true, sessions });
 });
 
@@ -624,7 +636,7 @@ io.on('connection', (socket) => {
   }
   // 📋 غرفة متابعة الحجوزات — كلّ موظّفٍ موثَّق (admin/manager/leader، من io.use أعلاه).
   //    الحمولة إشارةٌ فقط ({ activityId }) والصفحة تسحب بياناتها بطلبها الموثَّق.
-  if (socket.data?.authStaff) {
+  if (socket.data?.authStaff && !socket.data.authStaff.roomOnly) {   // 🔐 حساب الفعالية الخاصّة لا يتابع حجوزات الليلة
     socket.join('staff:reservations');
   }
 
@@ -666,6 +678,9 @@ io.on('connection', (socket) => {
     next();
   });
 
+  // 🔐 حساب «فعالية خاصة»: أيّ حدثٍ لغرفةٍ ليست من إنشائه، أو لفعاليّةٍ/مكانٍ/جلسة، يُرفض
+  socket.use(roomOnlySocketGuard(socket));
+
   // 📋 مُلتقِط سجل عمليات الموظفين — يوثّق كل تدخّل يدوي للّيدر تلقائياً (قبل تسجيل الأحداث)
   registerAuditLogging(socket);
 
@@ -698,6 +713,8 @@ async function main() {
 
   console.log('🔄 Connecting to PostgreSQL...');
   await connectDB();
+  // 🔐 قائمة حسابات «فعالية خاصة» — قبل أيّ طلب (التحميل الأوّل + كلّ ٣٠ ثانية)
+  startRoomOnlyWatcher();
 
   // ── بذر البيانات ──
   await seedDatabase();

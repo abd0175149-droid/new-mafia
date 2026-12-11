@@ -164,6 +164,8 @@ export default function LeaderPage() {
 
   // Create game form
   const [gameName, setGameName] = useState('');
+  // 🔐 حساب «فعالية خاصة»: غرفه وحده، بلا نشاط ولا مكان (الحصر الحقيقيّ في الخادم)
+  const [roomOnly, setRoomOnly] = useState(false);
   const [maxPlayers, setMaxPlayers] = useState(10);
   const [maxJustifications, setMaxJustifications] = useState(2);
   const [maxPenalties, setMaxPenalties] = useState(3);
@@ -641,6 +643,7 @@ export default function LeaderPage() {
         if (data.valid) {
           setIsAuthenticated(true);
           setLeaderName(data.displayName);
+          if (data.roomOnly) { setRoomOnly(true); setGameName(g => g || 'فعالية خاصة'); }
         } else {
           localStorage.removeItem('leader_token');
           router.push('/leader/login');
@@ -746,7 +749,8 @@ export default function LeaderPage() {
   const fetchActiveGames = async () => {
     setLoadingGames(true);
     try {
-      const res = await fetch('/api/game/leader-rooms');
+      // 🔐 بالرمز: حساب «فعالية خاصة» يرى غرفه وحدها، والغرف الخاصّة لا تظهر بلا رمز موظّف
+      const res = await fetch('/api/game/leader-rooms', { headers: { Authorization: `Bearer ${localStorage.getItem('leader_token') || ''}` } });
       const data = await res.json();
       if (data.success) {
         setActiveGames(data.rooms || []);
@@ -900,7 +904,7 @@ export default function LeaderPage() {
   const fetchHistory = async () => {
     setLoadingHistory(true);
     try {
-      const res = await fetch('/api/game/closed-sessions');
+      const res = await fetch('/api/game/closed-sessions', { headers: { Authorization: `Bearer ${localStorage.getItem('leader_token') || ''}` } });
       const data = await res.json();
       if (data.success) {
         setClosedSessions(data.sessions || []);
@@ -5630,6 +5634,14 @@ export default function LeaderPage() {
             />
           </div>
 
+          {roomOnly ? (
+            /* 🔐 غرفة «فعالية خاصة»: بلا نشاط ولا مكان — لا تظهر في التطبيق، والدخول بكودها فقط */
+            <div className="mb-10 p-4 border border-[#C5A059]/30 bg-[#C5A059]/5 text-center space-y-1" dir="rtl">
+              <p className="text-[#C5A059] text-sm font-bold">🔐 فعالية خاصة</p>
+              <p className="text-[#999] text-xs leading-relaxed">الغرفة ما بتظهر بالتطبيق ولا بقائمة الشاشات. اللاعب بيدخلها بالكود اللي بيطلع على الشاشة، والشاشة بتنفتح بالكود والرقم السرّي.</p>
+              <p className="text-[#666] text-[11px]">ما بتنحسب على الرتب، وما إلها علاقة بحجوزات الليلة.</p>
+            </div>
+          ) : (<>
           {/* ربط بنشاط (اختياري) */}
           <div className="mb-10">
             <label className="block text-xs font-mono text-[#808080] mb-2 tracking-widest uppercase text-center">Link to Activity (اختياري)</label>
@@ -5686,6 +5698,7 @@ export default function LeaderPage() {
               )}
             </div>
           </div>
+          </>)}
 
           {/* 🌙 Night Mode Toggle */}
           <div className="mb-10">
@@ -5733,7 +5746,7 @@ export default function LeaderPage() {
             disabled={!isConnected || creating || !gameName.trim()}
             className="btn-premium w-full text-base disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <span>{creating ? 'INITIALIZING...' : createUnranked ? 'CREATE ROOM (UNRANKED)' : 'CREATE ROOM'}</span>
+            <span>{creating ? 'INITIALIZING...' : roomOnly ? 'افتح غرفة الفعالية الخاصة' : createUnranked ? 'CREATE ROOM (UNRANKED)' : 'CREATE ROOM'}</span>
           </button>
 
 

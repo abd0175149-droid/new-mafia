@@ -405,11 +405,13 @@ router.get('/me', authenticatePlayer, async (req: Request, res: Response) => {
             permissions: (staffRow.permissions as string[]) || [],
           };
           // إصدار staff token تلقائي (Auto-login)
+          const { hasRoomOnlyPerm } = await import('../middleware/room-only.js');
           staffToken = generateToken({
             id: staffRow.id,
             username: staffRow.username,
             role: staffRow.role as any,
             displayName: staffRow.displayName,
+            ...(hasRoomOnlyPerm(staffRow.permissions) ? { roomOnly: true } : {}),   // 🔐 حساب «فعالية خاصة»
           });
         }
       } catch (staffErr: any) {

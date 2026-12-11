@@ -42,7 +42,8 @@ export default function AdminLoginPage() {
       // 🏪 حساب المكان → كونسول المكان مباشرةً (لا صفحات إدارة النادي)
       // رجوعٌ لصفحات ليلة الإطلاق فقط (لا تحويل لأيّ عنوان آخر)
       const next = new URLSearchParams(window.location.search).get('next') || '';
-      window.location.href = data.profile?.role === 'location_owner' ? '/venue' : (/^\/launch\/(control|sound)$/.test(next) ? next : '/admin');
+      // 🔐 حساب «فعالية خاصة» → واجهة الليدر لغرفته وحدها (لا داشبورد)
+      window.location.href = data.profile?.roomOnly ? '/leader' : data.profile?.role === 'location_owner' ? '/venue' : (/^\/launch\/(control|sound)$/.test(next) ? next : '/admin');
     } catch (err) {
       setError('خطأ في الاتصال بالسيرفر');
     } finally {
