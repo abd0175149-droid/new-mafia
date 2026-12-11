@@ -79,6 +79,10 @@ interface HeadOffer {
   itemId: number; price: number; groupKey: string | null;
   flavors: { key: string; name: string }[]; all: { key: string; name: string }[];
 }
+/** 🏷️ العرض السريع كما يعيده /menu — السعر الحقيقيّ يطبّقه الخادم عند الإرسال */
+interface MenuOffer { id: number; itemId: number; itemName: string; price: number; basePrice: number; endsAt: string; used: boolean }
+const hmOf = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Amman' });
+
 /** يستدعيه المستضيف بدل إغلاق اللوحة مباشرةً — فيسأل إن كانت السلّة غير فارغة */
 export interface OrderPanelHandle { requestClose: () => void }
 
@@ -459,10 +463,12 @@ type Props = {
   mode?: 'order' | 'browse';
   locationId?: number;
   locationName?: string;
+  /** 🏷️ «اطلبها» من نافذة العرض: الصنف يُفتح فور تحميل المنيو */
+  offerItemId?: number;
 };
 
 const OrderPanel = forwardRef<OrderPanelHandle, Props>(function OrderPanel({
-  embedded = false, onClose, onEmptyContext, mode = 'order', locationId, locationName,
+  embedded = false, onClose, onEmptyContext, mode = 'order', locationId, locationName, offerItemId,
 }, ref) {
   const { player } = usePlayer();
   const browse = mode === 'browse';
@@ -472,6 +478,9 @@ const OrderPanel = forwardRef<OrderPanelHandle, Props>(function OrderPanel({
   const [readOnly, setReadOnly] = useState(browse);
   const [venue, setVenue] = useState(locationName || '');
   const [items, setItems] = useState<Item[]>([]);
+  const [offer, setOffer] = useState<MenuOffer | null>(null);
+  // 🏷️ النيّة تُستهلك مرّة: من الخاصيّة (داخل اللعبة) أو من ?offer= (صفحة الطلب)
+  const intentRef = useRef<number | null>(null);
   const [myOrders, setMyOrders] = useState<MyOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -589,7 +598,7 @@ const OrderPanel = forwardRef<OrderPanelHandle, Props>(function OrderPanel({
         }
         setCtx(d.context); setVenue(d.context.locationName);
         const menuRes = await fetch(`/api/fnb/menu?activityId=${d.context.activityId}`, { headers }).then(r => r.json());
-        if (menuRes.success) setItems(menuRes.items);
+        if (menuRes.success) { setItems(menuRes.items); setOffer(menuRes.offer ?? null); }
         loadOrders(d.context.activityId);
         loadSvc();
       })
@@ -597,6 +606,25 @@ const OrderPanel = forwardRef<OrderPanelHandle, Props>(function OrderPanel({
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [player, browse, locationId]);
+
+  // 🏷️ العرض: انطلق أو وقف أو استُعمل ⟵ نعيد قراءته (البثّ يصل غرفة اللاعب، وطلباته تتغيّر بعد الإرسال)
+  const reloadOffer = useCallback(() => {
+    if (!ctx || browse) return;
+    fetch(`/api/fnb/menu?activityId=${ctx.activityId}`, { headers })
+      .then(r => r.json())
+      .then(d => { if (d.success) { setItems(d.items); setOffer(d.offer ?? null); } })
+      .catch(() => {});
+  }, [ctx, browse, headers]);
+  useEffect(() => {
+    if (!ctx || browse) return;
+    let sock: any = null;
+    const on = () => reloadOffer();
+    import('@/lib/socket').then(m => { sock = m.getSocket(); sock.on('venue:alert', on); }).catch(() => {});
+    return () => { try { sock?.off('venue:alert', on); } catch { /* لا شيء */ } };
+  }, [ctx, browse, reloadOffer]);
+  const offerRef = useRef(offer);
+  offerRef.current = offer;
+  useEffect(() => { if (offerRef.current && !offerRef.current.used) reloadOffer(); }, [myOrders, reloadOffer]);
 
   // 💨 فور إغلاق الموظّف طلبَ الفحم يعود الزرّ قابلاً للضغط
   useEffect(() => {
@@ -696,7 +724,11 @@ const OrderPanel = forwardRef<OrderPanelHandle, Props>(function OrderPanel({
     return q <= 0 ? [] : [{ ...l, quantity: Math.min(q, 20) }];
   })); };
   const cartCount = cart.reduce((s, l) => s + l.quantity, 0);
-  const cartTotal = cart.reduce((s, l) => s + l.unitPrice * l.quantity, 0);
+  // 🏷️ العرض الشغّال: وحدةٌ واحدة من صنفه بسعره — نفس قاعدة الخادم (أوّل سطرٍ للصنف خارج الباقات)
+  const offerLive = !!offer && !offer.used && Date.parse(offer.endsAt) > Date.now() ? offer : null;
+  const offerOff = offerLive && cart.some(l => l.itemId === offerLive.itemId && !l.isBundle)
+    ? Math.round((offerLive.basePrice - offerLive.price) * 100) / 100 : 0;
+  const cartTotal = cart.reduce((s, l) => s + l.unitPrice * l.quantity, 0) - offerOff;
   const qtyOfItem = (id: number) => cart.filter(l => l.itemId === id).reduce((s, l) => s + l.quantity, 0);
 
   // 🛑 الإغلاق والسلّة غير فارغة يسأل أوّلاً — المستضيف يستدعي requestClose بدل الإغلاق
@@ -736,6 +768,28 @@ const OrderPanel = forwardRef<OrderPanelHandle, Props>(function OrderPanel({
     }
     setSel(init); setExpanded(it.id);
   };
+  // 🏷️ «اطلبها»: بلا خيارات ⟵ في السلّة والسلّة مفتوحة (الإرسال ضغطةٌ ثانية)؛ بخيارات ⟵ تُفتح خياراته
+  useEffect(() => {
+    if (intentRef.current === null) {
+      const fromUrl = !embedded && typeof window !== 'undefined' ? Number(new URLSearchParams(window.location.search).get('offer')) : 0;
+      intentRef.current = offerItemId || fromUrl || 0;
+    }
+    const want = intentRef.current;
+    if (!want || readOnly || browse || !ctx || items.length === 0) return;
+    intentRef.current = 0;
+    const it = items.find(x => x.id === want && !x.isBundle);
+    if (!it) return;
+    if (hasOpts(it)) {
+      setCat(`${it.category || ''}|${it.subcategory || ''}`);
+      setSearchOn(false); setSearch('');
+      expand(it);
+    } else {
+      addSimple(it);
+      setSheet('cart');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, ctx, readOnly, browse]);
+
   const pick = (g: OptionGroup, vk: string) => setSel(prev => {
     const cur = prev[g.key] ?? [];
     let nx: string[];
@@ -931,7 +985,21 @@ const OrderPanel = forwardRef<OrderPanelHandle, Props>(function OrderPanel({
         {it.imageUrl && <img src={it.imageUrl} alt="" className="w-full h-24 object-cover rounded-xl mb-1" />}
         <p className={`text-[15px] font-bold leading-snug ${open ? '' : 'line-clamp-2'}`} style={{ color: n > 0 ? AMBER.fg : INK.hi }}>{it.name}</p>
         {sub && <p className={`text-[12.5px] leading-normal ${open ? '' : 'line-clamp-2'}`} style={{ color: INK.low }}>{sub}</p>}
-        <p className="mt-auto pt-1"><Price v={parseFloat(it.price)} /></p>
+        {offerLive && offerLive.itemId === it.id && !ro ? (
+          <div className="mt-auto pt-1">
+            <span className="inline-block text-[12px] font-extrabold px-2 py-0.5 rounded-full mb-1"
+              style={{ background: GOLD.bg, border: `1px solid ${GOLD.bd}`, color: GOLD.fg }}>
+              عرض لحدّ {hmOf(offerLive.endsAt)}
+            </span>
+            <p className="flex items-baseline gap-2 flex-wrap">
+              <Price v={offerLive.price} />
+              <s className="text-[13px] tabular-nums" style={{ color: INK.low }}>{money(offerLive.basePrice)}</s>
+            </p>
+            <p className="text-[12px]" style={{ color: INK.low }}>حبّة وحدة بسعر العرض</p>
+          </div>
+        ) : (
+          <p className="mt-auto pt-1"><Price v={parseFloat(it.price)} /></p>
+        )}
         {open ? OptionsPanel(it) : action && <div className="mt-1.5">{action}</div>}
       </div>
     );
@@ -1148,6 +1216,14 @@ const OrderPanel = forwardRef<OrderPanelHandle, Props>(function OrderPanel({
                 style={{ background: 'rgba(244,63,94,0.1)', border: '1px solid rgba(244,63,94,0.32)', color: '#fb7185' }}><IcoX size={13} /></button>
             </div>
           ))}
+          {offerLive && offerOff > 0 && (
+            <div className="py-2.5 flex items-center gap-2.5 border-b border-white/7">
+              <p className="flex-1 min-w-0 text-[14.5px] font-bold leading-snug" style={{ color: GOLD.fg }}>
+                عرض {offerLive.itemName} (حبّة وحدة)
+              </p>
+              <b className="text-[15px] font-extrabold tabular-nums shrink-0" style={{ color: GOLD.fg }}>−{money(offerOff)}</b>
+            </div>
+          )}
           <input value={note} onChange={e => setNote(e.target.value)} maxLength={300} enterKeyHint="done" aria-label="ملاحظة للمكان"
             placeholder="ملاحظة للمكان (اختياريّ)"
             className="w-full mt-3 h-12 rounded-xl px-3.5 text-white focus:outline-none focus:border-amber-400/60"

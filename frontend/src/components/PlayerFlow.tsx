@@ -239,6 +239,8 @@ export default function PlayerFlow({ initialRoomCode = '', inviteFlag = false, i
   // شارة الزرّ العائم: عدد الطلبات المفتوحة ولونها بالحالة (أزرق بانتظار المكان، ذهبيّ قيد التحضير)
   const [fnbOpen, setFnbOpen] = useState<{ count: number; preparing: boolean }>({ count: 0, preparing: false });
   const [isOrderOpen, setIsOrderOpen] = useState(false);
+  // 🏷️ «اطلبها» من نافذة العرض السريع: صنف العرض يُفتح داخل ورقة الطلب
+  const [orderOfferItem, setOrderOfferItem] = useState<number | undefined>(undefined);
   // اللمسة خارج الورقة تمرّ عبر اللوحة: تسأل قبل مسح سلّةٍ لم تُرسَل
   const orderPanelRef = useRef<OrderPanelHandle>(null);
   const refreshFnbOrders = useCallback((activityId: number | null) => {
@@ -1139,7 +1141,13 @@ export default function PlayerFlow({ initialRoomCode = '', inviteFlag = false, i
   // 🔔 «شوف المنيو» من التذكير ⟵ ورقة الطلب داخل اللعبة (لا مغادرة الغرفة).
   //    preventDefault يقول للطبقة إنّنا تولّينا الأمر؛ بلا منيو هنا تذهب هي لصفحة الطلب.
   useEffect(() => {
-    const onOpenMenu = (e: Event) => { if (fnbReady) { e.preventDefault(); setIsOrderOpen(true); } };
+    const onOpenMenu = (e: Event) => {
+      if (!fnbReady) return;
+      e.preventDefault();
+      const id = Number((e as CustomEvent).detail?.offerItemId) || undefined;
+      setOrderOfferItem(id);
+      setIsOrderOpen(true);
+    };
     window.addEventListener('mafia:open-menu', onOpenMenu);
     return () => window.removeEventListener('mafia:open-menu', onOpenMenu);
   }, [fnbReady]);
@@ -3051,7 +3059,7 @@ export default function PlayerFlow({ initialRoomCode = '', inviteFlag = false, i
             cartCount: fnbOpen.count || 0,
             openRoles: openRolesDeck,
             openNotes: () => setIsNotepadOpen(true),
-            openOrder: () => { if (fnbReady) setIsOrderOpen(true); else showPhotoToast('المنيو غير متاح الآن في هذه الغرفة', 'info'); },
+            openOrder: () => { if (fnbReady) { setOrderOfferItem(undefined); setIsOrderOpen(true); } else showPhotoToast('المنيو غير متاح الآن في هذه الغرفة', 'info'); },
             closeOrder: () => { if (isOrderOpen) { if (orderPanelRef.current) orderPanelRef.current.requestClose(); else setIsOrderOpen(false); } },
             onGalleryOpen: () => { import('@/lib/socket').then(m => m.getSocket().emit('player:mafia-gallery-open', { roomId })).catch(() => {}); },
             requestTasksOpen,
@@ -4898,7 +4906,7 @@ export default function PlayerFlow({ initialRoomCode = '', inviteFlag = false, i
           فلا يزحم الشاشة في الغرف التي لا منيو فيها. */}
       {(step === 'done' || step === 'rejoined') && fnbReady && !v2Active && (
         <button
-          onClick={() => setIsOrderOpen(true)}
+          onClick={() => { setOrderOfferItem(undefined); setIsOrderOpen(true); }}
           style={{ bottom: 'calc(var(--nav-h) + 88px)', background: '#151006', border: '2px solid rgba(197,160,89,0.8)', boxShadow: '0 0 20px rgba(197,160,89,0.35)', color: '#e7cf8d' }}
           className="fixed right-4 w-12 h-12 flex items-center justify-center rounded-full z-[90] hover:scale-105 transition-transform"
           title="اطلب من المكان"
@@ -4926,7 +4934,8 @@ export default function PlayerFlow({ initialRoomCode = '', inviteFlag = false, i
             style={{ background: '#050505', borderColor: 'rgba(197,160,89,0.35)' }}
             onClick={e => e.stopPropagation()}
           >
-            <OrderPanel ref={orderPanelRef} embedded onClose={() => { setIsOrderOpen(false); refreshFnbOrders(fnbActivityId); }} onEmptyContext={() => setFnbReady(false)} />
+            <OrderPanel ref={orderPanelRef} embedded offerItemId={orderOfferItem}
+              onClose={() => { setIsOrderOpen(false); setOrderOfferItem(undefined); refreshFnbOrders(fnbActivityId); }} onEmptyContext={() => setFnbReady(false)} />
           </div>
         </div>
       )}
