@@ -28,6 +28,7 @@ import { pickChannel, cloudWindowOpen, webConfigured, isWebReady, webLaneBlocked
 import { transportSettings } from './wa-transport/settings.js';
 import type { Channel, Lane, ConvLineWarmth, PickResult } from './wa-transport/types.js';
 import { cloudLine, resolveWebLine, lineById, LEGACY_LINE_ID } from './wa-transport/lines.js';
+import { personaOfLine, wrapForPersona } from './wa-transport/persona.js';
 export { isUnreachable } from './wa-transport/types.js';
 
 /** حدّ ميتا لتعليق الصورة (حرفاً) — يُتحقّق منه عند المعاينة وعند الإرسال */
@@ -1192,14 +1193,26 @@ async function familyFallback(db: any, conv: any, input: SendMessageInput, pick:
     const r: any = await db.execute(sql`SELECT 1 FROM wa_messages WHERE conversation_id = ${conv.id} AND direction = 'out'
       AND payload->>'_route' = 'cold' AND created_at > NOW() - make_interval(days => ${days}) LIMIT 1`);
     if (!(r?.rows ?? r ?? []).length) {
-      const ask = `\n\n${COLD_ASK}`;
-      const patched: SendMessageInput = ctx.hasImage
-        ? { ...input, image: { ...input.image!, caption: (ctx.caption + ask).slice(0, 1024) } }
-        : { ...input, text: ctx.text + ask };
-      return sendColdFromLine(db, conv, patched, ctx, Number(pick.coldLineId));
+      return sendColdFromLine(db, conv, coldVoiced(input, ctx, conv, Number(pick.coldLineId)), ctx, Number(pick.coldLineId));
     }
   }
   return null;
+}
+
+/** 🧊 نصّ البارد (ق١٠): رقمٌ لم يراسله اللاعب قطّ — يعرّف بنفسه أوّلاً (من هو وأنّه من النادي)،
+ *  ثمّ تحيّة الشخصيّة، والمحتوى كما هو، وطلب الردّ، والختام. الدون أيضاً: البارد غريبٌ مهما كان المرسِل.
+ *  noWrap يُبقي النصّ وطلبَ الردّ وحدهما. */
+export function coldVoiced(input: SendMessageInput, ctx: { text: string; caption: string; hasImage: boolean }, conv: any, lineId: number): SendMessageInput {
+  const p = input.meta?.noWrap ? null : personaOfLine(lineId);
+  const intro = p ? `${p.emoji} ${p.name}، ${p.title} في نادي المافيا.` : '';
+  const body = (t: string) => {
+    const core = `${String(t || '').trim()}\n\n${COLD_ASK}`;
+    const wrapped = p ? wrapForPersona(core, p, conv?.displayName || '') : core;
+    return [intro, wrapped].filter(Boolean).join('\n\n');
+  };
+  return ctx.hasImage
+    ? { ...input, image: { ...input.image!, caption: body(ctx.caption).slice(0, 1024) } }
+    : { ...input, text: body(ctx.text) };
 }
 
 /** صادرٌ بارد من خطٍّ بعينه — الصفّ ثمّ طابور الخطّ بوسم cold (سقفه في الطابور، ق١٠) */
