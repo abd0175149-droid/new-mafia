@@ -123,6 +123,8 @@ function view(data: InvoiceData, invoiceNo: number, printedByName: string, recor
   if ((data.venueDiscount || 0) > 0) sums.push({ label: 'خصم', value: `−${fmt(data.venueDiscount)}` });
   // 🧾 ضريبة الخدمة: على الطلبات والماء (بعد مشروب الولاء) — سطرٌ مستقلّ بنسبته
   if ((data.serviceAmount || 0) > 0) sums.push({ label: `ضريبة خدمة ${pct(data.serviceRate)}%`, value: fmt(data.serviceAmount) });
+  // 💳 تكملةٌ دفعها قبل في الليلة ثمّ طلب ⟵ تنخصم (بعد الخدمة: الخدمة على طلبه كما هو، لا تنقص)
+  if ((data.minCredit || 0) > 0) sums.push({ label: 'ينخصم: تكملة حدّ الطلب المدفوعة', value: `−${fmt(data.minCredit)}` });
   if ((data.compAmount || 0) > 0) sums.push({ label: 'ضيافة كاملة', value: `−${fmt(data.compAmount || 0)}` });
   return {
     no: `#${pad(invoiceNo, 4)}`, paid,

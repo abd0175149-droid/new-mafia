@@ -43,6 +43,8 @@ interface Row {
   minWaived?: boolean;
   /** 🏷️ خصمٌ من المكان على قيمة طلباته (لا الدخول) — بسببٍ مكتوب */
   venueDiscount?: number; venueDiscountReason?: string | null;
+  /** 💳 تكملةٌ دفعها قبل الليلة تنخصم من طلبه اللاحق */
+  minCredit?: number;
   payMethod: string | null; paymentId: number | null; paidForBy: string | null; groupId: number | null;
   /** 🎁 ضيافة كاملة · 🧾 لم يدفع (السبب) · 💳 دينٌ من ليلة سابقة (تاريخها) */
   fullComp?: boolean; compAmount?: number; writeoffReason?: string | null; debtFrom?: string | null;
@@ -103,6 +105,7 @@ function plainLines(r: Row): { label: string; v: number }[] {
   if (r.minTopup > 0) out.push({ label: 'باقي الحدّ الأدنى', v: r.minTopup });
   if (r.loyaltyDiscount > 0) out.push({ label: 'مشروب بطاقة الولاء', v: -r.loyaltyDiscount });
   if ((r.venueDiscount ?? 0) > 0) out.push({ label: r.venueDiscountReason ? `خصم — ${r.venueDiscountReason}` : 'خصم', v: -(r.venueDiscount ?? 0) });
+  if ((r.minCredit ?? 0) > 0) out.push({ label: 'ينخصم: تكملة دفعها قبل', v: -(r.minCredit ?? 0) });
   if ((r.serviceAmount ?? 0) > 0) out.push({ label: `ضريبة خدمة ${r2(r.serviceRate ?? 0)}%`, v: r.serviceAmount ?? 0 });
   if (r.gameFee > 0) out.push({ label: 'دخول اللعبة', v: r.gameFee });
   return out;
