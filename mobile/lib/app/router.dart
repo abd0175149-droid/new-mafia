@@ -137,7 +137,8 @@ GoRouter buildRouter(AppConfig config) {
 
       GoRoute(
         path: Routes.order,
-        builder: (_, __) => const OrderScreen(),
+        // 🏷️ ?offer=<صنف> من «اطلبها» في نافذة العرض السريع
+        builder: (_, state) => OrderScreen(offerItemId: int.tryParse(state.uri.queryParameters['offer'] ?? '')),
       ),
 
       // 🎟️ بطاقة الولاء — مسارٌ أعلى كالمحفظة: وجهة إشعارات الأختام

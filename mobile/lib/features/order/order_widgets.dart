@@ -316,9 +316,12 @@ class MenuItemRow extends StatelessWidget {
     this.onConfirm,
     this.onCollapse,
     this.onQty,
+    this.offer,
   });
 
   final FnbMenuItem item;
+  /// 🏷️ عرضٌ سريع شغّال على هذا الصنف (لم يستعمله اللاعب بعد)
+  final ({double price, double was, String until})? offer;
   final int qty;                       // مجموع كمّياته في السلّة بكلّ توليفاته
   final VoidCallback onAdd;            // «أضف» للبسيط · «اختر» لذي الخيارات · «التفاصيل» للوصف الطويل
   final bool inPackage;                // 🎁 صنفٌ تحويه باقة (لم يعد يُكتب تحته — يبقى للمستدعين)
@@ -376,14 +379,14 @@ class MenuItemRow extends StatelessWidget {
           ],
           if (expanded) ...[
             const SizedBox(height: 8),
-            priceLine(item.priceValue),
+            _price(),
             ..._groups(),
             const SizedBox(height: 12),
             _expandedFooter(),
           ] else ...[
             const Spacer(),
             const SizedBox(height: 6),
-            priceLine(item.priceValue),
+            _price(),
             if (!readOnly) ...[
               const SizedBox(height: 8),
               SizedBox(width: double.infinity, child: _action()),
@@ -392,6 +395,29 @@ class MenuItemRow extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Widget _price() {
+    final o = offer;
+    if (o == null || readOnly) return priceLine(item.priceValue);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: kGoldBg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: kGoldBorder),
+        ),
+        child: Text('عرض لحدّ ${o.until}', style: ar(12, color: kGoldFg, weight: FontWeight.w800)),
+      ),
+      const SizedBox(height: 4),
+      Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+        priceLine(o.price),
+        Text(o.was.toStringAsFixed(2),
+            style: ar(13, color: kInkLow).copyWith(decoration: TextDecoration.lineThrough, decorationColor: kInkLow)),
+      ]),
+      Text('حبّة وحدة بسعر العرض', style: ar(12, color: kInkLow)),
+    ]);
   }
 
   List<Widget> _groups() => [

@@ -15,6 +15,7 @@ import 'mayor_layers.dart';
 import 'night_view.dart';
 import 'notepad_sheet.dart';
 import '../order/order_screen.dart' show showOrderSheet, kOrderSheetRoute;
+import '../venue_alerts/venue_alert_service.dart' show VenueAlertBridge;
 import 'join_flow.dart';
 import '../voice/remote_voice.dart';
 import '../voice/voice_service.dart';
@@ -82,6 +83,7 @@ class _GameScreenState extends State<GameScreen> {
   void initState() {
     super.initState();
     _c.addListener(_onChange);
+    VenueAlertBridge.openInGame = _openFromVenueAlert;
     unawaited(_boot());
     // 📱 مفتاح «شاشة اللاعب الجديدة» — يُسأل الآن وكلّ دقيقتين (فشلٌ يُبقي الأخير)
     PlayerUiFlag.enabled.addListener(_onUiFlag);
@@ -116,19 +118,28 @@ class _GameScreenState extends State<GameScreen> {
     });
   }
 
-  void _openOrderFromHub() {
+  void _openOrderFromHub({int? offerItemId}) {
     if (!_fnbReady) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('المنيو غير متاح الآن في هذه الغرفة')));
       return;
     }
     unawaited(showOrderSheet(
       context,
+      offerItemId: offerItemId,
       onEmptyContext: () { if (mounted) setState(() => _fnbReady = false); },
     ).then((_) => _refreshFnbOrders()));
   }
 
+  /// 🔔 «شوف المنيو / اطلبها» من تنبيه المكان ⟵ ورقة الطلب هنا بلا مغادرة الغرفة
+  bool _openFromVenueAlert(int? offerItemId) {
+    if (!mounted || !_fnbReady) return false;
+    _openOrderFromHub(offerItemId: offerItemId);
+    return true;
+  }
+
   @override
   void dispose() {
+    if (VenueAlertBridge.openInGame == _openFromVenueAlert) VenueAlertBridge.openInGame = null;
     _fnbTimer?.cancel();
     _uiFlagTimer?.cancel();
     PlayerUiFlag.enabled.removeListener(_onUiFlag);

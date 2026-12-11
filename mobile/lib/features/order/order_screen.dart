@@ -39,7 +39,11 @@ class OrderScreen extends StatefulWidget {
     this.mode = 'order',
     this.locationId,
     this.locationName,
+    this.offerItemId,
   });
+
+  /// 🏷️ «اطلبها» من نافذة العرض السريع: الصنف يُفتح فور تحميل المنيو
+  final int? offerItemId;
 
   /// ورقةً داخل شاشةٍ أخرى بدل صفحةٍ مستقلّة.
   final bool embedded;
@@ -60,7 +64,10 @@ class OrderScreen extends StatefulWidget {
 /// اسم مسار ورقة المنيو — تُغلقها غرفة اللعب الجديدة حين يبدأ التصويت أو سؤال الليل
 const kOrderSheetRoute = 'order-sheet';
 
-Future<void> showOrderSheet(BuildContext context, {VoidCallback? onEmptyContext}) =>
+/// 🔔 عدد شاشات الطلب المفتوحة الآن (ورقةً أو صفحة) — تنبيه المكان لا يظهر فوقها
+final kOrderScreensOpen = ValueNotifier<int>(0);
+
+Future<void> showOrderSheet(BuildContext context, {VoidCallback? onEmptyContext, int? offerItemId}) =>
     showModalBottomSheet<void>(
       context: context,
       routeSettings: const RouteSettings(name: kOrderSheetRoute),
@@ -75,12 +82,13 @@ Future<void> showOrderSheet(BuildContext context, {VoidCallback? onEmptyContext}
         maxWidth: 512,
         maxHeight: MediaQuery.sizeOf(context).height * 0.88,
       ),
-      builder: (_) => _OrderSheetShell(onEmptyContext: onEmptyContext),
+      builder: (_) => _OrderSheetShell(onEmptyContext: onEmptyContext, offerItemId: offerItemId),
     );
 
 class _OrderSheetShell extends StatelessWidget {
-  const _OrderSheetShell({this.onEmptyContext});
+  const _OrderSheetShell({this.onEmptyContext, this.offerItemId});
   final VoidCallback? onEmptyContext;
+  final int? offerItemId;
 
   @override
   Widget build(BuildContext context) => ClipRRect(
@@ -92,7 +100,7 @@ class _OrderSheetShell extends StatelessWidget {
           ),
           child: SizedBox(
             height: MediaQuery.sizeOf(context).height * 0.88,
-            child: OrderScreen(embedded: true, onEmptyContext: onEmptyContext),
+            child: OrderScreen(embedded: true, onEmptyContext: onEmptyContext, offerItemId: offerItemId),
           ),
         ),
       );
@@ -105,6 +113,12 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
   String _venue = '';
   List<FnbMenuItem> _menu = const [];
   List<FnbMyOrder> _orders = const [];
+
+  // 🏷️ العرض السريع كما يعيده /menu — السعر الحقيقيّ يطبّقه الخادم عند الإرسال
+  Map<String, dynamic>? _offer;
+  int? _intent;
+  // 🔔 شريط حدّ الطلب: الحدّ وما طلبه الليلة
+  ({String text, bool covered})? _minStrip;
 
   FnbCart _cart = const FnbCart();
   final _noteCtrl = TextEditingController();
@@ -144,8 +158,19 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (!_browse) SocketService.instance.on('fnb:service-done', _onSvcDone);
+    _intent = widget.offerItemId;
+    if (!_browse) {
+      kOrderScreensOpen.value++;
+      SocketService.instance.on('fnb:service-done', _onSvcDone);
+      SocketService.instance.on('venue:alert', _onVenueAlert);
+    }
     _boot();
+  }
+
+  /// عرضٌ انطلق أو وقف ⟵ نعيد قراءة المنيو (والعرض معه)
+  void _onVenueAlert(dynamic _) {
+    final c = _ctx;
+    if (mounted && c != null) _loadMenu(c.activityId);
   }
 
   void _onSvcDone(dynamic _) {
@@ -157,7 +182,11 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    if (!_browse) SocketService.instance.off('fnb:service-done', _onSvcDone);
+    if (!_browse) {
+      kOrderScreensOpen.value--;
+      SocketService.instance.off('fnb:service-done', _onSvcDone);
+      SocketService.instance.off('venue:alert', _onVenueAlert);
+    }
     _poll?.cancel();
     _toastTimer?.cancel();
     _noteCtrl.dispose();
@@ -206,6 +235,74 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() => _loading = false);
     _startPolling();
+    _consumeIntent();
+  }
+
+  /// 🏷️ «اطلبها»: بلا خيارات ⟵ في السلّة والسلّة مفتوحة (الإرسال ضغطةٌ ثانية)؛ بخيارات ⟵ تُفتح خياراته
+  void _consumeIntent() {
+    final want = _intent;
+    _intent = null;
+    if (want == null || _ro) return;
+    FnbMenuItem? it;
+    for (final m in _menu) {
+      if (m.id == want && !m.isBundle) it = m;
+    }
+    if (it == null) return;
+    if (it.optionGroups.isNotEmpty) {
+      setState(() {
+        _cat = '${it!.category}|${it.subcategory}';
+        _searchOn = false;
+        _searchCtrl.clear();
+      });
+      _expand(it);
+    } else {
+      _addSimple(it);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_openCartDrawer());
+      });
+    }
+  }
+
+  // 🏷️ العرض الشغّال لهذا اللاعب: لم يستعمله ولم ينتهِ وقته
+  ({int itemId, String itemName, double price, double base, String until})? get _offerLive {
+    final o = _offer;
+    if (o == null || o['used'] == true) return null;
+    final ends = DateTime.tryParse('${o['endsAt']}');
+    if (ends == null || !ends.isAfter(DateTime.now())) return null;
+    final item = o['itemId'], price = o['price'], base = o['basePrice'];
+    if (item is! num || price is! num || base is! num) return null;
+    final local = ends.toUtc().add(const Duration(hours: 3));   // عمّان ثابتة +03:00
+    String two(int n) => n.toString().padLeft(2, '0');
+    return (
+      itemId: item.toInt(),
+      itemName: '${o['itemName'] ?? ''}',
+      price: price.toDouble(),
+      base: base.toDouble(),
+      until: '${two(local.hour)}:${two(local.minute)}',
+    );
+  }
+
+  /// خصم العرض على السلّة: وحدةٌ واحدة من صنفه (نفس قاعدة الخادم)
+  double get _offerOff {
+    final o = _offerLive;
+    if (o == null || !_cart.lines.any((l) => l.itemId == o.itemId && !l.isBundle)) return 0;
+    return ((o.base - o.price) * 100).roundToDouble() / 100;
+  }
+
+  double get _payTotal => _cart.total - _offerOff;
+
+  Future<void> _loadMinStrip() async {
+    if (_ctx == null || _browse) return;
+    try {
+      final r = await ApiClient.instance.get('/api/fnb/min-status');
+      if (!mounted || r is! Map) return;
+      final text = r['text'];
+      setState(() {
+        _minStrip = r['success'] == true && r['active'] == true && text is String && text.isNotEmpty
+            ? (text: text, covered: ((r['remaining'] as num?) ?? 0) <= 0.004)
+            : null;
+      });
+    } catch (_) {}
   }
 
   void _startPolling() {
@@ -226,7 +323,10 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
     try {
       final r = await ApiClient.instance.get('/api/fnb/menu', query: {'activityId': activityId});
       if (!mounted || r is! Map || r['success'] != true) return;
-      setState(() => _menu = _parseItems(r));
+      setState(() {
+        _menu = _parseItems(r);
+        _offer = r['offer'] is Map ? Map<String, dynamic>.from(r['offer']) : null;
+      });
     } catch (_) {}
   }
 
@@ -255,6 +355,7 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
             .map((e) => FnbMyOrder.fromJson(Map<String, dynamic>.from(e)))
             .toList();
       });
+      unawaited(_loadMinStrip());
     } catch (_) {}
   }
 
@@ -446,6 +547,8 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
         });
         await _loadOrders();
         if (!mounted) return;
+        // 🏷️ العرض استُعمل ⟵ يختفي سعره من البلاطة
+        if (_offer != null) unawaited(_loadMenu(_ctx!.activityId));
         // ✅ التأكيد لافتةٌ داخل «طلباتي» — إشعارٌ عابر هنا كان يُرسم تحت الورقة فلا يُرى
         final order = r['order'];
         final id = order is Map ? order['id'] : r['orderId'];
@@ -664,6 +767,18 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
     return Stack(children: [
       Column(children: [
         _header(),
+        // 🔔 حدّ الطلب: كم الحدّ وكم طلب — يتجدّد مع طلباته
+        if (!_ro && _minStrip != null)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(
+              color: _minStrip!.covered ? const Color(0x124FD3A3) : kGoldBg,
+              border: Border(bottom: BorderSide(color: _minStrip!.covered ? const Color(0x404FD3A3) : kGoldBorder)),
+            ),
+            child: Text('${_minStrip!.covered ? '✓ ' : ''}${_minStrip!.text}',
+                style: ar(14, color: _minStrip!.covered ? const Color(0xFF7FE0BC) : kGoldFg, weight: FontWeight.bold)),
+          ),
         // 💨 من استلم أرجيلةً يرى خدماتها فوق المنيو — لا مخبّأةً في «طلباتي» وحدها
         if (!_ro && _ctx != null && _svcAvailable)
           InkWell(
@@ -1035,6 +1150,10 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
           _sel = {};
         }),
         onQty: (d) => _mutateCart(_cart.changeQty(FnbCartLine.makeKey(it.id, const [], const []), d)),
+        offer: () {
+          final o = _offerLive;
+          return o != null && o.itemId == it.id ? (price: o.price, was: o.base, until: o.until) : null;
+        }(),
       );
 
   // ══════════════════════════════════════════════════════
@@ -1046,7 +1165,7 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
     final safe = widget.embedded ? (sysBottom > 8 ? sysBottom : 8.0) : sysBottom;
     return Semantics(
       button: true,
-      label: 'سلّتك: ${itemsCount(_cart.count)} بـ ${jod(_cart.total)}، لم تُرسَل بعد. راجع وأرسل',
+      label: 'سلّتك: ${itemsCount(_cart.count)} بـ ${jod(_payTotal)}، لم تُرسَل بعد. راجع وأرسل',
       excludeSemantics: true,
       child: InkWell(
         onTap: _openCartDrawer,
@@ -1076,7 +1195,7 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
                   Text.rich(
                     TextSpan(children: [
                       const TextSpan(text: 'سلّتك · '),
-                      TextSpan(text: jod(_cart.total)),
+                      TextSpan(text: jod(_payTotal)),
                     ]),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1115,7 +1234,7 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
   Future<void> _confirmLeave() async {
     final leave = await _modal<bool>((ctx) => OrderSheetShell(
           title: 'سلّتك لم تُرسَل',
-          subtitle: '${itemsCount(_cart.count)} · ${jod(_cart.total)}',
+          subtitle: '${itemsCount(_cart.count)} · ${jod(_payTotal)}',
           subtitleWarn: true,
           body: Text('الأصناف في سلّتك لم تصل المكان بعد. إن أغلقت الآن تُمسح السلّة.',
               style: ar(15, color: kInkMid, height: 1.6)),
@@ -1236,7 +1355,7 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
 
             return OrderSheetShell(
               title: 'سلّتك',
-              subtitle: 'لم تُرسَل بعد — ${itemsCount(_cart.count)} · ${jod(_cart.total)}',
+              subtitle: 'لم تُرسَل بعد — ${itemsCount(_cart.count)} · ${jod(_payTotal)}',
               subtitleWarn: true,
               body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 if (_err.isNotEmpty) ...[
@@ -1254,6 +1373,19 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
                       _clientKey = null;
                       _cart = FnbCart(lines: _cart.lines.where((x) => x.key != l.key).toList());
                     }),
+                  ),
+                if (_offerOff > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0x12FFFFFF)))),
+                    child: Row(children: [
+                      Expanded(
+                        child: Text('عرض ${_offerLive?.itemName ?? ''} (حبّة وحدة)',
+                            style: ar(14.5, color: kGoldFg, weight: FontWeight.bold)),
+                      ),
+                      Text('−${_offerOff.toStringAsFixed(2)}',
+                          textDirection: TextDirection.ltr, style: ar(15, color: kGoldFg, weight: FontWeight.w800)),
+                    ]),
                   ),
                 const SizedBox(height: 12),
                 TextField(
@@ -1303,7 +1435,7 @@ class _OrderScreenState extends State<OrderScreen> with WidgetsBindingObserver {
                         alignment: Alignment.center,
                         decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), gradient: kAmberGradient),
                         child: Text(
-                          _sending ? 'جارٍ الإرسال…' : 'إرسال الطلب · ${jod(_cart.total)}',
+                          _sending ? 'جارٍ الإرسال…' : 'إرسال الطلب · ${jod(_payTotal)}',
                           style: ar(15.5, color: kAmberOnText, weight: FontWeight.w800),
                         ),
                       ),
