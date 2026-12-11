@@ -65,7 +65,10 @@ services:
 
       # الويبهوك عبر BullMQ: لا يضيع حدثٌ إن أُعيد تشغيل خادم المافيا أثناء النشر
       REDIS_ENABLED: 'true'
-      REDIS_HOST: redis
+      # ⚠️ اسم الحاوية لا «redis»: البوّابة على شبكة mafia-prod_default أيضاً، وهناك «redis» هو redis المافيا.
+      # بـ«redis» عملت بوّابتا الدون ولوتشيا على طابورٍ واحد فسحبت لوتشيا أحداث الدون وأسقطتها (2026-12-11).
+      # نسخة خطٍّ آخر (mafia-wa2…) تضع اسم redis الخاصّ بها هنا.
+      REDIS_HOST: mafia-wa-redis
       REDIS_PORT: 6379
       QUEUE_ENABLED: 'true'
 
