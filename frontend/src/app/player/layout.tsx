@@ -11,6 +11,7 @@ import { usePushNotifications } from '@/hooks/usePushNotifications';
 import ConsentGate from '@/components/ConsentGate';
 import WelcomeScene from '@/components/WelcomeScene';
 import { GuideProvider } from '@/components/guide/GuideProvider';
+import VenueAlertLayer from '@/components/VenueAlertLayer';
 
 // ── الصفحات التي لا تحتاج تسجيل دخول ──
 const PUBLIC_PATHS = ['/player/login', '/player/debug-push'];
@@ -451,6 +452,8 @@ function PlayerLayoutBody({ children }: { children: React.ReactNode }) {
       <WaNumberGate />
       {/* 📍 إذن الموقع — تمهيدٌ أوّل فتحة، ثمّ قراءةٌ صامتة في كلّ فتحة */}
       <LocationGate />
+      {/* 🔔 تذكير حدّ الطلب من المكان — ينتظر لحظةً لا تهمّ اللعب */}
+      <VenueAlertLayer />
       <BottomNav />
     </div>
     </GuideProvider>

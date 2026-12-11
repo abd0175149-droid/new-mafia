@@ -1128,6 +1128,22 @@ export default function PlayerFlow({ initialRoomCode = '', inviteFlag = false, i
     };
   }, []);
 
+  // 🔔 مرحلة اللعبة على الجسم — طبقة تذكير حدّ الطلب (VenueAlertLayer) تقرؤها لتنتظر
+  //    الليل والتصويت وتوزيع الأدوار، فلا يغطّي التذكير لحظةً تهمّ اللعب
+  useEffect(() => {
+    if (gamePhase) document.body.dataset.gamePhase = gamePhase;
+    else delete document.body.dataset.gamePhase;
+  }, [gamePhase]);
+  useEffect(() => () => { delete document.body.dataset.gamePhase; }, []);
+
+  // 🔔 «شوف المنيو» من التذكير ⟵ ورقة الطلب داخل اللعبة (لا مغادرة الغرفة).
+  //    preventDefault يقول للطبقة إنّنا تولّينا الأمر؛ بلا منيو هنا تذهب هي لصفحة الطلب.
+  useEffect(() => {
+    const onOpenMenu = (e: Event) => { if (fnbReady) { e.preventDefault(); setIsOrderOpen(true); } };
+    window.addEventListener('mafia:open-menu', onOpenMenu);
+    return () => window.removeEventListener('mafia:open-menu', onOpenMenu);
+  }, [fnbReady]);
+
   // ── مزامنة خفية — الاستماع لبدء اللعبة + توزيع الأدوار ──
   useEffect(() => {
     if ((step !== 'done' && step !== 'rejoined') || !on) return;

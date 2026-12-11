@@ -608,6 +608,18 @@ const OrderPanel = forwardRef<OrderPanelHandle, Props>(function OrderPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [player, browse]);
 
+  // 🔔 شريط حدّ الطلب: الحدّ وما طلبه الليلة — يتجدّد مع كلّ تحديثٍ لطلباته (إرسال، إلغاء، مسحٌ دوريّ)
+  const [minStrip, setMinStrip] = useState<{ text: string; covered: boolean } | null>(null);
+  useEffect(() => {
+    if (!ctx || browse) { setMinStrip(null); return; }
+    let live = true;
+    fetch('/api/fnb/min-status', { headers })
+      .then(r => r.json())
+      .then(d => { if (live) setMinStrip(d.success && d.active && d.text ? { text: d.text, covered: (d.remaining ?? 0) <= 0.004 } : null); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [ctx, browse, headers, myOrders]);
+
   useEffect(() => {
     if (!ctx) return;
     const refresh = () => { if (document.visibilityState !== 'visible') return; loadOrders(ctx.activityId); loadSvc(); };
@@ -992,6 +1004,14 @@ const OrderPanel = forwardRef<OrderPanelHandle, Props>(function OrderPanel({
           </span>
           <span className="text-[13px] shrink-0" style={{ color: INK.mid }}>اطلب ←</span>
         </button>
+      )}
+
+      {/* 🔔 الحدّ الأدنى الليلة وما طلبه — سطرٌ ثابت فوق المنيو حين يسري عليه */}
+      {!ro && minStrip && (
+        <div className="shrink-0 w-full px-3.5 py-2 border-b text-[13.5px] font-bold"
+          role="status" style={{ background: minStrip.covered ? 'rgba(79,211,163,0.07)' : GOLD.bg, borderColor: minStrip.covered ? 'rgba(79,211,163,0.25)' : GOLD.bd, color: minStrip.covered ? '#7FE0BC' : GOLD.fg }}>
+          {minStrip.covered ? '✓ ' : ''}{minStrip.text}
+        </div>
       )}
 
       {noCtx ? NoCtx : items.length === 0 ? (
