@@ -45,6 +45,8 @@ interface Row {
   venueDiscount?: number; venueDiscountReason?: string | null;
   /** 💳 تكملةٌ دفعها قبل الليلة تنخصم من طلبه اللاحق */
   minCredit?: number;
+  /** 🔔 ما جرى لتذكير حدّ الطلب («ذُكّر 22:40 · قرأه 22:41») — حين التذكير مفعّل للمكان */
+  reminderProof?: string | null;
   payMethod: string | null; paymentId: number | null; paidForBy: string | null; groupId: number | null;
   /** 🎁 ضيافة كاملة · 🧾 لم يدفع (السبب) · 💳 دينٌ من ليلة سابقة (تاريخها) */
   fullComp?: boolean; compAmount?: number; writeoffReason?: string | null; debtFrom?: string | null;
@@ -98,11 +100,11 @@ const latinDigits = (s: string) => s.replace(/[٠-٩]/g, d => String(d.charCodeA
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** ما عليه بكلماتٍ عاديّة — لا «حدّ أدنى · بلا فاتورة» */
-function plainLines(r: Row): { label: string; v: number }[] {
-  const out: { label: string; v: number }[] = [];
+function plainLines(r: Row): { label: string; v: number; note?: string | null }[] {
+  const out: { label: string; v: number; note?: string | null }[] = [];
   if (r.ordersTotal > 0) out.push({ label: 'مشروبات وأكل', v: r.ordersTotal });
   if (r.waterCharge > 0) out.push({ label: 'مياه', v: r.waterCharge });
-  if (r.minTopup > 0) out.push({ label: 'باقي الحدّ الأدنى', v: r.minTopup });
+  if (r.minTopup > 0) out.push({ label: 'باقي الحدّ الأدنى', v: r.minTopup, note: r.reminderProof });
   if (r.loyaltyDiscount > 0) out.push({ label: 'مشروب بطاقة الولاء', v: -r.loyaltyDiscount });
   if ((r.venueDiscount ?? 0) > 0) out.push({ label: r.venueDiscountReason ? `خصم — ${r.venueDiscountReason}` : 'خصم', v: -(r.venueDiscount ?? 0) });
   if ((r.minCredit ?? 0) > 0) out.push({ label: 'ينخصم: تكملة دفعها قبل', v: -(r.minCredit ?? 0) });
@@ -811,7 +813,12 @@ export default function VenueInvoicesPage() {
             <>
               {lines.map(l => (
                 <div key={l.label} className="flex justify-between gap-3 text-[16px]" style={{ padding: '10px 0', borderBottom: `1px solid ${EM.line}` }}>
-                  <span>{l.label}</span><span className="vc-num">{l.v < 0 ? '− ' : ''}{f2(Math.abs(l.v))}</span>
+                  <span className="min-w-0">
+                    {l.label}
+                    {/* 🔔 إثبات التذكير — يرجع له الكاشير حين يستغرب الزبون التكملة */}
+                    {l.note && <span className="flex items-center gap-1 mt-0.5 text-[13px]" style={{ color: TX.dim }}><Icon name="bell" size={13} color={TX.dim} />{l.note}</span>}
+                  </span>
+                  <span className="vc-num">{l.v < 0 ? '− ' : ''}{f2(Math.abs(l.v))}</span>
                 </div>
               ))}
               {primary.isFree && <div className="text-[15px]" style={{ padding: '10px 0', color: TX.dim, borderBottom: `1px solid ${EM.line}` }}>حجزٌ مجّانيّ — بلا دخول لعبة</div>}

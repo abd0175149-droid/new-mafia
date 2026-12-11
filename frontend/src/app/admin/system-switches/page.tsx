@@ -138,6 +138,16 @@ const SWITCHES: SwitchDef[] = [
     },
   },
   {
+    key: 'min-reminder', getPath: '/api/venue-alerts/admin', putPath: '/api/venue-alerts',
+    title: 'تذكير حدّ الطلب',
+    hint: s => <>
+      {s.enabled
+        ? 'يعمل في كلّ الأماكن — النادل يرسل التذكير من «في الغرفة»، ويظهر على هاتف اللاعب بين الأدوار'
+        : 'مطفأ في الأماكن الحقيقيّة — يُشغَّل بعد وصول التحديث لهواتف اللاعبين'}
+      <span className="dash-sw-more">موقع الاختبار يعمل دائماً.{s.by ? ` · آخر تبديل: ${s.by}` : ''}</span>
+    </>,
+  },
+  {
     key: 'wa-gate', getPath: '/api/admin/wa-gate', putPath: '/api/admin/wa-gate',
     title: 'بوّابة رقم الواتساب',
     hint: s => (s.enabled ? 'تعمل — من رقمه بلا واتساب لا يدخل التطبيق حتّى يربط رقماً عليه واتساب' : 'مطفأة — راجع الأرقام ثمّ شغّلها'),

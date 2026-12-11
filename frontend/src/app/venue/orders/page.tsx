@@ -47,6 +47,17 @@ interface VRoom {
   players: { physicalId: number; playerName: string; joinedAt: string; ordersCount: number; ordersTotal: number }[];
 }
 
+// 🔔 تذكير حدّ الطلب: من عليه تكملة في الغرفة الحيّة، وحالة تذكيره (من الخادم)
+interface MinTarget {
+  playerId: number; seat: number; name: string; ordered: number; remaining: number;
+  sends: number; canSend: boolean; status: string;
+}
+interface MinRoom {
+  activityId: number; activityName: string; minimum: number;
+  targets: MinTarget[]; excluded: { seat: number; name: string; why: string }[];
+}
+const MAX_REMINDERS = 2;
+
 /** عتبة «متأخّر» في السكّة — ١٠ دقائق على عمر المرحلة (نفس عتبة heatPill.late).
  *  تذكير الخادم يبقى على ٥ دقائق (STALL_SEC): ذاك نداءٌ مبكر، وهذا ترتيبٌ للعين. */
 const LATE_SEC = 600;
@@ -206,9 +217,30 @@ export default function VenueOrdersPage() {
       .catch(() => {});
   }, [locationId]);
 
+  // 🔔 لوحة حدّ الطلب — تُطلب دائماً؛ الخادم يقول إن كانت مفعّلة للمكان
+  const [minBoard, setMinBoard] = useState<{ enabled: boolean; rooms: MinRoom[] }>({ enabled: false, rooms: [] });
+  const loadMin = useCallback(() => {
+    if (!locationId) return;
+    apiRef.current.get('/api/venue/min-reminders')
+      .then(({ ok, data: d }) => { if (ok) setMinBoard({ enabled: !!d.enabled, rooms: d.rooms || [] }); })
+      .catch(() => {});
+  }, [locationId]);
+  const sendMin = async (activityId: number, playerIds: number[]): Promise<boolean> => {
+    try {
+      const r = await api.send('/api/venue/min-reminders', 'POST', { activityId, playerIds });
+      if (!r.ok) { show(r.data?.error || 'تعذّر الإرسال', { tone: 'bad' }); return false; }
+      const sent = (r.data.sent || []).length; const skipped = (r.data.skipped || []).length;
+      show(sent > 0
+        ? `وصل التذكير لـ${sent}${skipped ? ` · ما وصل ${skipped}` : ''}`
+        : `ما أُرسل شي — ${r.data.skipped?.[0]?.reason || 'تغيّرت الأرقام'}`, { tone: sent > 0 ? 'ok' : 'bad' });
+      return sent > 0;
+    } catch { show('تعذّر الإرسال', { tone: 'bad' }); return false; }
+    finally { loadMin(); }
+  };
+
   // مستمعو السوكيت يُسجَّلون مرّةً لكلّ مكان — والمحمِّلات تُقرأ من مرجعٍ حديث
-  const loadersRef = useRef({ load, loadSvc, loadRooms });
-  loadersRef.current = { load, loadSvc, loadRooms };
+  const loadersRef = useRef({ load, loadSvc, loadRooms, loadMin });
+  loadersRef.current = { load, loadSvc, loadRooms, loadMin };
 
   const resolveSvc = async (s: VSvc) => {
     setSvcList(prev => prev.filter(x => x.id !== s.id));   // تفاؤليّ — الشاشة لا تنتظر
@@ -221,7 +253,7 @@ export default function VenueOrdersPage() {
     } catch { show('تعذّر الإغلاق — أُعيد الطلب', { tone: 'bad' }); loadSvc(); }
   };
 
-  useEffect(() => { load(); loadSvc(); loadRooms(); }, [load, loadSvc, loadRooms]);
+  useEffect(() => { load(); loadSvc(); loadRooms(); loadMin(); }, [load, loadSvc, loadRooms, loadMin]);
 
   // ⏱️ زمن تحضير الليلة (2026-11-01): من وصول الطلب إلى «سُلّم» — أقلّ / متوسّط / أعلى. يُعاد مع كلّ تغيّرٍ في الطلبات
   const [prep, setPrep] = useState<{ count: number; minSec: number | null; maxSec: number | null; avgSec: number | null } | null>(null);
@@ -248,6 +280,7 @@ export default function VenueOrdersPage() {
       setNow(Date.now());
       show(`طلب جديد من ${data.order.playerName}`);
       L().loadRooms();   // 👥 صاحب الطلب ينتقل فوراً من «لم يطلبوا» إلى «طلبوا»
+      L().loadMin();
       refreshBadges();
     };
     const onUpdated = (data: { orderId: number; status: string }) => {
@@ -255,7 +288,7 @@ export default function VenueOrdersPage() {
       setOrdersList(prev => prev.map(o => o.id === data.orderId
         ? { ...o, status: data.status, statusChangedAt: new Date().toISOString() } : o));
       // 👥 إلغاء طلبٍ وحيد يعيد صاحبه إلى «لم يطلبوا»
-      if (data.status === 'cancelled') L().loadRooms();
+      if (data.status === 'cancelled') { L().loadRooms(); L().loadMin(); }
       refreshBadges();
     };
     // ⏰ الخادم يذكّر بطلبٍ تجاوز ٥ دقائق في مرحلته
@@ -289,10 +322,13 @@ export default function VenueOrdersPage() {
     s.on('fnb:service-done', onSvcDone);
     s.on('fnb:service-stalled', onSvcStalled);
     s.on('fnb:push-blackout', onBlackout);
+    // 🔔 تذكيرٌ أُرسل / ظهر / قُرئ / أُلغي ⟵ الحالة تتحدّث أمام النادل
+    const onMin = () => L().loadMin();
+    s.on('fnb:min-reminder', onMin);
 
     const refresh = () => {
       if (document.visibilityState !== 'visible') return;
-      const l = L(); l.load(); l.loadSvc(); l.loadRooms();
+      const l = L(); l.load(); l.loadSvc(); l.loadRooms(); l.loadMin();
     };
     const iv = setInterval(refresh, 30000);
     document.addEventListener('visibilitychange', refresh);
@@ -306,6 +342,7 @@ export default function VenueOrdersPage() {
       s.off('fnb:service-done', onSvcDone);
       s.off('fnb:service-stalled', onSvcStalled);
       s.off('fnb:push-blackout', onBlackout);
+      s.off('fnb:min-reminder', onMin);
       clearInterval(iv);
       document.removeEventListener('visibilitychange', refresh);
       setLive(false);
@@ -518,6 +555,8 @@ export default function VenueOrdersPage() {
     const noOrder = withMin.filter(p => p.ordersCount === 0).sort((a, b) => b.mins - a.mins);
     const ordered = withMin.filter(p => p.ordersCount > 0).sort((a, b) => a.physicalId - b.physicalId);
     const open = roomOpen.includes(room.activityId);
+    const minRoom = minBoard.enabled ? minBoard.rooms.find(m => m.activityId === room.activityId) : undefined;
+    const owing = minRoom ? minRoom.targets.length : 0;
     const toggle = () => setRoomOpen(p => p.includes(room.activityId) ? p.filter(x => x !== room.activityId) : [...p, room.activityId]);
     const label = (t: string, n: number) => (
       <div className="flex items-center gap-2 mt-2.5 mb-1.5 text-[12.5px] font-bold" style={{ color: TX.dim }}>
@@ -536,6 +575,7 @@ export default function VenueOrdersPage() {
             {noOrder.length > 0
               ? <span style={{ color: TX.amber }}><span className="vc-num">{noOrder.length}</span> لم يطلبوا</span>
               : <span style={{ color: TX.good }}>الكلّ طلب</span>}
+            {owing > 0 && <span style={{ color: TX.amber }}> · <span className="vc-num">{owing}</span> عليهم تكملة</span>}
             {rooms.length > 1 && <span style={{ color: TX.dim }}> · {room.activityName}</span>}
           </span>
           <Icon name="chevron" size={16} color={TX.dim}
@@ -543,6 +583,9 @@ export default function VenueOrdersPage() {
         </button>
         {open && (
           <div className="px-3 pb-3" style={{ borderTop: `1px solid ${EM.line}` }}>
+            {minRoom && (minRoom.targets.length > 0 || minRoom.excluded.length > 0) && (
+              <MinReminderBlock room={minRoom} onSend={ids => sendMin(room.activityId, ids)} />
+            )}
             {noOrder.length > 0 && (
               <>
                 {label('لم يطلبوا — الأقدم جلوساً أوّلاً', noOrder.length)}
@@ -777,6 +820,97 @@ export default function VenueOrdersPage() {
 // ── تذكرة ─────────────────────────────────────────────
 // مكوّنٌ على مستوى الملفّ (لا داخل الصفحة): تعريفه داخلها كان يعيد تركيب كلّ
 // تذكرةٍ مع نبضة الساعة — فتُعاد حركة الدخول ويضيع التركيز من الزرّ.
+/** 🔔 «حدّ الطلب» داخل «في الغرفة»: النادل يختار من عليه تكملة ويرسل له التذكير على هاتفه.
+ *  الحالة من الخادم كما هي («أُرسل 22:40 · التطبيق مغلق» …) — لا نخمّن هنا ما وصل. */
+function MinReminderBlock({ room, onSend }: { room: MinRoom; onSend: (ids: number[]) => Promise<boolean> }) {
+  const [pick, setPick] = useState<number[]>([]);
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState(false);
+  const q = query.trim();
+  const shown = room.targets.filter(t => !q || String(t.seat) === q || t.name.includes(q));
+  const sendable = shown.filter(t => t.canSend).map(t => t.playerId);
+  // ما خرج من اللوحة (طلب، أو بلغ المرّتين) لا يبقى مختاراً
+  const picked = pick.filter(id => room.targets.some(t => t.playerId === id && t.canSend));
+  const allOn = sendable.length > 0 && sendable.every(id => picked.includes(id));
+  const flip = (id: number) => setPick(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+  const go = async () => {
+    if (!picked.length || busy) return;
+    setBusy(true);
+    const ok = await onSend(picked);
+    setBusy(false);
+    if (ok) setPick([]);
+  };
+  const minLabel = Number.isInteger(room.minimum) ? String(room.minimum) : room.minimum.toFixed(2);
+  return (
+    <div className="mt-2.5 rounded-xl p-2.5" style={{ background: 'rgba(204,127,34,.06)', border: '1px solid rgba(204,127,34,.28)' }}>
+      <div className="flex items-center gap-2 text-[13px] font-bold" style={{ color: TX.amber }}>
+        <Icon name="bell" size={16} color={TX.amber} />
+        حدّ الطلب <span className="vc-num">{minLabel}</span>
+        <span className="flex-1 h-px" style={{ background: 'rgba(204,127,34,.25)' }} />
+        <span style={{ color: TX.dim }}>عليهم تكملة <span className="vc-num">{room.targets.length}</span></span>
+      </div>
+      {room.targets.length > 0 && (
+        <>
+          <div className="flex items-center gap-2 mt-2">
+            <label className="flex-1 flex items-center gap-1.5 rounded-lg px-2.5" style={{ background: EM.card, border: `1px solid ${EM.line2}`, height: 40 }}>
+              <Icon name="search" size={15} color={TX.dim} />
+              <input value={query} onChange={e => setQuery(e.target.value)} placeholder="مقعد أو اسم"
+                inputMode="search" aria-label="ابحث عن لاعب بالمقعد أو الاسم"
+                className="flex-1 min-w-0 bg-transparent outline-none text-[14px]" style={{ color: EM.text }} />
+            </label>
+            <Btn h={40} disabled={sendable.length === 0} aria-pressed={allOn}
+              onClick={() => setPick(p => allOn ? p.filter(id => !sendable.includes(id)) : [...p, ...sendable.filter(id => !p.includes(id))])}>
+              {allOn ? 'ولا حدا' : <>الكلّ (<span className="vc-num">{sendable.length}</span>)</>}
+            </Btn>
+          </div>
+          <div className="grid gap-1.5 mt-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(196px, 1fr))' }}>
+            {shown.map(t => {
+              const on = picked.includes(t.playerId);
+              return (
+                <button key={t.playerId} type="button" disabled={!t.canSend} aria-pressed={on} onClick={() => flip(t.playerId)}
+                  className="vc-press flex items-start gap-2 rounded-xl px-2 py-1.5 text-right"
+                  style={{
+                    background: on ? 'rgba(204,127,34,.16)' : EM.card,
+                    border: `1px solid ${on ? '#CC7F22' : EM.line}`,
+                    opacity: t.canSend ? 1 : 0.55,
+                  }}>
+                  <SeatBadge seat={t.seat} size={36} line={on ? '#CC7F22' : undefined} />
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-[13.5px] font-bold truncate">{t.name}</span>
+                    <span className="block text-[12.5px]" style={{ color: TX.sub }}>
+                      طلب بـ<span className="vc-num">{t.ordered.toFixed(2)}</span> · باقي <span className="vc-num" style={{ color: TX.amber }}>{t.remaining.toFixed(2)}</span>
+                    </span>
+                    <span className="block text-[12px]" style={{ color: TX.dim }}>{t.status}</span>
+                    {t.sends > 0 && (
+                      <span className="block text-[11.5px]" style={{ color: t.canSend ? TX.dim : TX.bad }}>
+                        أُرسل <span className="vc-num">{t.sends}</span> من <span className="vc-num">{MAX_REMINDERS}</span>
+                      </span>
+                    )}
+                  </span>
+                  {on && <Icon name="check" size={16} stroke={2.4} color="#CC7F22" />}
+                </button>
+              );
+            })}
+            {shown.length === 0 && <p className="text-[12.5px] py-2" style={{ color: TX.dim }}>ما في حدا بهالمقعد أو الاسم</p>}
+          </div>
+          <Btn kind="primary" full h={46} className="mt-2" disabled={!picked.length || busy} onClick={go}
+            style={{ opacity: !picked.length || busy ? 0.5 : 1 }}>
+            <Icon name="bell" size={17} />
+            {busy ? 'يُرسل…' : picked.length ? <>أرسل التذكير لـ<span className="vc-num">{picked.length}</span></> : 'اختر من ترسل له'}
+          </Btn>
+        </>
+      )}
+      {room.excluded.length > 0 && (
+        <p className="mt-2 text-[12px] leading-relaxed" style={{ color: TX.dim }}>
+          لا يصلهم: {room.excluded.map((x, i) => (
+            <span key={`${x.seat}-${i}`}>{i > 0 && ' · '}<span className="vc-num">{x.seat}</span> {x.name} ({x.why})</span>
+          ))}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Ticket({ o, now, kds, wide, busy, asking, flashing, onAdvance, onAsk, onKeep, onCancel }: {
   o: VOrder; now: number; kds: boolean; wide: boolean; busy: boolean; asking: boolean; flashing: boolean;
   onAdvance: () => void; onAsk: () => void; onKeep: () => void; onCancel: () => void;
