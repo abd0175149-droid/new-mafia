@@ -19,6 +19,7 @@ import { waConversations, waMessages, waCustomerNotes, waOptouts, waMessageTempl
 import { players } from '../schemas/player.schema.js';
 import { normalizeLocalPhone } from '../utils/phone.util.js';
 import { pickChannel, cloudWindowOpen } from '../services/wa-transport/router.js';
+import { lineById } from '../services/wa-transport/lines.js';
 import { authenticate, adminOnly } from '../middleware/auth.js';
 import {
   processWebhookPayload,
@@ -46,6 +47,24 @@ const lastMsgFilter = sql`m.deleted_at IS NULL AND m.msg_type <> 'reaction' AND 
 /** وقتٌ من استعلامٍ خام (نصّ بلا منطقة: «2026-10-24 05:03:02») ⟵ ISO بتوقيت UTC — وإلّا قرأه المتصفّح محلّيّاً فتأخّر ٣ ساعات */
 const isoUtc = (v: any): string | null => v instanceof Date ? v.toISOString()
   : v ? new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(String(v)) ? String(v) : String(v).replace(' ', 'T') + 'Z').toISOString() : null;
+/**
+ * 👨‍👩‍👦 فلتر رقمٍ من العيلة (?line=<id>): محادثاتٌ ورسائلُ على ذلك الخطّ وحده.
+ * غير المقروء لا يُعدّ لكلّ خطّ (يُحسب للمحادثة كلّها)، فعرضُ الخطّ يستعمل العدّاد الكلّيّ.
+ */
+function lineView(req: Request): { id: number; kind: 'cloud' | 'web' } | null {
+  const id = parseInt(String(req.query.line || ''));
+  if (!id) return null;
+  const l = lineById(id);
+  return l ? { id: l.id, kind: l.kind === 'cloud' ? 'cloud' : 'web' } : null;
+}
+function lineViewSql(lineId: number) {
+  return {
+    unread: sql`"wa_conversations"."unread_count"`,
+    inbound: sql`(SELECT MAX(m.created_at) FROM wa_messages m WHERE m.conversation_id = "wa_conversations"."id" AND m.line_id = ${lineId} AND m.direction = 'in')`,
+    lastAt: sql`(SELECT MAX(m.created_at) FROM wa_messages m WHERE m.conversation_id = "wa_conversations"."id" AND m.line_id = ${lineId} AND ${lastMsgFilter})`,
+  };
+}
+
 function viewSql(ch: string) {
   const lastAt = ch
     ? sql`(SELECT MAX(m.created_at) FROM wa_messages m WHERE m.conversation_id = "wa_conversations"."id" AND m.channel = ${ch} AND ${lastMsgFilter})`
@@ -277,11 +296,13 @@ router.get('/conversations', authenticate, adminOnly, async (req: Request, res: 
     const limit = Math.min(parseInt(String(req.query.limit)) || 50, 200);
     const offset = parseInt(String(req.query.offset)) || 0;
     // 🔀 فلتر الرقم: محادثاتٌ فيها رسائل على ميتا / على رقم الأعمال (الكلّ = بلا شرط)
-    const ch = ['cloud', 'web'].includes(String(req.query.channel)) ? String(req.query.channel) : '';
-    const v = viewSql(ch);
+    const lv = lineView(req);
+    const ch = lv ? '' : ['cloud', 'web'].includes(String(req.query.channel)) ? String(req.query.channel) : '';
+    const v = lv ? lineViewSql(lv.id) : viewSql(ch);
 
     const conds: any[] = [];
     if (ch) conds.push(sql`EXISTS (SELECT 1 FROM wa_messages m WHERE m.conversation_id = "wa_conversations"."id" AND m.channel = ${ch})`);
+    if (lv) conds.push(sql`EXISTS (SELECT 1 FROM wa_messages m WHERE m.conversation_id = "wa_conversations"."id" AND m.line_id = ${lv.id})`);
     if (q) {
       conds.push(or(
         ilike(waConversations.displayName, `%${q}%`),
@@ -348,10 +369,18 @@ router.get('/conversations', authenticate, adminOnly, async (req: Request, res: 
     if (rows.length) {
       const ids = sql.join(rows.map((c: any) => sql`${c.id}`), sql`, `);
       const lr: any = await db.execute(sql`SELECT DISTINCT ON (conversation_id) conversation_id, created_at, body
-        FROM wa_messages WHERE conversation_id IN (${ids}) ${ch ? sql`AND channel = ${ch}` : sql``} AND deleted_at IS NULL AND msg_type <> 'reaction'
+        FROM wa_messages WHERE conversation_id IN (${ids}) ${ch ? sql`AND channel = ${ch}` : sql``} ${lv ? sql`AND line_id = ${lv.id}` : sql``} AND deleted_at IS NULL AND msg_type <> 'reaction'
           AND status NOT IN ('queued', 'sending', 'failed')
         ORDER BY conversation_id, created_at DESC, id DESC`);
       for (const r of (lr.rows || lr)) lastOnCh.set(Number(r.conversation_id), { at: r.created_at, preview: String(r.body || '').slice(0, 120) });
+    }
+    // 👨‍👩‍👦 أيّ أرقامٍ راسلها كلّ عميل (رموزها في صفّ القائمة)
+    const lineIdsOf = new Map<number, number[]>();
+    if (rows.length) {
+      const ids = sql.join(rows.map((c: any) => sql`${c.id}`), sql`, `);
+      const li: any = await db.execute(sql`SELECT conversation_id, array_agg(DISTINCT line_id) AS line_ids
+        FROM wa_messages WHERE conversation_id IN (${ids}) AND direction = 'in' AND line_id IS NOT NULL GROUP BY conversation_id`);
+      for (const r of (li.rows || li)) lineIdsOf.set(Number(r.conversation_id), (r.line_ids || []).map(Number));
     }
 
     // حقول محسوبة للواجهة (الفلترة صارت في الاستعلام أعلاه)
@@ -364,6 +393,7 @@ router.get('/conversations', authenticate, adminOnly, async (req: Request, res: 
         avatarUrl: c.playerId ? (avatars.get(c.playerId) || null) : null,
         playerName: c.playerId ? (pnames.get(c.playerId) || null) : null,
         botActive: isBotActive(c),
+        lineIds: lineIdsOf.get(c.id) || [],
         ...routeInfo(c),
       };
     });
@@ -383,10 +413,13 @@ router.get('/conversations/counts', authenticate, adminOnly, async (req: Request
   try {
     const db = getDB();
     if (!db) return res.status(503).json({ error: 'DB unavailable' });
-    const ch = ['cloud', 'web'].includes(String(req.query.channel)) ? String(req.query.channel) : '';
-    const chWhere = ch ? sql`WHERE EXISTS (SELECT 1 FROM wa_messages m WHERE m.conversation_id = c.id AND m.channel = ${ch})` : sql``;
+    const lv = lineView(req);
+    const ch = lv ? '' : ['cloud', 'web'].includes(String(req.query.channel)) ? String(req.query.channel) : '';
+    const chWhere = lv ? sql`WHERE EXISTS (SELECT 1 FROM wa_messages m WHERE m.conversation_id = c.id AND m.line_id = ${lv.id})`
+      : ch ? sql`WHERE EXISTS (SELECT 1 FROM wa_messages m WHERE m.conversation_id = c.id AND m.channel = ${ch})` : sql``;
     const unread = ch === 'web' ? sql`c.unread_web` : ch === 'cloud' ? sql`(c.unread_count - c.unread_web)` : sql`c.unread_count`;
-    const inbound = ch === 'web' ? sql`c.web_last_inbound_at` : ch === 'cloud' ? sql`c.cloud_last_inbound_at` : sql`c.last_inbound_at`;
+    const inbound = lv ? sql`(SELECT MAX(m.created_at) FROM wa_messages m WHERE m.conversation_id = c.id AND m.line_id = ${lv.id} AND m.direction = 'in')`
+      : ch === 'web' ? sql`c.web_last_inbound_at` : ch === 'cloud' ? sql`c.cloud_last_inbound_at` : sql`c.last_inbound_at`;
     const r: any = await db.execute(sql`
       SELECT
         COUNT(*)::int AS "all",
@@ -429,12 +462,14 @@ router.get('/conversations/:id/messages', authenticate, adminOnly, async (req: R
     const conds: any[] = [eq(waMessages.conversationId, convId)];
     if (before > 0) conds.push(sql`(${waMessages.createdAt}, ${waMessages.id}) < (SELECT b.created_at, b.id FROM wa_messages b WHERE b.id = ${before})`);
     // 🔀 رسائل رقمٍ واحد فقط (ميتا أو رقم الأعمال) — الكلّ بلا شرط
-    const chF = ['cloud', 'web'].includes(String(req.query.channel)) ? String(req.query.channel) : '';
-    if (chF) conds.push(eq(waMessages.channel, chF));
+    const lv = lineView(req);
+    const chF = lv ? '' : ['cloud', 'web'].includes(String(req.query.channel)) ? String(req.query.channel) : '';
+    const viewConds = [...(chF ? [eq(waMessages.channel, chF)] : []), ...(lv ? [eq(waMessages.lineId, lv.id)] : [])];
+    conds.push(...viewConds);
     // ⏳ ما في الطابور لم يخرج بعد: لا يدخل الخيط (يضع نفسه قبل ردودٍ تصل بعده) — يُعاد وحده شريطاً تحت الخيط
     conds.push(sql`${waMessages.status} NOT IN ('queued', 'sending')`);
     const pending = before > 0 ? [] : await db.select().from(waMessages)
-      .where(and(eq(waMessages.conversationId, convId), sql`${waMessages.status} IN ('queued', 'sending')`, ...(chF ? [eq(waMessages.channel, chF)] : [])))
+      .where(and(eq(waMessages.conversationId, convId), sql`${waMessages.status} IN ('queued', 'sending')`, ...viewConds))
       .orderBy(waMessages.id).limit(50);
 
     const messages = await db
@@ -497,7 +532,8 @@ router.post('/conversations/:id/read', authenticate, adminOnly, async (req: Requ
     if (!db) return res.status(503).json({ error: 'DB unavailable' });
     const convId = parseInt(req.params.id);
     // 🔀 عرض رقمٍ واحد يقرأ رسائل ذلك الرقم وحده — غير المقروء على الرقم الآخر يبقى
-    const ch = String(req.query.channel || '');
+    //    (عرض خطٍّ من العيلة يقرأ قناته: خطوط الويب تتشارك عدّاد unread_web)
+    const ch = lineView(req)?.kind || String(req.query.channel || '');
     const patch: any = ch === 'web'
       ? { unreadCount: sql`GREATEST(${waConversations.unreadCount} - ${waConversations.unreadWeb}, 0)`, unreadWeb: 0 }
       : ch === 'cloud'

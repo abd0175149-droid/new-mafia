@@ -8,7 +8,7 @@
 // القرارات المعتمدة: فتح المحادثة يعلّمها مقروءة، الرد اليدوي يوقف البوت
 // 30 دقيقة (الشريط الأصفر)، المفتاح إيقاف دائم، صوت تنبيه قابل للكتم.
 
-import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
+import { useEffect, useState, useMemo, useCallback, useRef, type ReactNode } from 'react';
 import { getSocket } from '@/lib/socket';
 import { swalConfirm, swalAlert, swalToast } from '@/lib/swal';
 import BookingForm from '../components/BookingForm';
@@ -21,7 +21,7 @@ import ChannelsSection from './ChannelsSection';
 import LineContactsSection from './LineContactsSection';
 import LinesSection from './LinesSection';
 import ServiceTab from './ServiceTab';
-import { apiFetch, getUser, API_URL, MUTE_KEY, WA_CAPTION_MAX, RANK_AR, ROLE_AR, FILTERS, SORTS, WIN_SORTS, fmtLeft, winTone, fmtTime, fmtWhen, fmtDay, intlPhone, CONV_PAGE, MSG_PAGE, isPendingMsg, chOf, CH_AR, inView, viewUnread, readInView, withoutPreview, insertByTime, windowHoursLeft, playPing, Ticks, SourceTag, messageInfoText, type InboxCh } from './wa-lib';
+import { apiFetch, getUser, API_URL, MUTE_KEY, WA_CAPTION_MAX, RANK_AR, ROLE_AR, FILTERS, SORTS, WIN_SORTS, fmtLeft, winTone, fmtTime, fmtWhen, fmtDay, intlPhone, CONV_PAGE, MSG_PAGE, isPendingMsg, chOf, CH_AR, inView, viewUnread, readInView, withoutPreview, insertByTime, windowHoursLeft, playPing, Ticks, SourceTag, messageInfoText, lineOfView, setLineKinds, type InboxCh } from './wa-lib';
 import { AudioBubble, ImageBubble, OutVideoBubble, OutImageBubble, FileBubble, ConvAvatar, InteractiveBubble, ChoiceReplyBubble, ixOptions, ixReplyId } from './bubbles';
 import { BotSettingsView } from './BotSettings';
 import { useVisibleViewport } from '@/hooks/useVisibleViewport';
@@ -58,11 +58,11 @@ export default function WhatsAppInboxPage() {
   const [sort, setSort] = useState<string>('recent');
   // 🔀 فلتر الرقم: كلّ المحادثات · رسائل رقم ميتا · رسائل رقم الأعمال — يُحفظ في المتصفّح
   const [inboxCh, setInboxCh] = useState<InboxCh>(() => {
-    try { const v = localStorage.getItem('wa_inbox_channel'); return v === 'cloud' || v === 'web' ? v : 'all'; } catch { return 'all'; }
+    try { const v = localStorage.getItem('wa_inbox_channel') || ''; return v === 'cloud' || v === 'web' || /^line:\d+$/.test(v) ? v as InboxCh : 'all'; } catch { return 'all'; }
   });
   const inboxChRef = useRef(inboxCh);
   useEffect(() => { inboxChRef.current = inboxCh; try { localStorage.setItem('wa_inbox_channel', inboxCh); } catch { /* لا شيء */ } }, [inboxCh]);
-  const chQs = (ch: string) => (ch === 'all' ? '' : `&channel=${ch}`);
+  const chQs = (ch: string) => (ch === 'all' ? '' : lineOfView(ch) != null ? `&line=${lineOfView(ch)}` : `&channel=${ch}`);
   const [counts, setCounts] = useState<Record<string, number> | null>(null);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -147,7 +147,23 @@ export default function WhatsAppInboxPage() {
   }, [filter, sort, q, inboxCh]);
 
   useEffect(() => { loadConvs(); }, [loadConvs]);
-  useEffect(() => { apiFetch('/api/whatsapp/lines/brief').then((d: any) => setWaLines({ mode: d?.mode || '', lines: d?.lines || [] })).catch(() => {}); }, []);
+  // 👨‍👩‍👦 وضع النقل وأصوات الأرقام: يُعاد كلّ دقيقة وعند العودة للصفحة — كان يُقرأ مرّةً عند الفتح فبقيت
+  //    صفحةٌ مفتوحة قبل تشغيل «العيلة» على الشكل القديم حتّى التحديث (2026-12-12)
+  useEffect(() => {
+    const load = () => apiFetch('/api/whatsapp/lines/brief').then((d: any) => {
+      const lines = d?.lines || [];
+      setLineKinds(lines);
+      setWaLines(prev => {
+        const next = { mode: d?.mode || '', lines };
+        return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+      });
+    }).catch(() => {});
+    load();
+    const t = setInterval(load, 60_000);
+    const onFocus = () => load();
+    window.addEventListener('focus', onFocus);
+    return () => { clearInterval(t); window.removeEventListener('focus', onFocus); };
+  }, []);
   useEffect(() => { setSendLine(null); }, [selId]);
 
   // ── المحادثات الأقدم بالتمرير: ٢٠ كلّ مرّة بنفس الفلتر والترتيب والرقم المعروض ──
@@ -713,6 +729,28 @@ export default function WhatsAppInboxPage() {
     return waLines.lines.filter((l: any) => l.enabled && !l.retired && (l.kind === 'cloud' ? !!conv.cloudWindowOpen : warm.has(Number(l.id))));
   }, [familyMode, conv, waLines]);
   const replyLine = lineMap.get(Number(sendLine ?? conv?.sendLineId));
+  // 🔀 أزرار «أيّ رقم»: في العيلة الكلّ ثمّ صوتٌ صوت (الفعّالة)، وخارجها القناتان كما كانتا
+  const familyLines = useMemo(() => waLines.lines.filter((l: any) => l.enabled && !l.retired), [waLines]);
+  const chOptions = useMemo(() => (familyMode
+    ? [['all', 'الكلّ'] as const, ...familyLines.map((l: any) => [`line:${l.id}` as InboxCh, <span key={l.id} style={{ color: l.color }}>{l.emoji} {l.name}</span>] as const)]
+    : [['all', 'الرقمان'], ['cloud', <><Cloud style={{ color: 'var(--ch-meta)' }} />ميتا</>], ['web', <><Smartphone style={{ color: 'var(--ch-web)' }} />الأعمال</>]] as const
+  ) as ReadonlyArray<readonly [InboxCh, ReactNode]>, [familyMode, familyLines]);
+  // عرضٌ لا يناسب الوضع الحاليّ (خطٌّ خارج العيلة، أو قناةٌ داخلها) ⟵ «الكلّ»
+  useEffect(() => {
+    if (!waLines.mode) return;
+    const id = lineOfView(inboxCh);
+    if (familyMode ? (inboxCh !== 'all' && !familyLines.some((l: any) => Number(l.id) === id)) : id != null) setInboxCh('all');
+  }, [waLines, familyMode, familyLines, inboxCh]);
+  const viewLine = lineMap.get(Number(lineOfView(inboxCh)));
+  // أصوات هذه المحادثة: ما راسله العميل (صفّ القائمة + الأرقام الدافئة) — أزرار عرضٍ داخل المحادثة
+  const convLines = useMemo(() => {
+    if (!familyMode || !conv) return [] as any[];
+    const ids = new Set<number>([
+      ...((convs.find(c => c.id === conv.id)?.lineIds || []) as number[]).map(Number),
+      ...((conv.warmLines || []) as any[]).map((x: any) => Number(x.lineId)),
+    ]);
+    return familyLines.filter((l: any) => ids.has(Number(l.id)));
+  }, [familyMode, conv, convs, familyLines]);
   const winH = conv ? (viaWeb ? 999 : windowHoursLeft(conv.cloudLastInboundAt ?? conv.lastInboundAt)) : 0;
   const capOver = img ? draft.trim().length - WA_CAPTION_MAX : 0;   // الزائدُ عن حدّ التعليق
   // 🔀 في عرض رقمٍ واحد: «آخر رسالةٍ منه» من ذلك الرقم، وتنبيهٌ إن كان الردّ سيخرج من الرقم الآخر
@@ -720,7 +758,9 @@ export default function WhatsAppInboxPage() {
   const lastInView = !conv ? null
     : (inboxCh === 'web' ? conv.webLastInboundAt : inboxCh === 'cloud' ? conv.cloudLastInboundAt : conv.lastInboundAt)
       ?? [...messages].reverse().find(m => m.direction === 'in')?.createdAt ?? null;
-  const replyElsewhere: 'cloud' | 'web' | null = conv && inboxCh !== 'all' && (viaWeb ? 'web' : 'cloud') !== inboxCh ? (viaWeb ? 'web' : 'cloud') : null;
+  const replyElsewhere: 'cloud' | 'web' | null = conv && !viewLine && inboxCh !== 'all' && (viaWeb ? 'web' : 'cloud') !== inboxCh ? (viaWeb ? 'web' : 'cloud') : null;
+  // وفي عرض صوتٍ من العيلة: الردّ سيخرج من صوتٍ آخر
+  const replyOtherLine = conv && viewLine && replyLine && Number(replyLine.id) !== Number(viewLine.id) ? replyLine : null;
   const totalUnread = convs.reduce((s, c) => s + viewUnread(c, inboxCh), 0);
 
   // تجميع الرسائل بفواصل الأيام — صفوف الرياكشن لا تُعرض كفقاعات (تظهر شارةً على رسالتها)
@@ -902,7 +942,7 @@ export default function WhatsAppInboxPage() {
         <div className="wa-pane list">
           <div className="tools">
             <div className="wa-only-desk"><Seg block label="أيّ رقم" value={inboxCh} onChange={setInboxCh}
-              options={[['all', 'الرقمان'], ['cloud', <><Cloud style={{ color: 'var(--ch-meta)' }} />ميتا</>], ['web', <><Smartphone style={{ color: 'var(--ch-web)' }} />الأعمال</>]] as const} /></div>
+              options={chOptions} /></div>
             <div className="row">
               <div className="wa-search grow">
                 <Search />
@@ -952,6 +992,11 @@ export default function WhatsAppInboxPage() {
                         </span>
                         <span className="bot">
                           <span className="prev">{c.lastMessagePreview || '—'}</span>
+                          {familyMode && (c.lineIds || []).length > 0 && (
+                            <span className="wa-lineset" title={`راسل: ${(c.lineIds || []).map((id: number) => lineMap.get(Number(id))?.name).filter(Boolean).join('، ')}`}>
+                              {familyLines.filter((l: any) => (c.lineIds || []).map(Number).includes(Number(l.id))).map((l: any) => <span key={l.id}>{l.emoji}</span>)}
+                            </span>
+                          )}
                           {c.needsAttention && <Badge tone="danger" title="حوّلها الدون للإدارة"><Headset />تدخّل</Badge>}
                           <span title={cBot ? 'الدون يردّ' : 'مع موظّف'} style={{ color: cBot ? 'var(--info)' : 'var(--gold)', display: 'inline-flex' }}>{cBot ? <Bot /> : <User />}</span>
                           {unread > 0 && <span className="wa-count">{unread}</span>}
@@ -1013,7 +1058,7 @@ export default function WhatsAppInboxPage() {
                   ) : null}
                   <button type="button" className="wa-pill" aria-pressed={!!botActive} onClick={() => toggleBot()}
                     title={botActive ? 'الدون يردّ — اضغط لإيقافه لهذه المحادثة' : conv.botEnabled ? 'الدون متوقّف مؤقّتاً — اضغط لإيقافه نهائيّاً' : 'الدون متوقّف — اضغط لتفعيله'}>
-                    {botActive ? <Bot /> : <User />}{botActive ? 'الدون يردّ' : 'موظّف'}
+                    {botActive ? <Bot /> : <User />}{botActive ? (familyMode && replyLine ? `${replyLine.emoji} ${replyLine.name} ${replyLine.fem ? 'تردّ' : 'يردّ'}` : 'الدون يردّ') : 'موظّف'}
                   </button>
                   <button type="button" className={`wa-iconbtn wa-only-narrow${mobilePane === 'info' ? ' on' : ''}`} aria-label="لوحة العميل"
                     onClick={() => setMobilePane(mobilePane === 'info' ? 'chat' : 'info')}><PanelLeft /></button>
@@ -1036,6 +1081,18 @@ export default function WhatsAppInboxPage() {
                 </div>
               )}
 
+              {convLines.length > 1 && (
+                <div className="wa-linetabs" role="group" aria-label="عرض صوتٍ واحد">
+                  <button type="button" aria-pressed={inboxCh === 'all'} onClick={() => setInboxCh('all')}>الكلّ</button>
+                  {convLines.map((l: any) => (
+                    <button type="button" key={l.id} aria-pressed={inboxCh === `line:${l.id}`} style={{ ['--lc' as any]: l.color }}
+                      onClick={() => setInboxCh(`line:${l.id}` as InboxCh)}>{l.emoji} {l.name}</button>
+                  ))}
+                </div>
+              )}
+              {replyOtherLine && (
+                <Banner flat tone="info" icon={<CornerUpLeft />}>ردّك هنا سيخرج من <b style={{ color: replyOtherLine.color }}>{replyOtherLine.emoji} {replyOtherLine.name}</b>، فلن يظهر في هذا العرض (يظهر في «{replyOtherLine.name}» و«الكلّ»).</Banner>
+              )}
               {replyElsewhere && (
                 <Banner flat tone="info" icon={<CornerUpLeft />}>ردّك هنا سيخرج من {CH_AR[replyElsewhere]}، فلن يظهر في هذا العرض (يظهر في «{CH_AR[replyElsewhere]}» و«الرقمان»).</Banner>
               )}
@@ -1064,7 +1121,7 @@ export default function WhatsAppInboxPage() {
                       style={familyMode && lineMap.get(Number(m.lineId)) ? { ['--lc' as any]: lineMap.get(Number(m.lineId)).color } : undefined}>
                       {/* ليست من العميل فعلاً — الإدارة تكلّمت بلسانه. السجلّ يقول الحقيقة. */}
                       {inject && <div className="who sys"><VenetianMask />بلسان العميل — كتبها {m.payload?.by || 'الإدارة'} (لم تصل العميل)</div>}
-                      {out && <SourceTag m={m} />}
+                      {out && <SourceTag m={m} line={familyMode ? lineMap.get(Number(m.lineId)) : null} />}
                       {m.deletedAt ? (
                         <p>حُذفت من السجلّ بواسطة {m.deletedBy || 'أدمن'}</p>
                       ) : m.msgType === 'audio' && !out ? (
@@ -1114,7 +1171,7 @@ export default function WhatsAppInboxPage() {
                         <p>{m.body || `[${m.msgType}]`}</p>
                         <div className="meta">
                           {m.msgType === 'video' ? <Video /> : m.msgType === 'image' ? <ImageIcon /> : null}
-                          <span>{m.source === 'broadcast' ? 'بثّ' : m.source === 'staff' ? 'موظّف' : m.source === 'bot' ? 'الدون' : m.source} · {m.status === 'sending' ? 'يُرسل الآن…' : 'ينتظر دوره'}</span>
+                          <span>{m.source === 'broadcast' ? 'بثّ' : m.source === 'staff' ? 'موظّف' : m.source === 'bot' ? (familyMode && lineMap.get(Number(m.lineId)) ? `${lineMap.get(Number(m.lineId)).emoji} ${lineMap.get(Number(m.lineId)).name}` : 'الدون') : m.source} · {m.status === 'sending' ? 'يُرسل الآن…' : 'ينتظر دوره'}</span>
                           <Clock />
                         </div>
                       </div>
@@ -1412,7 +1469,7 @@ export default function WhatsAppInboxPage() {
         <Pop title="تصفية وترتيب" onClose={() => setFilterOpen(false)} label="تصفية وترتيب">
           <Field label="أيّ رقم">
             <Seg block label="أيّ رقم" value={inboxCh} onChange={setInboxCh}
-              options={[['all', 'الرقمان'], ['cloud', <><Cloud style={{ color: 'var(--ch-meta)' }} />ميتا</>], ['web', <><Smartphone style={{ color: 'var(--ch-web)' }} />الأعمال</>]] as const} />
+              options={chOptions} />
           </Field>
           <Field label="الترتيب" htmlFor="wa-sort-m">
             <select className="wa-select" id="wa-sort-m" value={sort} onChange={e => setSort(e.target.value)}>

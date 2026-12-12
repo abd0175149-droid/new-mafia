@@ -106,7 +106,19 @@ export function intlPhone(local: string) { return local ? '+962 ' + local.slice(
 // ══════════════════════════════════════════════════════
 // الخيط: رسائل الرقم المعروض وحده، مرتّبةً بالزمن. القائمة: معاينةُ ووقتُ آخر رسالةٍ على ذلك الرقم.
 // غير المقروء: unread_web جزءٌ من unreadCount (ميتا = الفرق) — فعرضُ رقمٍ لا يقرأ رسائل الآخر.
-export type InboxCh = 'all' | 'cloud' | 'web';
+export type InboxCh = 'all' | 'cloud' | 'web' | `line:${number}`;
+// 👨‍👩‍👦 وضع العيلة: عرضُ رقمٍ بعينه («line:4» = لوتشيا). غير المقروء لا يُعدّ لكلّ خطّ — العدّاد الكلّيّ،
+//    والقراءة تقرأ قناة الخطّ (خطوط الويب تتشارك unread_web) — مرآة الخادم.
+export const lineOfView = (ch: string): number | null => (ch.startsWith('line:') ? Number(ch.slice(5)) || null : null);
+const LINE_KIND = new Map<number, 'cloud' | 'web'>();
+export function setLineKinds(lines: Array<{ id: number; kind: string }>) {
+  LINE_KIND.clear();
+  for (const l of lines) LINE_KIND.set(Number(l.id), l.kind === 'cloud' ? 'cloud' : 'web');
+}
+const chOfView = (ch: InboxCh): 'all' | 'cloud' | 'web' => {
+  const id = lineOfView(ch);
+  return id == null ? (ch as any) : (LINE_KIND.get(id) || 'web');
+};
 // 📄 الصفحات: القائمة ٢٠ محادثة والخيط ٣٠ رسالة — والأقدم يُحمَّل بالتمرير (بترتيب العرض المختار)
 export const CONV_PAGE = 20;
 export const MSG_PAGE = 30;
@@ -114,16 +126,22 @@ export const MSG_PAGE = 30;
 export const isPendingMsg = (m: any) => ['queued', 'sending'].includes(String(m?.status || ''));
 export const chOf = (m: any): 'cloud' | 'web' => (m?.channel === 'web' ? 'web' : 'cloud');
 export const CH_AR: Record<'cloud' | 'web', string> = { cloud: 'رقم ميتا', web: 'رقم الأعمال' };
-export const inView = (m: any, ch: InboxCh) => ch === 'all' || chOf(m) === ch;
+export const inView = (m: any, ch: InboxCh) => {
+  const id = lineOfView(ch);
+  return id != null ? Number(m?.lineId) === id : ch === 'all' || chOf(m) === ch;
+};
 export const viewUnread = (c: any, ch: InboxCh): number =>
-  ch === 'web' ? Number(c?.unreadWeb || 0)
+  lineOfView(ch) != null ? Number(c?.unreadCount || 0)
+  : ch === 'web' ? Number(c?.unreadWeb || 0)
     : ch === 'cloud' ? Math.max(0, Number(c?.unreadCount || 0) - Number(c?.unreadWeb || 0))
       : Number(c?.unreadCount || 0);
 /** أثر «قُرئت» في العرض الحاليّ — مرآة POST /read?channel= في الخادم */
-export const readInView = (c: any, ch: InboxCh) =>
-  ch === 'web' ? { unreadCount: Math.max(0, Number(c?.unreadCount || 0) - Number(c?.unreadWeb || 0)), unreadWeb: 0 }
+export const readInView = (c: any, view: InboxCh) => {
+  const ch = chOfView(view);
+  return ch === 'web' ? { unreadCount: Math.max(0, Number(c?.unreadCount || 0) - Number(c?.unreadWeb || 0)), unreadWeb: 0 }
     : ch === 'cloud' ? { unreadCount: Number(c?.unreadWeb || 0) }
       : { unreadCount: 0, unreadWeb: 0 };
+};
 /** صفّ المحادثة الخام من المقبس يحمل معاينة آخر رسالةٍ على أيّ رقم — في عرض رقمٍ واحد لا تُطبَّق */
 export const withoutPreview = (c: any) => { const r = { ...(c || {}) }; delete r.lastMessageAt; delete r.lastMessagePreview; return r; };
 /** إدراجٌ بالترتيب الزمنيّ (والحيّ في آخره عادةً) */
@@ -166,9 +184,16 @@ export function Ticks({ status }: { status: string }) {
   if (status === 'sent') return <span title="أُرسلت"><Check aria-label="أُرسلت" /></span>;
   return null;
 }
-/** من كتب الرسالة الصادرة — سطر أعلى الفقاعة */
-export function SourceTag({ m }: { m: any }) {
-  if (m.source === 'bot') return <div className="who bot"><Bot />الدون</div>;
+/** من كتب الرسالة الصادرة — سطر أعلى الفقاعة. line: خطّها في وضع العيلة — الآليّ باسم صوته، وغيره «… · عبر صوته» */
+export function SourceTag({ m, line }: { m: any; line?: { name: string; emoji: string; color: string } | null }) {
+  if (m.source === 'bot') return line
+    ? <div className="who bot" style={{ color: line.color }}><Bot />{line.emoji} {line.name}</div>
+    : <div className="who bot"><Bot />الدون</div>;
+  const tag = SourceTagBase({ m });
+  if (!tag || !line) return tag;
+  return <div className={tag.props.className}>{tag.props.children}<span style={{ color: line.color, fontWeight: 600 }}> · عبر {line.emoji} {line.name}</span></div>;
+}
+function SourceTagBase({ m }: { m: any }) {
   // اسم الموظّف كان يُمرَّر للخادم ولا يُخزَّن، فكانت كلّ ردود البشر «موظف»
   if (m.source === 'staff') return <div className="who staff"><User />{m.payload?.by || 'موظّف'}{m.payload?.styled && <span title="أعاد الدون صياغتها — النصّ الأصليّ في «معلومات الرسالة»" style={{ color: 'var(--violet)', display: 'inline-flex', alignItems: 'center', gap: 2 }}> · <Sparkles />صيغت</span>}</div>;
   if (m.source === 'system') return <div className="who sys"><Settings />النظام</div>;

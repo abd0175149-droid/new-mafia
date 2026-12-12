@@ -472,3 +472,11 @@
 /* «٣٥٪ · ٢١٤» لا ينكسر سطرين على الهاتف: عمود القيمة بعرضها، والتسمية قصيرة (وصل/فُتح/قُرئ) */
 .wa-push-batch .wa-hbar { grid-template-columns: 48px minmax(0, 1fr) auto; }
 .wa-push-batch .wa-hbar b { white-space: nowrap; min-width: 72px; }
+
+/* 👨‍👩‍👦 وضع العيلة: كلّ رقمٍ بلونه — حدٌّ وخلفيّةٌ خفيفة، واسمُ صوته أعلى ردوده (2026-12-12) */
+.wa .wa-msg.lined { background: color-mix(in srgb, var(--lc) 16%, var(--bubble-in)); }
+.wa .wa-msg.out.lined { background: color-mix(in srgb, var(--lc) 26%, var(--bubble-out)); border-color: color-mix(in srgb, var(--lc) 55%, var(--bubble-out-line)); }
+.wa .wa-lineset { display: inline-flex; gap: 1px; flex: none; font-size: 12px; line-height: 16px; opacity: .9; }
+.wa .wa-linetabs { display: flex; gap: var(--space-1); flex-wrap: wrap; padding: var(--space-1) var(--space-3); border-bottom: 1px solid var(--line); }
+.wa .wa-linetabs button { border: 1px solid var(--line); background: transparent; color: var(--ink-2); border-radius: var(--radius-full); padding: 2px 10px; font: 600 12px/20px var(--font-sans); cursor: pointer; }
+.wa .wa-linetabs button[aria-pressed="true"] { color: var(--ink); border-color: var(--lc, var(--gold)); background: color-mix(in srgb, var(--lc, var(--gold)) 18%, transparent); }

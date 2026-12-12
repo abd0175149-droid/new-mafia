@@ -88,6 +88,17 @@ const H = 3600e3;
   ok(/<LinesSection apiFetch=\{apiFetch\} \/>/.test(page) && /lines: \['admin', 'numbers', \(\) => setNumSub\('lines'\)\]/.test(page), 'تبويب «العيلة» ورابط ?tab=lines');
   ok(/\.\.\.\(sendLine != null \? \{ lineId: sendLine \} : \{\}\)/.test(page), 'منتقي الرقم يصل الإرسال');
   ok(/m\.channel === 'push'/.test(page) && /wa-linechip/.test(page), 'الفقاعة: اسم الرقم ولونه، والإشعار');
+  // 👨‍👩‍👦 واجهة العيلة (2026-12-12): الوضع يُعاد كلّ دقيقة، والعرض بالصوت، واسم الصوت أعلى ردوده
+  ok(/setInterval\(load, 60_000\)/.test(page) && /addEventListener\('focus', onFocus\)/.test(page), 'الوضع يُقرأ حيّاً لا مرّة عند الفتح');
+  ok(/`&line=\$\{lineOfView\(ch\)\}`/.test(page) && /options=\{chOptions\}/.test(page) && !/\['all', 'الرقمان'\][^\n]*as const\} \/>/.test(page), 'أزرار «أيّ رقم» بالأصوات في العيلة');
+  ok(/<SourceTag m=\{m\} line=\{familyMode \? lineMap\.get\(Number\(m\.lineId\)\) : null\} \/>/.test(page), 'الفقاعة: اسم الصوت لا «الدون» دائماً');
+  ok(/wa-linetabs/.test(page) && /wa-lineset/.test(page) && /replyOtherLine/.test(page), 'أزرار الصوت في المحادثة ورموزه في القائمة وتنبيه الردّ من صوتٍ آخر');
+  const lib = fe('wa-lib.tsx');
+  ok(/lineOfView\(ch\) != null \? Number\(c\?\.unreadCount \|\| 0\)/.test(lib) && /Number\(m\?\.lineId\) === id/.test(lib) && /SourceTag\(\{ m, line \}/.test(lib), 'مساعدات العرض تعرف الخطّ');
+  ok(/\.wa-msg\.out\.lined \{ background: color-mix/.test(fe('wa.css')), 'خلفيّةٌ بلون الصوت');
+  const inb = fs.readFileSync('src/routes/whatsapp-inbox.routes.ts', 'utf8');
+  ok((inb.match(/const lv = lineView\(req\)/g) || []).length === 3 && /ch = lineView\(req\)\?\.kind/.test(inb), 'الخادم: ?line= في القائمة والعدّادات والرسائل والقراءة');
+  ok(/lineIds: lineIdsOf\.get\(c\.id\) \|\| \[\]/.test(inb) && /fem: !!l\.persona\.fem/.test(routes), 'صفّ القائمة يحمل أرقامه، والمختصر جنس الصوت');
   ok(/badLines/.test(fe('HealthBar.tsx')), 'الشريط يسمّي الرقم المعطّل');
   ok(/aud\.byLine/.test(fe('BroadcastTab.tsx')), 'البثّ يعرض التوزيع');
   ok(/family: \{ title: 'العيلة'/.test(fe('ChannelsSection.tsx')), 'وصف وضع العيلة');
