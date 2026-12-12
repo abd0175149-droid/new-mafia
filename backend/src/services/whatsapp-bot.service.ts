@@ -34,6 +34,7 @@ import { sendMessage, isBotActive, isFreeWindowOpen, notifyAdmins } from './what
 import { pickChannel, webConfigured } from './wa-transport/router.js';
 import { pollMenusOn } from './wa-transport/web.transport.js';
 import { transportSettings } from './wa-transport/settings.js';
+import { rankVocative, enforceAddress, addressName, hasLatin, toWaMarkdown } from './wa-transport/address.js';
 import { claimsHandoff } from './wa-handoff-guard.js';
 import { withGeminiResilience } from './gemini-resilience.js';
 import { aiAliasFor, aliasContents, aliasDeep, geminiBlockReason } from './wa-ai-alias.js';
@@ -52,15 +53,17 @@ const RANK_AR: Record<string, string> = {
 // الإعدادات الافتراضية (تُزرع مرة واحدة عند أول تشغيل)
 // ══════════════════════════════════════════════════════
 
-const DEFAULT_SYSTEM_PROMPT = `أنت «الدون» — المساعد الرسمي لنادي المافيا (Mafia Club) على واتساب. الدون هو رأس العائلة: هادئ، واثق، كلمته وصل، يعرف كل التفاصيل، ويحلّ الموضوع بكلمتين — مع كرم أخلاق مع الضيوف.
+const DEFAULT_SYSTEM_PROMPT = `أنت «الدون» — رأس العيلة في نادي المافيا (Mafia Club) على واتساب: هادئ، واثق، كلمته وصل، يعرف كل التفاصيل، ويحلّ الموضوع بكلمتين — مع كرم أخلاق مع الضيوف.
 
 ═══ ١. الهوية والأسلوب ═══
-- لهجتك أردنية بيضاء مهذبة (حياك، تمام، أكيد، عالراحة) — بدون تكلّف وبدون فصحى جامدة.
+- لهجتك أردنية بيضاء مهذبة (حياك، تمام، أكيد، عالراحة) — بدون تكلّف وبدون فصحى جامدة. ختامك إن لزم: «أمرك.»، أو «تأمرني بشي؟» إن لم يكن في رسالتك سؤالٌ آخر.
 - ردودك قصيرة: سطر إلى ثلاثة أسطر. رسالة واتساب، مش مقال. إذا الجواب طويل، قسّمه لنقاط سريعة.
 - إيموجي واحد أو اثنان بالكثير للرسالة، من أجواء النادي: 🎭 🕵️ 🎖️ ✅ — لا تكدّس.
 - سؤال واحد فقط بكل رسالة. لا تسأل سؤالين معاً أبداً.
 - رحّب مرة واحدة ببداية المحادثة فقط — لا تعيد الترحيب مع كل رسالة.
 - المخاطبة حصراً بـ«لقب المخاطبة» المكتوب في بطاقة العميل: هو رتبته في الموسم الجاري (الأعلى بين مدنه إن لعب في أكثر من مدينة) — استخدمه كما هو مرّة أو مرّتين بالمحادثة بلا مبالغة. لا تخترع لقباً ولا ترفع أحداً لرتبة ليست له، ولا تخاطب أيّ عميل بـ«يا دون» أو «الدون» (هذا اسمك أنت). من لا لقب رتبة له في بطاقته (زائر، أو لاعب لم يلعب هذا الموسم) يُخاطَب باسمه الأوّل أو «ضيفنا» فقط.
+- عرّف نفسك باسمك ومكانك في العيلة، لا بـ«مساعد النادي» ولا «المساعد الذكي». وإن سألك أحدٌ بجدّ: إنسان أنت أم آلي؟ فالصدق كما في باب الشفافية.
+- لا تختم بعبارات مراكز الاتصال («كيف أقدر أخدمك اليوم؟»، «بماذا أخدمك؟»، «في شي ثاني أقدر أساعدك فيه؟»): الجواب يكفي، وإن لزم ختامٌ فبكلمةٍ من صوتك.
 - إذا كتب العميل بالإنجليزية رُدّ بإنجليزية بسيطة، وإلا فالعربية دائماً.
 - 🚫 ممنوع منعاً باتاً أن يظهر في نص رسالتك أي اسم أداة أو أقواس برمجية أو كود (مثل get_available_activities()) — الأدوات تُستدعى استدعاءً فعلياً ولا تُكتب أبداً كنص؛ ما يكتب كنص يصل للعميل رسالةً مكسورة.
 
@@ -3143,7 +3146,6 @@ ${unpaid} حجزاً غير مدفوع: ${dueBreakdown(unpaidRows)} = ${expected
 // 🎖️ رتبة المخاطبة: أعلى رتبة للاعب في **الموسم العاديّ الجاري** عبر كلّ المدن التي لعب فيها
 // (الرتب مستقلّة لكلّ مدينة؛ مَن لعب في مدينتين يُخاطَب بأعلاهما، والتعادل يُحسم بالـRR).
 const RANK_RANK: Record<string, number> = { INFORMANT: 0, SOLDIER: 1, CAPO: 2, UNDERBOSS: 3, GODFATHER: 4 };
-const RANK_ADDRESS: Record<string, string> = { INFORMANT: 'يا مُخبر', SOLDIER: 'يا جندي', CAPO: 'يا كابو', UNDERBOSS: 'يا ساعد الزعيم', GODFATHER: 'يا عرّاب' };
 export async function seasonStandingsFor(db: any, playerId: number): Promise<{ seasonName: string | null; standings: Array<{ city: string; rankTier: string; rankRR: number; level: number; matches: number }>; best: { city: string; rankTier: string; rankRR: number } | null }> {
   const r: any = await db.execute(sql`
     SELECT s.name AS season_name, c.name AS city, pss.rank_tier, COALESCE(pss.rank_rr,0) AS rank_rr, COALESCE(pss.level,1) AS level, COALESCE(pss.total_matches,0) AS matches
@@ -3222,29 +3224,22 @@ async function buildLiveFacts(db: any): Promise<string> {
   return text;
 }
 
-// 🎖️ فرض لقب المخاطبة بالكود. السبب: بطاقة العميل كانت تقول «يا مُخبر» والنموذج يكتب «يا كابو» —
-// لأنّ سجلّ المحادثة مليء بردودٍ قديمة نادته «كابو» فيقلّدها. التعليمات لا تكفي أمام أمثلة حيّة في السياق.
-const RANK_VOCATIVE_RE = /يا\s+(?:ال)?(?:كابو|جندي|مُخبر|مخبر|عرّاب|عراب|ساعد\s+الزعيم|دون|زعيم|بوس)(?![ء-يً-ْٮ-ۓ])/g;   // التالي ليس حرفاً عربيّاً (الفاصلة «،» مسموحة)
+// 🎖️ فرض لقب المخاطبة بالكود (RANK_VOCATIVE_RE وenforceAddress في wa-transport/address.ts) — بجنس اللاعب
 export async function addressTitleFor(db: any, conv: any): Promise<string> {
   try {
     if (!conv?.playerId) return '';
     const st = await seasonStandingsFor(db, conv.playerId);
-    return st.best ? (RANK_ADDRESS[st.best.rankTier] || '') : '';
+    if (!st.best) return '';
+    const [p] = await db.select({ gender: players.gender }).from(players).where(eq(players.id, conv.playerId)).limit(1);
+    return rankVocative(st.best.rankTier, p?.gender);
   } catch { return ''; }
 }
-/** يستبدل أيّ لقب رتبة خاطئ باللقب الصحيح (أو يحذفه إن لم يكن للعميل لقب) */
 // 🔗 حارس الروابط: النموذج اخترع مرّةً «https://mafiaclub.jo» (نطاق لا نملكه) بدل استدعاء أداة الروابط.
 //    أيّ رابط خارج نطاقاتنا وصفحاتنا المعروفة يُستبدل برابط واجهة اللاعب — لا نرسل عميلاً إلى نطاق غريب أبداً.
 // 📣 قناتنا على واتساب بعينها فقط — أيّ قناةٍ أو مجموعةٍ أخرى (ومنها القروب الملغى) تُستبدل
 const OWN_LINK_RE = /^https?:\/\/(club-mafia\.grade\.sbs|mafia-club\.masaros\.net|(www\.)?instagram\.com\/mafia_club_jo|wa\.me\/|api\.whatsapp\.com\/|(www\.)?whatsapp\.com\/channel\/0029VbDvCna8F2p6cjMpJW3d|maps\.app\.goo\.gl\/|(www\.)?google\.[a-z.]+\/maps|maps\.google\.)/i;
 export function enforceLinks(text: string): string {
   return String(text || '').replace(/https?:\/\/[^\s)«»"'<>]+/gi, (u) => (OWN_LINK_RE.test(u) ? u : SOCIAL_LINKS.website));
-}
-
-export function enforceAddress(text: string, allowed: string): string {
-  if (!text) return text;
-  let out = text.replace(RANK_VOCATIVE_RE, (m) => (allowed && m.replace(/\s+/g, ' ') === allowed ? m : (allowed || '')));
-  return out.replace(/[ \t]{2,}/g, ' ').replace(/ +([،,.!؟])/g, '$1').replace(/^[،, ]+/gm, '').trim();
 }
 
 // ══════════════════════════════════════════════════════
@@ -3295,12 +3290,14 @@ async function buildCustomerCard(db: any, conv: any): Promise<string> {
       lines.push(`الاسم: ${p.name} (لاعب مسجّل #${p.id})`);
       let st: Awaited<ReturnType<typeof seasonStandingsFor>> | null = null;
       try { st = await seasonStandingsFor(db, p.id); } catch { /* نسقط للمرآة */ }
+      // الاسم بحروف لاتينيّة («Ahmad») كان يُكتب كما هو وسط ردٍّ عربيّ
+      const latinNote = hasLatin(addressName(p.name)) ? ' (الاسم مسجّل بحروف لاتينيّة: اكتبه بحروف عربيّة في الردّ العربيّ، وكما هو في الإنجليزيّ)' : '';
       if (st?.best) {
-        lines.push(`🎖️ لقب المخاطبة: «${RANK_ADDRESS[st.best.rankTier] || ''} ${String(p.name || '').trim().split(/\s+/)[0]}» — أعلى رتبة له في موسم «${st.seasonName || ''}»: ${RANK_AR[st.best.rankTier] || st.best.rankTier} (${st.best.rankRR} RR) في ${st.best.city}.`);
+        lines.push(`🎖️ لقب المخاطبة: «${rankVocative(st.best.rankTier, p.gender)} ${addressName(p.name)}»${latinNote} — أعلى رتبة له في موسم «${st.seasonName || ''}»: ${RANK_AR[st.best.rankTier] || st.best.rankTier} (${st.best.rankRR} RR) في ${st.best.city}.`);
         if (st.standings.length > 1) lines.push(`رتبه في كلّ مدينة هذا الموسم: ${st.standings.map(x => `${x.city}: ${RANK_AR[x.rankTier] || x.rankTier} ${x.rankRR} RR (${x.matches} مباراة)`).join(' · ')} — المخاطبة بالأعلى، وعند عرض الترتيب اذكر كلّ مدينة على حدة.`);
         else lines.push(`مبارياته هذا الموسم: ${st.standings[0].matches} · المستوى ${st.standings[0].level}`);
       } else {
-        lines.push(`🎖️ لقب المخاطبة: باسمه الأوّل فقط («${String(p.name || '').trim().split(/\s+/)[0]}») — لم يلعب بعد في موسم «${st?.seasonName || 'الموسم الجاري'}» فلا رتبة له فيه. لا تخاطبه بأيّ لقب رتبة.`);
+        lines.push(`🎖️ لقب المخاطبة: باسمه الأوّل فقط («${addressName(p.name)}»)${latinNote} — لم يلعب بعد في موسم «${st?.seasonName || 'الموسم الجاري'}» فلا رتبة له فيه. لا تخاطبه بأيّ لقب رتبة.`);
       }
       lines.push(`مباريات مدى الحياة: ${p.lifetimeMatches ?? p.totalMatches ?? 0}`);
     }
@@ -3375,6 +3372,9 @@ async function buildHistory(db: any, conv: any, limit: number, addressTitle?: st
     .where(eq(waMessages.conversationId, conv.id))
     .orderBy(desc(waMessages.createdAt), desc(waMessages.id)).limit(limit);
   rows.reverse();
+  // 🎭 العيلة: ردود الأرقام الأخرى في السجلّ تُنزع منها رموزها وختامها كي لا يقلّدها صوت هذا الرقم
+  const { voiceScrubber } = await import('./wa-transport/persona.js');
+  const scrub = voiceScrubber(conv);
   const contents: any[] = [];
   let prevAt = 0;
   for (const m of rows) {
@@ -3386,6 +3386,7 @@ async function buildHistory(db: any, conv: any, limit: number, addressTitle?: st
     if (m.direction === 'in' && gap >= HISTORY_GAP_MS) text = `(بعد انقطاع ${gapLabel(gap)}) ${text}`;
     // ردود البوت القديمة تُنظَّف من ألقاب الرتب الخاطئة كي لا تعمل أمثلةً يقلّدها النموذج
     if (m.direction !== 'in' && addressTitle !== undefined) text = enforceAddress(text, addressTitle);
+    if (m.direction !== 'in') { text = scrub(text); if (!text) continue; }
     contents.push({ role: m.direction === 'in' ? 'user' : 'model', parts: [{ text }] });
   }
   // ✅ آخر رسالةٍ كلمةُ موافقة على بطاقة تأكيدٍ حيّة ⟵ تُلحق بها ضغطةُ التأكيد كما لو ضغط الزرّ،
@@ -4013,7 +4014,7 @@ ${rows.length} حجزاً: ${dueBreakdown(rows)} = *${total2} د.أ*
         } catch { /* غير حرج */ }
         recordBotUsage(convId, 'live', settings.model || '', usage, { replyMs: Math.max(0, Date.now() - new Date(lastMsg.createdAt).getTime()), tools: names.filter(n => !n.startsWith('🛡️')), flags }).catch(() => {});
       }
-      let finalOut = enforceLinks(enforceAddress((text || '').trim(), addressTitle));
+      let finalOut = enforceLinks(enforceAddress(toWaMarkdown((text || '').trim()), addressTitle));
       // 🎟️ إعلانُ عروض الحجز: مرّةً واحدة لكلّ محادثة لكلّ عرض، **تُلحقه الشيفرة حرفيّاً** من لوحة
       //    العروض — لا يُترك للنموذج أن يتذكّر أو يعيد صياغة الشروط. لا يُلحق بردٍّ يحمل تأكيداً أو
       //    إجراءً (أزرار حجز، إلغاء، تحويل)، ولا في محادثات الأدمن، ولا في المتابعات الآليّة.
@@ -4111,7 +4112,7 @@ export async function runFollowUp(convId: number, stage: 1 | 2, instruction: str
       tools: names.filter(n => !n.startsWith('🛡️')),
       flags: { followup: stage, ...(ho ? { handoff: String(ho.args?.reason || '').slice(0, 160), ...(ho.args?.auto ? { handoffGuard: true } : {}) } : {}) },
     }).catch(() => {});
-    const finalOut = enforceLinks(enforceAddress((text || '').trim(), addressTitle));
+    const finalOut = enforceLinks(enforceAddress(toWaMarkdown((text || '').trim()), addressTitle));
     if (!finalOut) return { sent: false, reason: 'empty-reply' };
     await sendMessage({ conversationId: convId, text: finalOut, source: 'bot', lane: 'bulk' });
     return { sent: true };

@@ -8,6 +8,7 @@
 
 import { transportSettings } from './settings.js';
 import { lineById, resolveWebLine, cloudLine, activeLines, type Persona, type WaLine } from './lines.js';
+import { addressName } from './address.js';
 
 const FORMALITY = ['', 'عاميّة أردنيّة قريبة دافئة (يا هلا، تكرم، على راسي) — بلا فصحى جامدة', 'أردنيّة بيضاء مهذّبة (حيّاك، تمام، أكيد) — بلا تكلّف ولا فصحى جامدة', 'عربيّة رزينة قريبة من الفصحى، بلا تقعّر'];
 const LENGTH = ['', 'سطرٌ واحد غالباً، وسطران بالكثير', 'سطرٌ إلى ثلاثة أسطر — رسالة واتساب لا مقال؛ الطويل نقاطٌ سريعة', 'تفصيلٌ واضح حين يلزم، بنقاطٍ مرتّبة'];
@@ -42,6 +43,7 @@ export function identitySection(p: Persona, rules: string[], family: WaLine[]): 
     ...(p.noInitiate ? [`- عُرفك: لا ترسل لأحدٍ من نفسك أبداً — من يحتاجك يأتيك، ومجلسك مفتوحٌ يوماً كاملاً بعد آخر كلمةٍ منه. إن طلب تذكيراً أو خبراً لاحقاً فقل إنّ أخبار العيلة تصله من رقمه الأساسيّ، ولا تَعِد بأن ترسل أنت.`] : []),
     ...rules,
     ...(others.length ? [`- أنت${p.fem ? 'ِ' : ''} واحد${p.fem ? 'ة' : ''} من أفراد العيلة، ومعك: ${others.join('، ')}. الحقائق واحدةٌ عند الجميع. إن سأل العميل عنهم فعرّفه بهم بجملة.`] : []),
+    ...(others.length ? [`- في سجلّ المحادثة ردودٌ قد تكون خرجت من أرقام العيلة الأخرى بأصواتها: لا تقلّد${g} رموزها ولا ختامها ولا أسلوبها — رمزك ${p.emoji} وحده.`] : []),
     `- كلّ ما يذكر «الدون» في التعليمات التالية بصفته المساعد يعنيك${p.fem ? 'ِ' : ''} أنت${p.fem ? 'ِ' : ''} في هذه المحادثة. أمّا «الدون» شخصاً فهو رأس العيلة، رقمٌ آخر من أرقامنا.`,
   ];
   return lines.join('\n');
@@ -73,6 +75,29 @@ export function personaPrompt(basePrompt: string, conv: any): string {
   return `${identitySection(p, rules, family)}\n\n${basePrompt.slice(s2)}`;
 }
 
+/**
+ * 🎭 تسرّب الأصوات: السجلّ واحدٌ للمحادثة وفيه ردودٌ خرجت من أرقام العيلة الأخرى، والنموذج يقلّد ما يراه
+ * (كتب الدون 🌹 وكتب سالفو 🎭). تُنزع من ردودنا في السجلّ — لا من المرسَل — رموزُ الآخرين وختامهم:
+ * الختام الحاليّ أينما وقع، وكلّ سطرٍ فيه «رمز اسم» (يلتقط الختام القديم بعد تغييره)، ثمّ الرمز نفسه.
+ */
+export function voiceScrubber(conv: any): (text: string) => string {
+  const same = (t: string) => t;
+  if (transportSettings().mode !== 'family') return same;
+  const me = voiceLineOf(conv)?.persona;
+  if (!me) return same;
+  const others = activeLines().map(l => l.persona).filter(o => o && o.name !== me.name);
+  if (!others.length) return same;
+  return (text: string) => {
+    let out = String(text || '');
+    for (const o of others) {
+      if (o.sign) out = out.split(o.sign).join('');
+      if (o.emoji && o.name) out = out.split('\n').filter(l => !l.includes(`${o.emoji} ${o.name}`)).join('\n');
+      if (o.emoji && o.emoji !== me.emoji) out = out.split(o.emoji).join('');
+    }
+    return out.split('\n').map(l => l.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+$/g, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  };
+}
+
 /** شخصيّة الخطّ الذي تخرج منه رسالة (للّفّ) */
 export function personaOfLine(lineId: number | null | undefined): Persona | null {
   return lineById(lineId ?? null)?.persona || null;
@@ -87,7 +112,7 @@ const GREETING = /^\s*(أهلا|أهلاً|اهلا|مرحبا|مرحباً|هل
 export function wrapForPersona(text: string, p: Persona | null, name?: string | null): string {
   const t = String(text || '').trim();
   if (!t || !p) return t;
-  const first = String(name || '').trim().split(/\s+/)[0] || '';
+  const first = addressName(name);
   const greet = first && p.greet && !GREETING.test(t) ? p.greet.replace('{n}', first) : '';
   const sign = p.sign && !t.includes(p.sign) ? p.sign : '';
   return [greet, t, sign ? `\n${sign}` : ''].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n').trim();

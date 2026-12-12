@@ -1207,7 +1207,9 @@ export function coldVoiced(input: SendMessageInput, ctx: { text: string; caption
   const intro = p ? `${p.emoji} ${p.name}، ${p.title} في نادي المافيا.` : '';
   const body = (t: string) => {
     const core = `${String(t || '').trim()}\n\n${COLD_ASK}`;
-    const wrapped = p ? wrapForPersona(core, p, conv?.displayName || '') : core;
+    // ختامٌ يعيد لقبها (لوتشيا: «🌹 لوتشيا، سيّدة الصالة») يكرّر سطر التعريف أعلاه ⟵ يُكتفى بالتعريف
+    const wp = p && p.title && p.sign?.includes(p.title) ? { ...p, sign: '' } : p;
+    const wrapped = wp ? wrapForPersona(core, wp, conv?.displayName || '') : core;
     return [intro, wrapped].filter(Boolean).join('\n\n');
   };
   return ctx.hasImage

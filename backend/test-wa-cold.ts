@@ -35,15 +35,16 @@ function ok(cond: boolean, name: string, extra = '') {
     { text: t, caption: '', hasImage: false }, conv, LUCIA).text!;
   const lines = v.split('\n');
   ok(lines[0] === '🌹 لوتشيا، سيّدة الصالة في نادي المافيا.', 'يعرّف بنفسه أوّلاً: من هو وأنّه من النادي', lines[0]);
-  ok(v.includes('أهلاً سامي، نوّرت!'), 'تحيّة الشخصيّة باسم اللاعب الأوّل');
+  ok(v.includes('يا هلا سامي.'), 'تحيّة الشخصيّة باسم اللاعب الأوّل');
   ok(v.includes(t), 'المحتوى كما هو');
   ok(v.indexOf(ASK) > v.indexOf(t), 'يطلب ردّاً بعد المحتوى');
-  ok(v.trim().endsWith('مكانك محفوظ. 🌹 لوتشيا'), 'الختام آخراً');
-  ok((v.match(/لوتشيا/g) || []).length === 2, 'الاسم مرّتين لا أكثر');
+  ok(v.trim().endsWith(ASK), 'ختامها يكرّر سطر التعريف ⟵ يُكتفى بالتعريف، وطلب الردّ آخراً');
+  ok((v.match(/لوتشيا/g) || []).length === 1, 'الاسم مرّةً واحدة');
 
   const d = I.coldVoiced({ conversationId: 9, text: t, source: 'system' } as any, { text: t, caption: '', hasImage: false }, conv, DON).text!;
   ok(d.startsWith('🎭 الدون، رأس العيلة في نادي المافيا.'), 'الدون يعرّف بنفسه في البارد أيضاً');
   ok(d.includes(ASK), 'ويطلب ردّاً');
+  ok(d.trim().endsWith('كلمتي وصل. 🎭 الدون'), 'ختامٌ لا يكرّر التعريف يبقى (الدون)');
 
   const n = I.coldVoiced({ conversationId: 9, text: t, source: 'system', meta: { noWrap: true } } as any, { text: t, caption: '', hasImage: false }, conv, LUCIA).text!;
   ok(n === `${t}\n\n${ASK}`, 'noWrap: المحتوى وطلب الردّ وحدهما', JSON.stringify(n));
@@ -55,7 +56,7 @@ function ok(cond: boolean, name: string, extra = '') {
   ok(im.image?.localPath === '/x.png' && !im.text, 'الصورة تبقى صورة');
 
   const anon = I.coldVoiced({ conversationId: 9, text: t, source: 'system' } as any, { text: t, caption: '', hasImage: false }, { id: 9 }, LUCIA).text!;
-  ok(anon.split('\n')[0].startsWith('🌹 لوتشيا') && !anon.includes('أهلاً ،'), 'بلا اسم: لا تحيّة مكسورة');
+  ok(anon.split('\n')[0].startsWith('🌹 لوتشيا') && !anon.includes('يا هلا .'), 'بلا اسم: لا تحيّة مكسورة');
 
   console.log('— الحدود في المسار');
   const src = fs.readFileSync('src/services/whatsapp-inbox.service.ts', 'utf8');
