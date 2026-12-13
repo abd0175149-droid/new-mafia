@@ -17,7 +17,10 @@ const ok = (c: boolean, n: string, x = '') => { if (c) pass++; else { fail++; co
   const fs = await import('fs');
   const wt = fs.readFileSync('src/services/wa-transport/web.transport.ts', 'utf8');
   ok(/webLaneBlockedReason\(lane, \{ otp: !!saved\?\.payload\?\.phoneOtp, recentInbound \}, line\.id\)/.test(wt), 'بوّابة الطابور (enqueueWeb) تمرّر «راسل للتوّ» — كانت تُسقط التثبيت بعد أن أخرجه الموجّه');
-  ok(/if \(onlyReplyDays\) jobSql = warmLaneJob\(lane, l, mineO\)/.test(wt), 'العامل: أيّام الردود ⟵ طابور من راسل للتوّ لا التوقّف');
+  ok(/if \(warmOnly\) jobSql = warmLaneJob\(lane, l, mineO\)/.test(wt), 'العامل: أيّام الردود والحضانة ⟵ طابور من راسل للتوّ لا التوقّف');
+  ok(/const warmOnly = !webLaneBlockedReason\(lane, \{ recentInbound: true \}, l\.id\)/.test(wt), 'العامل يسأل الحارس نفسه (لا شرط «أيّام الردود» وحدها) — الحضانة كانت تُبقي الفاتورة في الطابور');
+  const st = fs.readFileSync('src/services/wa-transport/stages.ts', 'utf8');
+  ok(/x\.stage === 0 && opts\.recentInbound && lane !== 'bulk'/.test(st), 'حارس المرحلة: الحضانة تعبرها خدمة من راسل للتوّ (لا البثّ)');
   const ib = fs.readFileSync('src/services/whatsapp-inbox.service.ts', 'utf8');
   ok(/enqueueWeb\(saved, routingConv,/.test(ib), 'sendMessage يمرّر المحادثة بخطوطها');
   const url = process.env.TEST_PG_URL;

@@ -168,8 +168,23 @@ const ago = (h: number) => new Date(Date.now() - h * H);
   S.__setStageForTest(LUCIA, { stage: 0, next: { stage: 1, need: ['عمر 4 أيّام'] } });
   ok(/الحضانة/.test(R.webLaneBlockedReason('timely', {}, LUCIA) || ''), 'الحضانة: لا خدمة');
   ok(R.webLaneBlockedReason('reply', {}, LUCIA) === null, 'الحضانة: الردود تخرج');
-  p = R.pickChannel(base({ primaryLineId: LUCIA, lines: warm([DON, LUCIA]) }), 'timely');
+  // راسلها قبل أكثر من ٢٤ ساعة ⟵ الحضانة تحجبها والخدمة من خطٍّ دافئٍ آخر
+  const stale = [{ lineId: DON, firstInboundAt: ago(100), lastInboundAt: ago(10) }, { lineId: LUCIA, firstInboundAt: ago(100), lastInboundAt: ago(30) }];
+  p = R.pickChannel(base({ primaryLineId: LUCIA, lines: stale }), 'timely');
   ok(p.lineId === DON, 'الأساسيّ في الحضانة ⟵ خطٌّ دافئٌ آخر', JSON.stringify(p));
+  // 💬 (2026-12-14) من راسل الرقم خلال ٢٤ ساعة: فاتورته وتثبيته يخرجان منه ولو في الحضانة — البثّ والحجز اليدويّ لا
+  ok(R.webLaneBlockedReason('invoice', { recentInbound: true }, LUCIA) === null, 'الحضانة + راسل للتوّ: الفاتورة تخرج');
+  ok(R.webLaneBlockedReason('timely', { recentInbound: true }, LUCIA) === null, 'الحضانة + راسل للتوّ: التثبيت يخرج');
+  ok(/الحضانة/.test(R.webLaneBlockedReason('invoice', {}, LUCIA) || ''), 'الحضانة بلا حديثٍ قائم: الفاتورة محجوبة');
+  p = R.pickChannel(base({ primaryLineId: LUCIA, lines: warm([DON, LUCIA]) }), 'invoice');
+  ok(p.channel === 'web' && p.lineId === LUCIA, 'فاتورة لمن راسل لوتشيا (في الحضانة) قبل ١١ ساعة ⟵ من لوتشيا', JSON.stringify(p));
+  S.__setStageForTest(DON, { stage: 0 });
+  p = R.pickChannel(base({ primaryLineId: DON, lines: [{ lineId: DON, firstInboundAt: ago(5), lastInboundAt: ago(0.1) }, { lineId: LUCIA, firstInboundAt: ago(5), lastInboundAt: ago(0.1) }] }), 'invoice');
+  ok(p.channel === 'web' && !p.push, 'الرقمان في الحضانة و«شو الحساب» للتوّ ⟵ واتساب لا إشعار (عامر)', JSON.stringify(p));
+  S.__setStageForTest(DON, { stage: 3, coldCap: 3, coldSentToday: 3, ageDays: 40, cleanDays: 40 });
+  S.__setStageForTest(LUCIA, { stage: 0, hold: true });
+  ok(/يدويّاً/.test(R.webLaneBlockedReason('invoice', { recentInbound: true }, LUCIA) || ''), 'الحجز اليدويّ يبقى حاجباً ولو راسل للتوّ');
+  S.__setStageForTest(LUCIA, { stage: 0, hold: false });
   S.__setStageForTest(LUCIA, { stage: 1 });
   ok(/لا بثّ/.test(R.webLaneBlockedReason('bulk', {}, LUCIA) || ''), 'الخدمة: لا بثّ');
   ok(R.webLaneBlockedReason('timely', {}, LUCIA) === null, 'الخدمة: تذكيرٌ مسموح');

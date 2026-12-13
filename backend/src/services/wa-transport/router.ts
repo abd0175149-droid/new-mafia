@@ -84,7 +84,7 @@ export function replyOnlyUntil(lineId?: number | null): number {
 }
 
 /** 🌱 حارس المراحل (ق٦): يربطه stages.ts — سببٌ يمنع المسار من هذا الخطّ في مرحلته، أو null */
-type StageGuard = (lane: Lane, lineId: number) => string | null;
+type StageGuard = (lane: Lane, lineId: number, opts?: { recentInbound?: boolean }) => string | null;
 let stageGuard: StageGuard = () => null;
 export function bindStageGuard(fn: StageGuard): void { stageGuard = fn; }
 /** ❄️ خطّ البارد المحدود (ق١٠) الآن: ناضجٌ بلا حادثة وسقف يومه لم يمتلئ — يربطه stages.ts */
@@ -135,7 +135,8 @@ export function webLaneBlockedReason(lane: Lane, opts: { otp?: boolean; recentIn
   //    كان التثبيت يسقط «لا قناة متاحة» لمن حجز عبر البوت للتوّ (قرار المالك 2026-12-11). البثّ يبقى محجوباً فوق.
   if (until && !(opts.recentInbound && lane !== 'bulk')) return `${nameOf(l)} رُبط حديثاً: الردود فقط حتّى ${joStamp(until)} بتوقيت عمّان (حماية الرقم)`;
   // 🌱 مراحل التسخين تخصّ وضع العيلة وحده (الأوضاع القديمة على حمايتها كما كانت)
-  if (l && transportSettings().mode === 'family') { const st = stageGuard(lane, l.id); if (st) return st; }
+  //    ومن راسل الخطّ خلال ٢٤ ساعة يعبر «الحضانة» أيضاً بفاتورته وتثبيته (قرار المالك 2026-12-14) — يقرّره الحارس
+  if (l && transportSettings().mode === 'family') { const st = stageGuard(lane, l.id, { recentInbound: !!opts.recentInbound }); if (st) return st; }
   return null;
 }
 

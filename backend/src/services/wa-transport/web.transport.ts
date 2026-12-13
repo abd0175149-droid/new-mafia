@@ -503,10 +503,11 @@ async function step(l: WaLine): Promise<void> {
             ORDER BY o.priority ASC, o.message_id ASC LIMIT 1`;
       if (lane === 'bulk' && webLaneBlockedReason('bulk', {}, l.id)) continue;
       if ((lane === 'timely' || lane === 'invoice') && (replyOnlyUntil(l.id) || webLaneBlockedReason(lane, {}, l.id))) {
-        // 💬 أيّام «الردود فقط» وحدها (لا مرحلة تسخين ولا غيرها): يخرج ما كان لمن راسل هذا الخطّ خلال ٢٤ ساعة —
-        //    تثبيت حجزٍ طلبه للتوّ امتدادٌ للحديث (الموجّه يسمح به؛ كان ينتظر هنا حتّى تنتهي الأيّام الثلاثة)
-        const onlyReplyDays = replyOnlyUntil(l.id) > 0 && !webLaneBlockedReason(lane, { recentInbound: true }, l.id);
-        if (onlyReplyDays) jobSql = warmLaneJob(lane, l, mineO);
+        // 💬 أيّام «الردود فقط» و«الحضانة» (لا الحجز اليدويّ ولا غيرهما): يخرج ما كان لمن راسل هذا الخطّ خلال ٢٤ ساعة —
+        //    تثبيت حجزٍ طلبه للتوّ أو فاتورةٌ سأل عنها امتدادٌ للحديث (الموجّه يسمح به؛ كان ينتظر هنا حتّى يكبر الرقم).
+        //    الحضانة أُضيفت 2026-12-14 (قرار المالك) — الحكم كلّه في webLaneBlockedReason بـrecentInbound، لا يُكرَّر هنا
+        const warmOnly = !webLaneBlockedReason(lane, { recentInbound: true }, l.id);
+        if (warmOnly) jobSql = warmLaneJob(lane, l, mineO);
         else if (lane === 'timely') continue;
         else jobSql = otpOnly;
       }

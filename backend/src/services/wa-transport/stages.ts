@@ -96,12 +96,15 @@ export function __setStageForTest(lineId: number, partial: Partial<LineStageInfo
 // الحرّاس المربوطون بالموجّه والطابور
 // ══════════════════════════════════════════════════════
 /** ما يمنعه حارس المرحلة من هذا الخطّ (وضع العيلة وحده؛ الردّ لا يُمنع أبداً) */
-export function stageBlockReason(lane: Lane, lineId: number): string | null {
+export function stageBlockReason(lane: Lane, lineId: number, opts: { recentInbound?: boolean } = {}): string | null {
   if (lane === 'reply') return null;
   const x = info.get(lineId);
   if (!x) return null;   // لم تُحسب بعد (الإقلاع) — لا نمنع على جهل
   const name = lineById(lineId)?.persona.name || 'الرقم';
   if (x.hold) return `${name} محجوزٌ يدويّاً عن غير الردود`;
+  // 💬 من راسل هذا الرقم خلال ٢٤ ساعة: فاتورته وتثبيت حجزه امتدادٌ للحديث لا مبادرة — يخرجان من الحضانة أيضاً
+  //    (قرار المالك 2026-12-14: «شو الحساب» لعامر ذهبت إشعاراً لأنّ الرقمين في الحضانة). البثّ يبقى ممنوعاً.
+  if (x.stage === 0 && opts.recentInbound && lane !== 'bulk') return null;
   if (x.stage === 0) return `${name} في «الحضانة»: الردود فقط حتّى يكبر (${(x.next?.need || []).join('، ')})`;
   if (lane === 'bulk' && x.stage < 2) return `${name} في مرحلة «${STAGE_NAMES[x.stage]}»: لا بثّ منه بعد`;
   return null;

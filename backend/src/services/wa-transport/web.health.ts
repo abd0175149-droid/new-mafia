@@ -60,6 +60,8 @@ interface LineRuntime {
   nextProbeAt: number;
   pollRetryAt: number;
   started: boolean;
+  /** استعادة يوم الربط المحفوظ — مرّةً لكلّ عمليّة، ويسبقها كلّ ضبطٍ للحالة (انظر restoreLinkedAt) */
+  restoring?: Promise<void>;
 }
 
 const runtimes = new Map<number, LineRuntime>();
@@ -168,6 +170,9 @@ async function notifyOnChange(l: WaLine): Promise<void> {
 }
 
 async function applyStatus(l: WaLine, status: string, extra: { phone?: string | null; pushName?: string | null } = {}): Promise<void> {
+  // ⏳ يوم الربط المحفوظ أوّلاً: بعد إعادة تشغيل الخادم قد يصل «جاهز» من البوّابة قبل startLine،
+  //    فيُعدّ الخطّ مربوطاً الآن ويُصفَّر تسخينه (لوتشيا 2026-12-14 00:15 بعد إعادة تشغيل الجهاز)
+  await restoreLinkedAt(l);
   const state = rt(l).state;
   state.status = status || state.status;
   if (extra.phone !== undefined) state.phone = extra.phone;
@@ -337,20 +342,30 @@ export async function checkWebNow(lineId?: number | null): Promise<WebHealth> {
   return getWebHealth(l?.id);
 }
 
+/** يوم الربط يُستعاد من آخر حالةٍ محفوظة فلا يُصفَّر التسخين عند كلّ نشرٍ أو إعادة تشغيل.
+ *  مرّةً لكلّ عمليّة، وتنتظرها applyStatus: حدث «جاهز» يصل قبل startLine كان يضبط اليوم «الآن» ثمّ يحفظه فوق المحفوظ. */
+function restoreLinkedAt(l: WaLine): Promise<void> {
+  const r = rt(l);
+  if (!r.restoring) {
+    const db = getDB();
+    if (!db) return Promise.resolve();   // القاعدة لم تتّصل بعد — المحاولة التالية تعيد السؤال
+    r.restoring = (async () => {
+      try {
+        const q: any = await db.execute(sql`SELECT value->>'linkedAt' AS at FROM wa_runtime_flags WHERE key = ${`web_session${flagSuffix(l)}`} LIMIT 1`);
+        const at = (q?.rows ?? q ?? [])[0]?.at;
+        if (at && !r.state.linkedAt) r.state.linkedAt = String(at);
+      } catch { /* الجدول قد لا يكون جاهزاً */ }
+    })();
+  }
+  return r.restoring;
+}
+
 /** يبدأ مراقبة خطٍّ (مرّةً واحدة): يستعيد يوم ربطه، ويسجّل ويبهوكه، ويفحصه */
 async function startLine(l: WaLine): Promise<void> {
   const r = rt(l);
   if (r.started || !webConfigured(l.id)) return;
   r.started = true;
-  // يوم الربط يُستعاد من آخر حالةٍ محفوظة فلا يُصفَّر التسخين عند كلّ نشر
-  try {
-    const db = getDB();
-    if (db) {
-      const q: any = await db.execute(sql`SELECT value->>'linkedAt' AS at FROM wa_runtime_flags WHERE key = ${`web_session${flagSuffix(l)}`} LIMIT 1`);
-      const at = (q?.rows ?? q ?? [])[0]?.at;
-      if (at) r.state.linkedAt = String(at);
-    }
-  } catch { /* الجدول قد لا يكون جاهزاً */ }
+  await restoreLinkedAt(l);
   setWebLinkedAt(r.state.linkedAt, l.id);
   await ensureWebhook(l.id);
   await tick(l, true).catch(() => {});
