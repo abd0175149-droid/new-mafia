@@ -87,7 +87,7 @@ export default function LinksPage() {
           {os !== 'ios' && apk?.available && (
             <a className={s.btn} href={apk.url || '/api/app/android/apk'}>
               <span className={s.ic}>{I.down}</span>
-              <span>تطبيق أندرويد<small>{[apk.version ? `النسخة ${AR(apk.version)}` : '', size].filter(Boolean).join(' · ')}</small></span>
+              <span>تطبيق أندرويد<small>{apk.version && <>النسخة <bdi dir="ltr">{AR(apk.version)}</bdi></>}{apk.version && size ? ' · ' : ''}{size}</small></span>
             </a>
           )}
           {os !== 'android' && (

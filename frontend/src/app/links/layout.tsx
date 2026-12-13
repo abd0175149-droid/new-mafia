@@ -3,6 +3,7 @@ import type { Metadata, Viewport } from 'next';
 // 🔗 صفحة الروابط العامّة — رابط بايو إنستغرام والقناة والريل. بلا تسجيل دخول.
 //    صورة المعاينة (og.jpg) تظهر حين يُلصق الرابط في واتساب أو إنستغرام.
 export const metadata: Metadata = {
+  metadataBase: new URL('https://club.masaros.net'),
   title: 'نادي المافيا · كلّ الروابط',
   description: 'دخول اللاعبين، التطبيق، الألعاب الجاية، وأرقام العيلة على واتساب: الدون ولوتشيا وسالفو.',
   openGraph: {
