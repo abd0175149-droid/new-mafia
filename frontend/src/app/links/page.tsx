@@ -26,7 +26,7 @@ const SOCIAL = [
 
 // صورة الكرت (لوحة بلا إطار — الكرت هو الإطار) وجملته، بصوت الشخصيّة كما في الريل والستوري
 const CARD: Record<string, { img: string; line: string; icon: keyof typeof I }> = {
-  don: { img: '/links/don.webp', line: 'حجزك ومقعدك عندي… وكلمتي وصل.', icon: 'crown' },
+  don: { img: '/links/don.webp', line: 'الليلة إلك مكان عالطاولة… بس احكي معي أوّل.', icon: 'crown' },
   lucia: { img: '/links/lucia.webp', line: 'بعرف مين قاعد جنبك الليلة.', icon: 'rose' },
   meta: { img: '/links/salvo.webp', line: 'لا أرسل لأحد. من يحتاجني يأتيني.', icon: 'key' },
 };
