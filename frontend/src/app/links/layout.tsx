@@ -5,7 +5,7 @@ import type { Metadata, Viewport } from 'next';
 export const metadata: Metadata = {
   metadataBase: new URL('https://club.masaros.net'),
   title: 'نادي المافيا · كلّ الروابط',
-  description: 'دخول اللاعبين، التطبيق، الألعاب الجاية، وأرقام العيلة على واتساب: الدون ولوتشيا وسالفو.',
+  description: 'العيلة بتستنّاك على واتساب: الدون ولوتشيا وسالفو. ومعهم دخول اللاعبين والتطبيق والليالي الجاية.',
   openGraph: {
     title: 'نادي المافيا · كلّ الروابط',
     description: 'دخول اللاعبين، التطبيق، الألعاب الجاية، وأرقام العيلة على واتساب.',
@@ -17,6 +17,13 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { themeColor: '#070605', width: 'device-width', initialScale: 1 };
 
+// خطّ الأسماء (رقعة) كما في الستوري والريل — الباقي محمَّل من التخطيط العامّ
 export default function LinksLayout({ children }: { children: React.ReactNode }) {
-  return children;
+  return (
+    <>
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Aref+Ruqaa:wght@700&display=swap" />
+      {children}
+    </>
+  );
 }
