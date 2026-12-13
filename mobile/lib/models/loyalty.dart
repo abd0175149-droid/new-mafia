@@ -288,6 +288,7 @@ class LoyaltyMe {
     this.rewards = const [],
     this.pendingChoice,
     this.available = const [],
+    this.visitTarget,
   });
 
   final bool enabled;
@@ -298,6 +299,9 @@ class LoyaltyMe {
   final List<LoyaltyReward> rewards;
   final LoyaltyReward? pendingChoice;
   final List<LoyaltyReward> available;
+
+  /// حجزٌ قائم لم تُطبَّق عليه الزيارة الجاهزة (اختارها بعد أن حجز).
+  final LoyaltyVisitTarget? visitTarget;
 
   String get monthName => periodMonthName(period);
 
@@ -332,8 +336,42 @@ class LoyaltyMe {
               Map<String, dynamic>.from(j['pendingChoice'] as Map))
           : null,
       available: rewards(j['available']),
+      visitTarget: j['visitTarget'] is Map
+          ? LoyaltyVisitTarget.fromJson(
+              Map<String, dynamic>.from(j['visitTarget'] as Map))
+          : null,
     );
   }
+}
+
+/// الحجز الذي يُعرض على اللاعب ليطبّق عليه زيارته المجّانيّة.
+class LoyaltyVisitTarget {
+  const LoyaltyVisitTarget({
+    required this.bookingId,
+    required this.activityId,
+    required this.name,
+    this.date,
+  });
+
+  final int bookingId;
+  final int activityId;
+  final String name;
+  final DateTime? date;
+
+  /// «الأحد ١٤ ديسمبر · 19:00» بتوقيت الأردن.
+  String get whenText {
+    final d = date;
+    if (d == null) return '';
+    final j = jordanTime(d);
+    return '${dayNameOf(j)} ${jordanDayMonth(d)} · ${arDigits(jordanHHMM(d))}';
+  }
+
+  factory LoyaltyVisitTarget.fromJson(Map<String, dynamic> j) => LoyaltyVisitTarget(
+        bookingId: _i(j['bookingId']),
+        activityId: _i(j['activityId']),
+        name: _s(j['name']) ?? '',
+        date: _date(j['date']),
+      );
 }
 
 /// «١٥ سبتمبر» + اسم اليوم — لسِكّة التاريخ في قائمة الزيارات.

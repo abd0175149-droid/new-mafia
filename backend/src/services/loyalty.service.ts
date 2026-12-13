@@ -507,6 +507,53 @@ export async function applyFreeVisit(playerId: number, bookingId: number, activi
   return { applied: true, rewardId: Number(rw.id), jod };
 }
 
+export interface VisitTarget { bookingId: number; reservationId: number | null; activityId: number; name: string; date: string }
+
+/**
+ * 🎟️ أقرب حجزٍ للاعب ما زال يستحقّ زيارته المجّانيّة: غير مدفوع، غير مجّانيّ، بلا ولاء،
+ * وفعاليّته لم تنتهِ (لم تُغلق ولم يمضِ على بدئها ٨ ساعات) في مكانٍ داخل البطاقة.
+ * الزيارة تُطبَّق تلقائيّاً لحظة الحجز فقط — فمن اختارها بعد أن حجز يُسأل عن هذا الحجز.
+ */
+export async function visitTargetFor(playerId: number, cfg?: LoyaltyConfig): Promise<VisitTarget | null> {
+  const db = getDB(); if (!db) return null;
+  const c = cfg || await getLoyaltyConfig();
+  const rows = rowsOf(await db.execute(sql`
+    SELECT b.id, b.reservation_id, a.id AS activity_id, a.name, a.date, a.location_id
+      FROM bookings b JOIN activities a ON a.id = b.activity_id
+     WHERE b.player_id = ${playerId} AND b.deleted_at IS NULL AND a.deleted_at IS NULL
+       AND COALESCE(b.is_paid, false) = false AND COALESCE(b.is_free, false) = false AND COALESCE(b.offer_free, false) = false
+       AND b.loyalty_reward_id IS NULL
+       AND a.date > NOW() - interval '8 hours'
+       AND COALESCE(a.status, '') NOT IN ('cancelled', 'completed')
+     ORDER BY a.date ASC, b.id ASC LIMIT 5`));
+  const r = rows.find((x: any) => isLocationEnabled(c, x.location_id));
+  if (!r) return null;
+  return {
+    bookingId: Number(r.id), reservationId: r.reservation_id != null ? Number(r.reservation_id) : null,
+    activityId: Number(r.activity_id), name: String(r.name || ''), date: new Date(r.date).toISOString(),
+  };
+}
+
+/** اللاعب يطبّق زيارته المجّانيّة على حجزٍ سبق اختيارَها — الحجز يجب أن يكون هو نفسه ما تعرضه visitTargetFor */
+export async function applyVisitToBooking(playerId: number, bookingId: number): Promise<{ ok: boolean; error?: string }> {
+  const db = getDB(); if (!db) return { ok: false, error: 'DB' };
+  const cfg = await getLoyaltyConfig();
+  if (!cfg.enabled || !cfg.rewards.freeVisit.enabled) return { ok: false, error: 'الميزة متوقّفة' };
+  const t = await visitTargetFor(playerId, cfg);
+  if (!t || t.bookingId !== bookingId) return { ok: false, error: 'هذا الحجز لم يعد يقبل الزيارة المجّانيّة' };
+  if (!(await availableReward(playerId, 'free_visit'))) return { ok: false, error: 'ليس عندك زيارة مجّانيّة جاهزة' };
+  const [p] = await db.select({ name: players.name }).from(players).where(eq(players.id, playerId)).limit(1);
+  if (t.reservationId) {
+    // مسار الموظّف نفسه (ق٦، ق١٣): يزيل أيّ سعرٍ مقفول ثمّ يطبّق، ويكتب حدثاً في سجلّ الحجز
+    const C = await import('./booking-commands.service.js');
+    const r = await C.setLoyaltyVisit(t.reservationId, true, { channel: 'app', actor: `${p?.name || `لاعب #${playerId}`} — من بطاقة الولاء` }, 'اختار اللاعب الزيارة بعد أن حجز');
+    return r.ok ? { ok: true } : { ok: false, error: r.error };
+  }
+  const [a] = rowsOf(await db.execute(sql`SELECT id, name, base_price FROM activities WHERE id = ${t.activityId}`));
+  const r = await applyFreeVisit(playerId, bookingId, { id: Number(a.id), name: String(a.name), basePrice: a.base_price });
+  return r.applied ? { ok: true } : { ok: false, error: 'تعذّر تطبيق الزيارة — أعد المحاولة' };
+}
+
 /** إلغاء الحجز يعيد المكافأة إلى «متاحة» */
 export async function releaseFreeVisit(bookingId: number): Promise<boolean> {
   const db = getDB(); if (!db) return false;
@@ -671,6 +718,9 @@ export async function getMyLoyalty(playerId: number) {
   const rewardsThisPeriod = rewards.filter(r => r.period === period && r.status !== 'void').length;
   const capReached = rewardsThisPeriod >= cfg.maxRewardsPerMonth;
   const inCard = count === 0 ? 0 : ((count - 1) % cfg.stampsPerReward) + 1;
+  // 🎟️ زيارةٌ جاهزة وحجزٌ قائم لم تُطبَّق عليه (اختارها بعد أن حجز) ⟵ نعرض الحجز ليطبّقها عليه
+  const hasVisit = rewards.some(r => r.status === 'available' && r.kind === 'free_visit');
+  const visitTarget = hasVisit && !p?.isFree ? await visitTargetFor(playerId, cfg) : null;
   return {
     enabled: true,
     period,
@@ -691,6 +741,7 @@ export async function getMyLoyalty(playerId: number) {
     rewards,
     pendingChoice: rewards.find(r => r.status === 'pending_choice') || null,
     available: rewards.filter(r => r.status === 'available'),
+    visitTarget,
   };
 }
 

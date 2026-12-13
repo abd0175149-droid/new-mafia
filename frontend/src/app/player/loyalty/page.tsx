@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { useLoyalty, arNum, periodNameAr, fmtDateAr, verdictLabel, KIND_LABEL, type LoyaltyReward } from '@/hooks/useLoyalty';
+import { useLoyalty, arNum, periodNameAr, fmtDateAr, verdictLabel, KIND_LABEL, visitWhenAr, type LoyaltyReward } from '@/hooks/useLoyalty';
 import { StampRow, ChooseRewardSheet } from '@/components/LoyaltyStamps';
 import { ChipsBalancePill } from '@/components/ChipsBalancePill';
 import '@/components/DonSeal.css';
@@ -35,8 +35,10 @@ const STATUS_AR: Record<string, string> = { pending_choice: 'بانتظار اخ
 
 export default function LoyaltyPage() {
   const router = useRouter();
-  const { data, loading, refresh, choose } = useLoyalty();
+  const { data, loading, refresh, choose, applyVisit } = useLoyalty();
   const [chooseFor, setChooseFor] = useState<LoyaltyReward | null>(null);
+  const [applying, setApplying] = useState(false);
+  const [applyErr, setApplyErr] = useState<string | null>(null);
 
   useEffect(() => { void refresh(true); }, [refresh]);
   useEffect(() => { if (!loading && data && !data.enabled) router.replace('/player/home'); }, [loading, data, router]);
@@ -125,6 +127,20 @@ export default function LoyaltyPage() {
                 {r.kind === 'free_visit' ? 'تُطبَّق تلقائيّاً على حجزك القادم من التطبيق' : `تُخصم من فاتورتك في المكان (حتى ${arNum(r.value?.capJod ?? cfg.drinkCapJod)} د.أ)`}
                 {' · '}تنتهي {fmtDateAr(r.expiresAt)}
               </p>
+              {r.kind === 'free_visit' && data.visitTarget && (
+                <div className="mt-2 pt-2" style={{ borderTop: '1px solid rgba(201,164,92,0.2)' }}>
+                  <p className="text-[11px]" style={{ color: '#F0E2E2' }}>
+                    عندك حجز لم تُطبَّق عليه: <b>{data.visitTarget.name}</b> — {visitWhenAr(data.visitTarget.date)}
+                  </p>
+                  {applyErr && <p className="text-rose-400 text-[11px] mt-1 font-bold">⚠️ {applyErr}</p>}
+                  <button disabled={applying}
+                    onClick={async () => { const t = data.visitTarget; if (!t) return; setApplying(true); setApplyErr(null); const x = await applyVisit(t.bookingId); setApplying(false); if (!x.ok) setApplyErr(x.error || 'تعذّر'); }}
+                    className="w-full mt-2 py-[9px] rounded-xl text-[12.5px] font-black disabled:opacity-50"
+                    style={{ background: 'linear-gradient(180deg,#EBD6A4,#C9A45C 55%,#A8823E)', color: '#2A1208', border: '1px solid rgba(201,164,92,0.55)' }}>
+                    {applying ? '⏳ جاري التطبيق...' : '🎟️ طبّقها على هذا الحجز'}
+                  </button>
+                </div>
+              )}
             </div>
           ))}
         </motion.div>
@@ -185,7 +201,7 @@ export default function LoyaltyPage() {
         </div>
       </div>
 
-      {chooseFor && <ChooseRewardSheet me={data} reward={chooseFor} onClose={() => setChooseFor(null)} onChoose={choose} />}
+      {chooseFor && <ChooseRewardSheet me={data} reward={chooseFor} onClose={() => setChooseFor(null)} onChoose={choose} onApplyVisit={applyVisit} />}
     </div>
   );
 }

@@ -28,7 +28,10 @@ export interface LoyaltyMe {
   rewards?: LoyaltyReward[];
   pendingChoice?: LoyaltyReward | null;
   available?: LoyaltyReward[];
+  /** حجزٌ قائم لم تُطبَّق عليه زيارته الجاهزة (اختارها بعد أن حجز) */
+  visitTarget?: LoyaltyVisitTarget | null;
 }
+export interface LoyaltyVisitTarget { bookingId: number; reservationId: number | null; activityId: number; name: string; date: string }
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 let cache: { v: LoyaltyMe; at: number } | null = null;
@@ -72,11 +75,32 @@ export function useLoyalty() {
       if (!r.ok || !d.success) return { ok: false, error: d.error || 'تعذّر تثبيت الاختيار' };
       cache = { v: d.me, at: Date.now() }; if (alive.current) setData(d.me);
       if (kind === 'chips') { try { window.dispatchEvent(new CustomEvent('chips:balance-updated', { detail: { delta: d.reward?.value?.chips || 0 } })); } catch { /* noop */ } }
-      return { ok: true };
+      return { ok: true, me: d.me as LoyaltyMe };
     } catch { return { ok: false, error: 'تعذّر الاتصال — أعد المحاولة' }; }
   }, []);
 
-  return { data, loading, refresh, choose, enabled: !!data?.enabled };
+  /** يطبّق الزيارة الجاهزة على الحجز القائم (visitTarget) */
+  const applyVisit = useCallback(async (bookingId: number) => {
+    const token = tokenOf(); if (!token) return { ok: false, error: 'غير مصادق' };
+    try {
+      const r = await fetch(`${API_URL}/api/loyalty/me/visit/apply`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ bookingId }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.success) { void refresh(true); return { ok: false, error: d.error || 'تعذّر تطبيق الزيارة' }; }
+      cache = { v: d.me, at: Date.now() }; if (alive.current) setData(d.me);
+      return { ok: true };
+    } catch { return { ok: false, error: 'تعذّر الاتصال — أعد المحاولة' }; }
+  }, [refresh]);
+
+  return { data, loading, refresh, choose, applyVisit, enabled: !!data?.enabled };
+}
+
+/** «الأحد ١٤ كانون الأوّل · ٧:٠٠ مساءً» لحجزٍ بعينه */
+export function visitWhenAr(iso: string): string {
+  const d = new Date(iso);
+  const day = d.toLocaleDateString('ar-JO', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Amman' });
+  return `${arNum(day)} · ${fmtTimeAr(d)}`;
 }
 
 // ── مساعدات نصّيّة مشتركة ──

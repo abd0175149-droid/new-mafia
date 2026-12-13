@@ -8,7 +8,7 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useRouter } from 'next/navigation';
-import { arNum, periodNameAr, fmtDateAr, KIND_LABEL, type LoyaltyMe, type LoyaltyReward } from '@/hooks/useLoyalty';
+import { arNum, periodNameAr, fmtDateAr, KIND_LABEL, visitWhenAr, type LoyaltyMe, type LoyaltyReward, type LoyaltyVisitTarget } from '@/hooks/useLoyalty';
 import { DonSeal, DonSlot, sealTilt } from '@/components/DonSeal';
 
 export function StampRow({ total, filled, gift, size = 40 }: { total: number; filled: number; gift?: boolean; size?: number }) {
@@ -76,14 +76,17 @@ export function LoyaltyHomeBanner({ me }: { me: LoyaltyMe }) {
 }
 
 /** نافذة اختيار المكافأة (سفليّة) */
-export function ChooseRewardSheet({ me, reward, onClose, onChoose }: {
+export function ChooseRewardSheet({ me, reward, onClose, onChoose, onApplyVisit }: {
   me: LoyaltyMe; reward: LoyaltyReward; onClose: () => void;
-  onChoose: (rewardId: number, kind: 'free_visit' | 'free_drink' | 'chips') => Promise<{ ok: boolean; error?: string }>;
+  onChoose: (rewardId: number, kind: 'free_visit' | 'free_drink' | 'chips') => Promise<{ ok: boolean; error?: string; me?: LoyaltyMe }>;
+  /** بعد اختيار الزيارة: إن كان له حجزٌ قائم لم تُطبَّق عليه نسأله */
+  onApplyVisit?: (bookingId: number) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const kinds = me.config?.kinds || [];
   const [sel, setSel] = useState<'free_visit' | 'free_drink' | 'chips'>(kinds[0] || 'chips');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [ask, setAsk] = useState<LoyaltyVisitTarget | null>(null);
   const desc: Record<string, string> = {
     free_visit: 'رسم اللعبة على النادي — تُطبَّق تلقائيّاً على حجزك القادم في أيّ مكان',
     free_drink: `أيّ مشروب حتى ${arNum(me.config?.drinkCapJod ?? 3)} د.أ يُخصم من فاتورتك في المكان`,
@@ -99,6 +102,11 @@ export function ChooseRewardSheet({ me, reward, onClose, onChoose }: {
           style={{ background: 'linear-gradient(180deg, #1a1a1a 0%, #0a0a0a 100%)', borderTop: '1px solid rgba(251,191,36,0.2)' }}
           onClick={e => e.stopPropagation()}>
           <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mb-5" />
+          {ask && onApplyVisit ? (
+            <VisitAsk target={ask} busy={busy} err={err}
+              onApply={async () => { setBusy(true); setErr(null); const r = await onApplyVisit(ask.bookingId); setBusy(false); if (r.ok) onClose(); else setErr(r.error || 'تعذّر'); }}
+              onKeep={onClose} />
+          ) : (<>
           <div className="text-center text-2xl">🎁</div>
           <h3 className="text-center text-lg font-bold" style={{ fontFamily: 'Amiri, serif', color: '#fbbf24' }}>اكتملت بطاقة {periodNameAr(reward.period)}</h3>
           <p className="text-center text-gray-400 text-xs mb-4">اختر مكافأتك — الاختيار نهائيّ ولا يُبدَّل</p>
@@ -122,13 +130,45 @@ export function ChooseRewardSheet({ me, reward, onClose, onChoose }: {
             صالحة حتى {fmtDateAr(reward.expiresAt)}{reward.chooseBy ? ` · إن لم تختر قبل ${fmtDateAr(reward.chooseBy)} نختار لك التشبس` : ''}.
           </p>
           {err && <p className="text-rose-400 text-xs text-center mt-2 font-bold">⚠️ {err}</p>}
-          <button disabled={busy} onClick={async () => { setBusy(true); setErr(null); const r = await onChoose(reward.id, sel); setBusy(false); if (r.ok) onClose(); else setErr(r.error || 'تعذّر'); }}
+          <button disabled={busy} onClick={async () => {
+              setBusy(true); setErr(null); const r = await onChoose(reward.id, sel); setBusy(false);
+              if (!r.ok) { setErr(r.error || 'تعذّر'); return; }
+              if (sel === 'free_visit' && onApplyVisit && r.me?.visitTarget) setAsk(r.me.visitTarget); else onClose();
+            }}
             className="w-full mt-4 py-3 rounded-xl text-sm font-black text-black disabled:opacity-50"
             style={{ background: 'linear-gradient(135deg, #fbbf24, #f59e0b)' }}>
             {busy ? '⏳ جاري التثبيت...' : `تثبيت: ${title[sel]} ${KIND_LABEL[sel].icon}`}
           </button>
+          </>)}
         </motion.div>
       </motion.div>
     </AnimatePresence>
+  );
+}
+
+/** سؤال ما بعد اختيار الزيارة: حجزٌ قائم لم تُطبَّق عليه — طبّقها عليه أم احتفظ بها؟ */
+export function VisitAsk({ target, busy, err, onApply, onKeep }: {
+  target: LoyaltyVisitTarget; busy: boolean; err: string | null; onApply: () => void; onKeep: () => void;
+}) {
+  return (
+    <div>
+      <div className="text-center text-2xl">🎟️</div>
+      <h3 className="text-center text-lg font-bold" style={{ fontFamily: 'Amiri, serif', color: '#fbbf24' }}>تطبّقها على حجزك القائم؟</h3>
+      <p className="text-center text-gray-400 text-xs mb-4 leading-relaxed">حجزتَ هذه الليلة قبل أن تختار الزيارة، فلم تُطبَّق عليها.<br />طبّقها الآن ويصير رسم اللعبة ٠ د.أ.</p>
+      <div className="rounded-2xl p-3 text-right" style={{ background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.35)' }}>
+        <b className="block text-white text-sm">{target.name}</b>
+        <small className="block text-gray-400 text-[11px] mt-0.5">{visitWhenAr(target.date)}</small>
+      </div>
+      {err && <p className="text-rose-400 text-xs text-center mt-2 font-bold">⚠️ {err}</p>}
+      <button disabled={busy} onClick={onApply}
+        className="w-full mt-4 py-3 rounded-xl text-sm font-black text-black disabled:opacity-50"
+        style={{ background: 'linear-gradient(135deg, #fbbf24, #f59e0b)' }}>
+        {busy ? '⏳ جاري التطبيق...' : 'طبّقها على هذا الحجز 🎟️'}
+      </button>
+      <button disabled={busy} onClick={onKeep} className="w-full mt-2 py-2.5 rounded-xl text-[13px] font-bold text-gray-300 disabled:opacity-50"
+        style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)' }}>
+        احتفظ بها لحجزٍ قادم
+      </button>
+    </div>
   );
 }

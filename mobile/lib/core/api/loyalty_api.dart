@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../models/loyalty.dart';
@@ -67,6 +69,25 @@ class LoyaltyApi extends ChangeNotifier {
       return me;
     }
     return refresh();
+  }
+
+  /// يطبّق الزيارة الجاهزة على الحجز القائم (`visitTarget`). يرمي
+  /// `ApiException` بالرسالة العربيّة (409 إن لم يعد الحجز مؤهّلاً).
+  Future<LoyaltyMe> applyVisit(int bookingId) async {
+    try {
+      final r = await ApiClient.instance
+          .post('/api/loyalty/me/visit/apply', body: {'bookingId': bookingId});
+      if (r is Map && r['me'] is Map) {
+        final me = LoyaltyMe.fromJson(Map<String, dynamic>.from(r['me'] as Map));
+        _set(me);
+        return me;
+      }
+      return refresh();
+    } catch (_) {
+      // الحالة تغيّرت على الخادم غالباً — الحمولة الطازجة تُخفي الزرّ إن لزم
+      unawaited(refresh());
+      rethrow;
+    }
   }
 
   void _set(LoyaltyMe? me) {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/router.dart';
+import '../../core/api/api_client.dart' show ApiException;
 import '../../core/api/loyalty_api.dart';
 import '../../models/fnb.dart' show arDigits;
 import '../../models/loyalty.dart';
@@ -86,7 +87,10 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
                           if (me.available.isNotEmpty) ...[
                             const SizedBox(height: 12),
                             for (final r in me.available) ...[
-                              _AvailableReward(reward: r, cfg: me.config),
+                              _AvailableReward(
+                                  reward: r,
+                                  cfg: me.config,
+                                  target: r.isFreeVisit ? me.visitTarget : null),
                               const SizedBox(height: 8),
                             ],
                           ],
@@ -321,14 +325,43 @@ String _daysLeftAr(String period) {
 }
 
 /// مكافأةٌ جاهزة — زيارة أو مشروب (التشبس فوريّةٌ فلا تكون «جاهزة»).
-class _AvailableReward extends StatelessWidget {
-  const _AvailableReward({required this.reward, required this.cfg});
+class _AvailableReward extends StatefulWidget {
+  const _AvailableReward({required this.reward, required this.cfg, this.target});
   final LoyaltyReward reward;
   final LoyaltyConfig cfg;
 
+  /// حجزٌ قائم لم تُطبَّق عليه هذه الزيارة (اختارها بعد أن حجز).
+  final LoyaltyVisitTarget? target;
+
+  @override
+  State<_AvailableReward> createState() => _AvailableRewardState();
+}
+
+class _AvailableRewardState extends State<_AvailableReward> {
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _apply(LoyaltyVisitTarget t) async {
+    if (_busy) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      await LoyaltyApi.instance.applyVisit(t.bookingId);
+      if (!mounted) return;
+      setState(() => _busy = false);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() { _busy = false; _error = e.message; });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() { _busy = false; _error = 'تعذّر الاتصال بالخادم'; });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final r = reward;
+    final r = widget.reward;
+    final cfg = widget.cfg;
+    final t = widget.target;
     final String title, sub;
     if (r.isFreeVisit) {
       title = '🎟️ زيارة مجّانيّة';
@@ -362,6 +395,40 @@ class _AvailableReward extends StatelessWidget {
               const SizedBox(height: 2),
               Text('$sub${exp != null ? ' · تنتهي ${jordanDayMonth(exp)}' : ''}',
                   style: ar(10.5, color: Tw.gray400)),
+              if (t != null) ...[
+                const SizedBox(height: 8),
+                Text('عندك حجز لم تُطبَّق عليه: ${t.name} — ${t.whenText}',
+                    style: ar(11, color: Colors.white, height: 1.4)),
+                if (_error != null) ...[
+                  const SizedBox(height: 4),
+                  Text('⚠️ $_error',
+                      style: ar(11, color: const Color(0xFFF87171), weight: FontWeight.bold)),
+                ],
+                const SizedBox(height: 8),
+                InkWell(
+                  onTap: _busy ? null : () => _apply(t),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Opacity(
+                    opacity: _busy ? 0.55 : 1,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFFFBBF24), Color(0xFFF59E0B)],
+                        ),
+                      ),
+                      child: Center(
+                        child: Text(_busy ? '...' : '🎟️ طبّقها على هذا الحجز',
+                            style: ar(13, color: Colors.black, weight: FontWeight.w700)),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

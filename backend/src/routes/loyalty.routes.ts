@@ -11,7 +11,7 @@ import { authenticate, managerOrAbove } from '../middleware/auth.js';
 import { authenticatePlayer } from '../middleware/player-auth.middleware.js';
 import { logStaffAction } from '../services/staff-action-log.service.js';
 import {
-  getLoyaltyConfig, saveLoyaltyConfig, getMyLoyalty, chooseReward, currentPeriod,
+  getLoyaltyConfig, saveLoyaltyConfig, getMyLoyalty, chooseReward, currentPeriod, applyVisitToBooking,
   adminOverview, adminPlayers, adminPlayerDetail, manualStamp, voidStamp, adminRewards, voidReward, manualRedeem, simulate, statusForPlayers,
 } from '../services/loyalty.service.js';
 import { LOYALTY_REWARD_KINDS } from '../schemas/loyalty.schema.js';
@@ -39,6 +39,21 @@ router.post('/me/rewards/:id/choose', authenticatePlayer, async (req: Request, r
     if (!r.ok) return res.status(400).json({ error: r.error });
     res.json({ success: true, reward: r.reward, me: await getMyLoyalty(pid) });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// 🎟️ زيارةٌ اختيرت بعد الحجز ⟵ اللاعب يطبّقها على حجزه القائم (الحجز = visitTarget في /me)
+router.post('/me/visit/apply', authenticatePlayer, async (req: Request, res: Response) => {
+  const pid = (req as any).playerAccount?.playerId;
+  if (!pid) return res.status(401).json({ error: 'غير مصادق' });
+  const bookingId = Number(req.body?.bookingId);
+  if (!Number.isInteger(bookingId) || bookingId <= 0) return res.status(400).json({ error: 'طلب غير صالح' });
+  try {
+    const cfg = await getLoyaltyConfig();
+    if (!cfg.enabled) return res.status(404).json({ enabled: false, error: 'الميزة متوقّفة' });
+    const r = await applyVisitToBooking(pid, bookingId);
+    if (!r.ok) return res.status(409).json({ error: r.error });
+    res.json({ success: true, me: await getMyLoyalty(pid) });
+  } catch (e: any) { console.error('❌ loyalty visit/apply:', e.message); res.status(500).json({ error: e.message }); }
 });
 
 // ── 🏪 المكان: شارات لاعبي الليلة ──

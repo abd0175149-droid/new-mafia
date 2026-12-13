@@ -49,6 +49,9 @@ class _ChooseSheetState extends State<_ChooseSheet> {
   bool _busy = false;
   String? _error;
 
+  /// بعد اختيار الزيارة: حجزٌ قائم لم تُطبَّق عليه ⟵ نسأله قبل الإغلاق.
+  LoyaltyVisitTarget? _ask;
+
   LoyaltyConfig get _cfg => widget.me.config;
 
   @override
@@ -85,11 +88,33 @@ class _ChooseSheetState extends State<_ChooseSheet> {
     if (kind == null || _busy) return;
     setState(() { _busy = true; _error = null; });
     try {
-      await LoyaltyApi.instance.choose(widget.reward.id, kind);
+      final me = await LoyaltyApi.instance.choose(widget.reward.id, kind);
       if (!mounted) return;
       HapticFeedback.mediumImpact();
       // التشبس تُضاف فوراً: حبّة الرصيد تُحدَّث دون انتظار بثّ السوكِت
       if (kind == 'chips') ChipsRefreshBus.instance.ping();
+      if (kind == 'free_visit' && me.visitTarget != null) {
+        setState(() { _busy = false; _ask = me.visitTarget; });
+        return;
+      }
+      Navigator.of(context).pop(true);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() { _busy = false; _error = e.message; });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() { _busy = false; _error = 'تعذّر الاتصال بالخادم'; });
+    }
+  }
+
+  Future<void> _apply() async {
+    final t = _ask;
+    if (t == null || _busy) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      await LoyaltyApi.instance.applyVisit(t.bookingId);
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
       Navigator.of(context).pop(true);
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -134,6 +159,9 @@ class _ChooseSheetState extends State<_ChooseSheet> {
                 ),
               ),
             ),
+            if (_ask != null)
+              ..._askView(_ask!)
+            else ...[
             const Center(child: Text('🎁', style: TextStyle(fontSize: 40))),
             const SizedBox(height: 8),
             Center(
@@ -205,11 +233,99 @@ class _ChooseSheetState extends State<_ChooseSheet> {
                 ),
               ),
             ),
+            ],
           ],
         ),
       ),
     );
   }
+
+  List<Widget> _askView(LoyaltyVisitTarget t) => [
+        const Center(child: Text('🎟️', style: TextStyle(fontSize: 40))),
+        const SizedBox(height: 8),
+        const Center(
+          child: Text('تطبّقها على حجزك القائم؟',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontFamily: 'Amiri',
+                  fontSize: 20,
+                  fontWeight: FontWeight.w900,
+                  color: Tw.amber400,
+                  letterSpacing: 0)),
+        ),
+        const SizedBox(height: 4),
+        Center(
+          child: Text(
+              'حجزتَ هذه الليلة قبل أن تختار الزيارة، فلم تُطبَّق عليها.\nطبّقها الآن ويصير رسم اللعبة ٠ د.أ.',
+              textAlign: TextAlign.center,
+              style: ar(12, color: Tw.gray400, height: 1.5)),
+        ),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            color: const Color(0x14F59E0B),
+            border: Border.all(color: const Color(0x59F59E0B)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(t.name, style: ar(14, color: Colors.white, weight: FontWeight.w700)),
+              const SizedBox(height: 2),
+              Text(t.whenText, style: ar(11, color: Tw.gray400)),
+            ],
+          ),
+        ),
+        if (_error != null) ...[
+          const SizedBox(height: 10),
+          Center(
+            child: Text('⚠️ $_error',
+                textAlign: TextAlign.center,
+                style: ar(12, color: const Color(0xFFF87171), weight: FontWeight.bold)),
+          ),
+        ],
+        const SizedBox(height: 18),
+        InkWell(
+          onTap: _busy ? null : _apply,
+          borderRadius: NoirRadius.soft,
+          child: Opacity(
+            opacity: _busy ? 0.55 : 1,
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              decoration: const BoxDecoration(
+                borderRadius: NoirRadius.soft,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFFFBBF24), Color(0xFFF59E0B)],
+                ),
+              ),
+              child: Center(
+                child: Text(_busy ? '...' : 'طبّقها على هذا الحجز 🎟️',
+                    style: ar(14, color: Colors.black, weight: FontWeight.w700)),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        InkWell(
+          onTap: _busy ? null : () => Navigator.of(context).pop(true),
+          borderRadius: NoirRadius.soft,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 11),
+            decoration: BoxDecoration(
+              borderRadius: NoirRadius.soft,
+              color: const Color(0x0DFFFFFF),
+              border: Border.all(color: const Color(0x1AFFFFFF)),
+            ),
+            child: Center(
+              child: Text('احتفظ بها لحجزٍ قادم',
+                  style: ar(13, color: Tw.gray300, weight: FontWeight.w700)),
+            ),
+          ),
+        ),
+      ];
 
   Widget _option(String k) {
     final on = _kind == k;
