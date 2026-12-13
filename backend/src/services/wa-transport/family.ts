@@ -39,6 +39,10 @@ export const familyReady = (): boolean => familyOn() && pendingMembers().length 
 /** التحيّة الجاهزة في رابط الفرد — بلا إيموجي (wa.me يتلفها) */
 export const greetingFor = (p: Persona): string => `مرحبا ${p.name}`;
 export const memberLink = (l: WaLine): string => `https://wa.me/${intlOf(l.phone)}?text=${encodeURIComponent(greetingFor(l.persona))}`;
+/** 🔗 رابط الصفحة العامّة (/links، بايو إنستغرام): التحيّة «أهلاً …» لا «مرحبا …» — كلمتها تكشف أنّ صاحبها
+ *  جاء من الصفحة العامّة لا من بطاقة التطبيق، وHELLO يقبلها فيردّ الفرد بتعارفه كالعادة. */
+export const publicGreetingFor = (p: Persona): string => `أهلاً ${p.name}`;
+export const publicMemberLink = (l: WaLine): string => `https://wa.me/${intlOf(l.phone)}?text=${encodeURIComponent(publicGreetingFor(l.persona))}`;
 
 const fill = (t: string, n: string, p: string) => String(t || '').replace(/\{n\}/g, n).replace(/\{p\}/g, p);
 const firstName = (s: unknown) => String(s || '').trim().split(/\s+/)[0] || '';

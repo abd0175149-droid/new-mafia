@@ -237,6 +237,39 @@ router.get('/wa-family', authenticatePlayer, async (req: Request, res: Response)
   }
 });
 
+// ══════════════════════════════════════════════════════
+// 🔗 GET /public-links — صفحة الروابط العامّة (/links، بايو إنستغرام). بلا تسجيل دخول.
+//    أفراد العيلة بأرقامهم العامّة وروابطهم (تحيّة «أهلاً …» تكشف المصدر)، وقناة الواتساب، والهديّة.
+//    خارج وضع العيلة: family فارغة، وbot = زرّ الدون القديم (رابط رقم الأعمال).
+// ══════════════════════════════════════════════════════
+router.get('/public-links', async (_req: Request, res: Response) => {
+  res.set('Cache-Control', 'public, max-age=300');
+  let channel = 'https://whatsapp.com/channel/0029VbDvCna8F2p6cjMpJW3d';
+  let bot = BUSINESS_BOT_URL;
+  let family: any[] = [];
+  let reward = { enabled: false, chips: 0 };
+  try {
+    const { loadRules, WA_CHANNEL_URL } = await import('../lib/city-groups.js');
+    const def = (await loadRules()).find(r => r.isActive && r.isDefault);
+    channel = def?.url && !/chat\.whatsapp\.com/i.test(def.url) ? def.url : WA_CHANNEL_URL;
+  } catch { /* الاحتياط */ }
+  try {
+    const { transportSettings } = await import('../services/wa-transport/settings.js');
+    const t = transportSettings();
+    bot = t.cloudRedirect.chatLink || bot;
+    const F = await import('../services/wa-transport/family.js');
+    const members = F.familyReady() ? F.familyMembers() : [];
+    if (members.length >= 2) {
+      family = members.map(l => ({
+        code: l.code, name: l.persona.name, title: l.persona.title, emoji: l.persona.emoji, color: l.persona.color,
+        about: l.persona.about || '', image: (l.persona as any).image || null, link: F.publicMemberLink(l),
+      }));
+      reward = { enabled: !!t.family.reward.enabled && t.family.reward.chips > 0, chips: t.family.reward.chips || 0 };
+    }
+  } catch { /* بلا عيلة */ }
+  res.json({ success: true, family, bot, channel, reward });
+});
+
 router.get('/search', authenticatePlayer, async (req: Request, res: Response) => {
   const db = getDB();
   if (!db) return res.status(503).json({ error: 'DB unavailable' });

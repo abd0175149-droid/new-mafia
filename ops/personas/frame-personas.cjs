@@ -8,11 +8,10 @@ const REPO = 'c:/Projects/new mafia/unified-mafia';
 const LOGO = REPO + '/frontend/public/launch/logo-gold.svg';
 const OUT = process.argv[2] || (SCR + '/framed');   // للنشر: frontend/public/personas/v<N> ثمّ حدّث PERSONA_*.image في lines.ts
 const S = 1024, C = S / 2;
-const crops = {
-  don:   { left: 256, top: 40, width: 1536, height: 1536 },
-  lucia: { left: 256, top: 20, width: 1536, height: 1536 },
-  salvo: { left: 300, top: 60, width: 1536, height: 1536 },
-};
+// القصّ لكلّ شخصيّة: PERSONA_CROPS (JSON) يتقدّم؛ وإلّا مربّع الصورة كلّه. الأسماء: PERSONA_NAMES (افتراضيّاً الثلاثة)
+const NAMES = (process.env.PERSONA_NAMES || 'don,lucia,salvo').split(',').map(s => s.trim()).filter(Boolean);
+const CROPS = process.env.PERSONA_CROPS ? JSON.parse(process.env.PERSONA_CROPS) : {};
+const srcOf = (name) => ['.png', '.jpeg', '.jpg', '.webp'].map(e => path.join(SRC, name + e)).find(f => fs.existsSync(f));
 const R_OUT = 0.488 * S, R_IN = 0.458 * S;
 
 // الطبقة فوق الصورة: تعتيم الأطراف، وتلاشٍ أسفل، والزوايا سوداء، والحلقتان الذهبيّتان، والاسم
@@ -74,8 +73,13 @@ const overlay = `
     .blur(14).png().toBuffer();
   const over = Buffer.from(overlay);
   const results = {};
-  for (const [name, c] of Object.entries(crops)) {
-    const base = await sharp(path.join(SRC, name + '.jpeg')).extract(c).resize(S, S).toBuffer();
+  for (const name of NAMES) {
+    const file = srcOf(name);
+    if (!file) throw new Error('no source for ' + name + ' in ' + SRC);
+    const m = await sharp(file).metadata();
+    const side = Math.min(m.width, m.height);
+    const c = CROPS[name] || { left: Math.floor((m.width - side) / 2), top: 0, width: side, height: side };
+    const base = await sharp(file).extract(c).resize(S, S).toBuffer();
     const framed = await sharp(base)
       .composite([
         { input: over, left: 0, top: 0 },
@@ -92,7 +96,7 @@ const overlay = `
   const circ = Buffer.from(`<svg width="${tile}" height="${tile}"><circle cx="${tile / 2}" cy="${tile / 2}" r="${tile / 2}" fill="#fff"/></svg>`);
   const comps = [];
   let x = pad;
-  for (const name of Object.keys(crops)) {
+  for (const name of NAMES) {
     const sq = await sharp(results[name]).resize(tile, tile).png().toBuffer();
     const round = await sharp(sq).composite([{ input: circ, blend: 'dest-in' }]).png().toBuffer();
     comps.push({ input: round, left: x, top: pad });
