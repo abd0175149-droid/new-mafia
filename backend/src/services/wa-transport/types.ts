@@ -66,7 +66,8 @@ export interface TransportSettings {
    *                   الترويج من قناة واتساب أو قوالب ميتا.
    *  serviceFrom/To — ساعات غير الردود (المقيّد بوقت والفواتير). ما يأتي بعدها ينتظر الصباح؛ تعبر منتصف الليل (٠٩:٠٠–٠٠:١٥).
    *  replyOnlyDays  — بعد كلّ ربطٍ جديد: أيّامٌ لا يخرج فيها من الرقم إلّا الردود (رمز تأكيد الرقم مستثنى). */
-  guard: { webBulk: boolean; serviceFrom: string; serviceTo: string; replyOnlyDays: number };
+  /** bulkLines (ب١، العيلة): مفتاح البثّ لكلّ رقم بالرمز (don، lucia، meta…) — غير المضبوط يتبع webBulk */
+  guard: { webBulk: boolean; serviceFrom: string; serviceTo: string; replyOnlyDays: number; bulkLines?: Record<string, boolean> };
   /** 👨‍👩‍👦 العيلة (الأرقام المتعدّدة — context/WA_MULTI_LINE_PLAN.md):
    *  transition     — فترة الانتقال: رسائل الخدمة (المقيّد بوقت والفواتير) تخرج من الرقم الأساسيّ ولو لم يراسله
    *                   اللاعب، كما اليوم. auto = تنتهي وحدها حين يبلغ الدفء transitionPct٪ ممّن حجزوا خلال ٣٠ يوماً.

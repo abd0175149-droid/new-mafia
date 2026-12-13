@@ -44,7 +44,17 @@ const LINE_OPTS: Array<{ key: '' | 'all' | 'warm' | 'two_way'; label: string }> 
 // ══════════════════════════════════════════════════════
 // ✂️ حدود النصّ — كلّها مرآةٌ لما يفرضه الخادم، لا اجتهادَ هنا
 // ══════════════════════════════════════════════════════
-const BODY_MAX = 900;                                    // حدّ النصّ (whatsapp-broadcast.service)
+/** ب١: أسباب من لا يصله البثّ في العيلة — نصّاً بنصّ كما في الخادم (UNREACHABLE_AR في whatsapp-broadcast.service) */
+const UNREACHABLE_AR: Record<string, string> = {
+  optout: 'طلب إيقاف الرسائل',
+  since: 'راسلَنا قبل «منذ»',
+  line_off: 'راسل رقماً بثّه مطفأ أو في حمايته',
+  meta_closed: 'راسل سالفو ومجلسه لا يتّسع الآن',
+  old_only: 'راسل الرقم القديم وحده',
+  never: 'لم يراسل أيّ رقم',
+  excluded: 'استُثني (بثٌّ سابق، أو يدويّاً، أو فوق السقف)',
+};
+const BODY_MAX = 900;                                  // حدّ النصّ (whatsapp-broadcast.service)
 const CAPTION_MAX = 1024;                                // حدّ واتساب لتعليق الصورة (WA_CAPTION_MAX)
 const OPTOUT_FOOTER = '\n\n— لإيقاف هذه الرسائل أرسل: إيقاف';   // نصّاً بنصّ كما في الخادم
 const VAR_SLACK = 60;                                    // هامشُ الخادم لتوسّع المتغيّرات عند الإرسال
@@ -763,8 +773,24 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
               {excluded.size > 0 && <span className="muted"> · استبعدت {excluded.size}</span>}
               {aud?.byChannel && (famLines.size && aud.byLine && Object.keys(aud.byLine).length
                 ? <div className="muted" style={SMALL}>يتوزّع على العيلة: {Object.entries(aud.byLine).map(([id, n]) => { const l = famLines.get(Number(id)); return <span key={id} style={{ whiteSpace: 'nowrap' }}>{l ? `${l.emoji} ${l.name}` : `#${id}`} <bdi className="ltr">{String(n)}</bdi>{'  '}</span>; })}
-                    · كلّ رقمٍ بطابوره وفاصله، لمن راسله وحده</div>
+                    · كلّ رقمٍ بطابوره وفاصله، ولا يكتب إلا لمن راسله</div>
                 : <div className="muted" style={SMALL}>ميتا <bdi className="ltr">{aud.byChannel.cloud}</bdi> · رقم الأعمال <bdi className="ltr">{aud.byChannel.web}</bdi></div>)}
+              {aud?.unreachable && (() => {
+                const rs = Object.entries(aud.unreachable as Record<string, number>).filter(([, n]) => Number(n) > 0).sort((a, b) => Number(b[1]) - Number(a[1]));
+                const sum = rs.reduce((s, [, n]) => s + Number(n), 0);
+                return sum > 0 && (
+                  <details style={{ ...SMALL, marginTop: 4 }}>
+                    <summary className="muted" style={{ cursor: 'pointer' }}>لا يصلهم: <bdi className="ltr">{sum}</bdi> — لماذا؟</summary>
+                    <div style={{ display: 'grid', gap: 2, marginTop: 4 }}>
+                      {rs.map(([k, n]) => (
+                        <div key={k} className="muted" style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
+                          <span>{UNREACHABLE_AR[k] || k}</span><bdi className="ltr">{String(n)}</bdi>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                );
+              })()}
               {aud?.capped && <div style={{ ...SMALL, color: 'var(--warn)' }}>الجمهور أكبر من السقف — يُرسل لأوّل {aud.maxTargets}</div>}
               {aud?.estimate && <div style={{ ...SMALL, color: 'var(--ch-web)' }}>نحو {aud.estimate.minutesFirstDay} دقيقة اليوم{aud.estimate.days > 1 ? ` — تكتمل خلال ${aud.estimate.days} أيّام (${aud.estimate.perDay} يوميّاً)` : ''}</div>}
             </SummaryRow>

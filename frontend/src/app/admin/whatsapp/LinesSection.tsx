@@ -249,6 +249,22 @@ function LineCard({ l, all, apiFetch, reload }: { l: any; all: any[]; apiFetch: 
         {ob?.queued && <> · في الطابور: ردود {ob.queued.reply} · خدمة {ob.queued.timely} · فواتير {ob.queued.invoice} · بثّ {ob.queued.bulk}</>}
       </p>
 
+      {/* 📢 ب١: مفتاح البثّ لهذا الرقم وحده — سالفو داخل مجلسه، وأرقام الأعمال بسقوف مراحلها */}
+      {l.bulk && !l.retired && (
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+          <Toggle on={!!l.bulk.on} label={`البثّ من «${l.persona.name}»`} onChange={async v => {
+            const q = v
+              ? (web ? `فتح البثّ من «${l.persona.name}»؟ يخرج لمن راسله وحده، بسقف مرحلته وفاصله.` : `فتح البثّ عبر «${l.persona.name}»؟ يصل من مجلسه مفتوحٌ وفيه ساعتان على الأقلّ، بين ١١ و٩ مساءً، ويُقدَّم على غيره.`)
+              : `إطفاء البثّ من «${l.persona.name}»؟ ما ينتظر في طابوره يبقى حتّى يُفتح أو تنتهي صلاحيّته.`;
+            if (!(await swalConfirm(q))) return;
+            setBusy(true);
+            try { await apiFetch('/api/whatsapp/channels', { method: 'PUT', body: JSON.stringify({ guard: { bulkLines: { [l.code]: v } } }) }); swalToast(v ? 'فُتح البثّ' : 'أُطفئ البثّ', 'success'); reload(); }
+            catch (e: any) { swalToast(e.message, 'error'); } finally { setBusy(false); }
+          }} />
+          <span style={SMALL}>{l.bulk.set ? (l.bulk.on ? 'مفتوح لهذا الرقم' : 'مطفأ لهذا الرقم') : `يتبع المفتاح العامّ (${l.bulk.on ? 'مفتوح' : 'مطفأ'})`}</span>
+        </div>
+      )}
+
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
         <button type="button" className="wa-btn sm" onClick={() => setOpen(open === 'persona' ? '' : 'persona')} aria-expanded={open === 'persona'}>الشخصيّة</button>
         {web && <button type="button" className="wa-btn sm" onClick={() => setOpen(open === 'gateway' ? '' : 'gateway')} aria-expanded={open === 'gateway'}>البوّابة</button>}

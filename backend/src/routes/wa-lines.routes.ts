@@ -11,6 +11,7 @@ import { authenticate, adminOnly } from '../middleware/auth.js';
 import { getDB } from '../config/db.js';
 import { allLines, lineById, loadLines, lineConfigured, PERSONA_DON, type Persona, type WaLine } from '../services/wa-transport/lines.js';
 import { transportSettings } from '../services/wa-transport/settings.js';
+import { bulkOnFor } from '../services/wa-transport/router.js';
 import { channelSuspendedReason, suspendSending, resumeSending } from '../services/wa-transport/locks.js';
 
 const router = Router();
@@ -70,6 +71,8 @@ async function lineView(l: WaLine, counts: Map<number, any>): Promise<any> {
     stage: st ? { ...st, name: STAGE_NAMES[st.stage], nextName: st.next ? STAGE_NAMES[st.next.stage] : null } : null,
     outbox: web && !l.retired ? await outboxStats(l.id).catch(() => null) : null,
     counts: counts.get(l.id) || {},
+    // 📢 ب١: مفتاح البثّ لهذا الرقم (guard.bulkLines[code]، وإلّا العامّ) — set=ضُبط له وحده
+    bulk: { on: bulkOnFor(l), set: typeof transportSettings().guard.bulkLines?.[l.code] === 'boolean' },
   };
 }
 

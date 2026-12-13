@@ -81,6 +81,8 @@ export function normalizeSettings(raw: any): TransportSettings {
       serviceFrom: hhmm(r.guard?.serviceFrom, d.guard.serviceFrom),
       serviceTo: hhmm(r.guard?.serviceTo, d.guard.serviceTo),
       replyOnlyDays: num(r.guard?.replyOnlyDays, d.guard.replyOnlyDays, 0, 30),
+      bulkLines: Object.fromEntries(Object.entries(r.guard?.bulkLines && typeof r.guard.bulkLines === 'object' ? r.guard.bulkLines : {})
+        .filter(([k, v]) => /^[a-z0-9_-]{1,24}$/.test(k) && typeof v === 'boolean')) as Record<string, boolean>,
     },
     family: {
       transition: ['auto', 'on', 'off'].includes(r.family?.transition) ? r.family.transition : d.family.transition,
@@ -134,7 +136,7 @@ export async function saveTransportSettings(patch: Partial<TransportSettings>): 
     longPause: { ...cached.longPause, ...(patch.longPause || {}) },
     cloudRedirect: { ...cached.cloudRedirect, ...(patch.cloudRedirect || {}) },
     outreach: { ...cached.outreach, ...(patch.outreach || {}) },
-    guard: { ...cached.guard, ...(patch.guard || {}) },
+    guard: { ...cached.guard, ...(patch.guard || {}), bulkLines: { ...(cached.guard.bulkLines || {}), ...((patch.guard as any)?.bulkLines || {}) } },
     family: {
       ...cached.family, ...(patch.family || {}),
       cold: { ...cached.family.cold, ...((patch.family as any)?.cold || {}) },

@@ -365,6 +365,18 @@ export async function bulkLaneStates(): Promise<any[]> {
 }
 export function bindWebSessionAge(fn: (lineId?: number | null) => number): void { webSessionAge = fn; }
 
+/** ⏳ ب١: سبب سقوط رسالة بثٍّ انتهت صلاحيّتها في الطابور (يُعرض في السجلّ والشريط) */
+export const EXPIRED_BULK = 'انتهت صلاحيّة البثّ قبل أن يخرج — لم يُرسل';
+/** يُسقط ما فاتت صلاحيّته من بثٍّ ينتظر — ولو كان رقمه مطفأ البثّ أو خارج ساعاته (العامل لا يلتقطه حينها) */
+export async function expireStaleBulk(): Promise<number> {
+  const db = getDB(); if (!db) return 0;
+  const r: any = await db.execute(sql`SELECT message_id FROM wa_outbox WHERE lane = 'bulk' AND content ? 'expiresAt'
+    AND (content->>'expiresAt')::timestamptz <= NOW() AND (lease_until IS NULL OR lease_until < NOW()) ORDER BY message_id LIMIT 500`);
+  const ids = (r?.rows ?? r ?? []).map((x: any) => Number(x.message_id));
+  for (const id of ids) await finalizeFailure(id, EXPIRED_BULK);
+  return ids.length;
+}
+
 async function finalizeFailure(id: number, reason: string): Promise<void> {
   const db = getDB(); if (!db) return;
   await db.execute(sql`DELETE FROM wa_outbox WHERE message_id = ${id}`);
@@ -560,7 +572,7 @@ async function step(l: WaLine): Promise<void> {
       // ⏳ فات وقتها وهي تنتظر ساعات الخدمة (تذكير لعبةٍ مضت) ⟵ لا تخرج متأخّرة
       const expAt = job.content?.expiresAt ? Date.parse(String(job.content.expiresAt)) : NaN;
       if (Number.isFinite(expAt) && expAt <= Date.now()) {
-        await finalizeFailure(job.message_id, 'فات وقتها قبل أن تفتح ساعات الإرسال — لم تُرسل');
+        await finalizeFailure(job.message_id, lane === 'bulk' ? EXPIRED_BULK : 'فات وقتها قبل أن تفتح ساعات الإرسال — لم تُرسل');
         break;
       }
       // 🔒 حجزٌ ذرّيّ: عاملٌ آخر سبق إليه ⟵ لا يُرسل مرّتين (كان التحديث بلا شرط والاختيار لا ينظر للحجز)
@@ -636,7 +648,9 @@ export function startWebOutbox(): void {
   import('./web.health.js').then(m => bindWebSessionAge(m.webSessionAgeDays)).catch(() => {});
   // ⏱ الدفعات «يُرسَل» تُحدَّث كلّ دقيقة وتُغلق متى فرغ طابورها
   const rec = setInterval(() => {
-    import('../whatsapp-broadcast.service.js').then(m => m.reconcileSendingBatches()).catch(() => {});
+    // ⏳ ب١: ما فاتت صلاحيّته يسقط أوّلاً، فتُغلق الدفعة التي لم يبقَ فيها غيره
+    void expireStaleBulk().catch(() => 0)
+      .then(() => import('../whatsapp-broadcast.service.js')).then(m => m.reconcileSendingBatches()).catch(() => {});
   }, 60_000);
   rec.unref?.();
   timer = setInterval(() => { void stepAll(); }, 1000);

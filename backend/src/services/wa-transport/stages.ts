@@ -149,6 +149,13 @@ export async function refreshStages(): Promise<void> {
   await loadLines();
   const { webSessionAgeDays } = await import('./web.health.js');
   const dayStart = joDayStartUtc();
+  // ⚖️ ب١: أرضيّة توازن البثّ من القاعدة — ما كُتب من بثٍّ لكلّ رقمٍ اليوم (العدّاد في الذاكرة يعود صفراً مع إعادة التشغيل)
+  try {
+    const { setBulkLoadFloor } = await import('./router.js');
+    const bl = rowsOf(await db.execute(sql`SELECT line_id, COUNT(*)::int AS n FROM wa_messages
+      WHERE direction = 'out' AND source = 'broadcast' AND line_id IS NOT NULL AND created_at >= ${dayStart}::timestamptz GROUP BY line_id`));
+    for (const x of bl) setBulkLoadFloor(Number(x.line_id), Number(x.n));
+  } catch { /* التوازن يكمل من الذاكرة */ }
   for (const l of webLinesOrLegacy()) {
     if (l.id === LEGACY_LINE_ID) continue;
     const q: any = await db.execute(sql`SELECT

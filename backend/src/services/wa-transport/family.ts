@@ -12,6 +12,7 @@ import { sql } from 'drizzle-orm';
 import { getDB } from '../../config/db.js';
 import { transportSettings } from './settings.js';
 import { activeLines, cloudLine, lineById, lineConfigured, resolveWebLine, type WaLine, type Persona } from './lines.js';
+import { inSalvoHours, SALVO_MARGIN_MS } from './router.js';
 
 const rowsOf = (r: any): any[] => r?.rows ?? (Array.isArray(r) ? r : []);
 const digits = (p: unknown) => String(p ?? '').replace(/\D/g, '');
@@ -233,17 +234,11 @@ export async function onFamilyInbound(conv: any, body: string, lineId: number | 
 // ساعاته ١١–٢١ بتوقيت عمّان (قرار المالك)، والنافذة يبقى فيها ساعتان على الأقلّ. خارجها ⟵ لا شيء ولا علامة،
 // فيعرّفه في المرّة القادمة. الإطفاء: family.salvoIntro=false في «القنوات».
 export const SALVO_INTRO_DELAY_MS = 45_000;
-export const SALVO_HOURS = { from: 11, to: 21 };
-const SALVO_MARGIN_MS = 2 * 3600e3;
+// ساعاته وهامش مجلسه مصدرٌ واحد مع البثّ (router.ts)
+export { inSalvoHours, SALVO_HOURS } from './router.js';
 const pendingIntro = new Set<number>();
 export const salvoIntroTestHooks: { now: (() => number) | null; sent: any[] | null } = { now: null, sent: null };
 const nowMs = () => (salvoIntroTestHooks.now ? salvoIntroTestHooks.now() : Date.now());
-
-/** ساعة عمّان (UTC+3 طوال السنة) داخل ساعات سالفو؟ */
-export function inSalvoHours(ms: number): boolean {
-  const h = new Date(ms + 3 * 3600e3).getUTCHours();
-  return h >= SALVO_HOURS.from && h < SALVO_HOURS.to;
-}
 
 /** نصّ تعريف سالفو بصوته: لماذا تسلّم عليهم (التثبيت والتذكير منهم)، ثمّ من بقي بروابطه («يا هلا …») */
 export function salvoIntroText(writer: Persona, missing: WaLine[], name: string, chips: number): string {

@@ -19,7 +19,8 @@ import { getDB } from '../config/db.js';
 import { env } from '../config/env.js';
 import { waBroadcasts, waMessageTemplates } from '../schemas/admin.schema.js';
 import { sendMessage, sendingSuspendedReason, uploadWaMedia, WA_CAPTION_MAX, isUnreachable } from './whatsapp-inbox.service.js';
-import { pickChannel, reachableSql, isWebReady, webLaneBlockedReason } from './wa-transport/router.js';
+import { pickChannel, reachableSql, isWebReady, webLaneBlockedReason, bulkLineIds, bulkOnFor, salvoBulkOk } from './wa-transport/router.js';
+import { allLines, cloudLine, webLines } from './wa-transport/lines.js';
 import { transportSettings } from './wa-transport/settings.js';
 import type { Channel, LineFilter } from './wa-transport/types.js';
 import { lineFilterSql, lineSinceSql } from './wa-transport/line-roster.js';
@@ -90,10 +91,16 @@ export async function previewAudience(q: AudienceQuery) {
   //    الآن: الاستعلام يضيّق (نافذة ميتا مفتوحة أو يجتاز الفلتر)، والحكم النهائيّ بعد pickChannel أدناه.
   const lf = (q.lineFilter || transportSettings().lineDefault) as LineFilter;
   // 👨‍👩‍👦 العيلة: الجمهور دافئٌ أصلاً (reachableSql: راسل خطّاً يخرج منه البثّ) — والفلتر «راسلَنا منذ…» على wa_conv_lines
+  //    🔴 ب١: «منذ» كان يعدّ أيّ رقم (الرقم القديم وميتا بنافذةٍ مغلقة) فيُدخل من لن يصله البثّ — الآن الأرقام التي يخرج منها وحدها
   const familyMode = transportSettings().mode === 'family';
   const famSince = familyMode && lf === 'two_way' ? lineSinceSql(q.lineSince) : null;
+  const bl = familyMode ? bulkLineIds({ salvo: true }) : { web: [] as number[], cloud: null as number | null };
+  const blIds = [...bl.web, ...(bl.cloud != null ? [bl.cloud] : [])];
   const lineOk = familyMode
-    ? (famSince ? sql`EXISTS (SELECT 1 FROM wa_conv_lines wcl WHERE wcl.conversation_id = c.id AND wcl.last_inbound_at >= ${famSince})` : sql`TRUE`)
+    ? (famSince
+        ? (blIds.length ? sql`EXISTS (SELECT 1 FROM wa_conv_lines wcl WHERE wcl.conversation_id = c.id AND wcl.last_inbound_at >= ${famSince}
+            AND wcl.line_id IN (${sql.join(blIds.map(i => sql`${i}`), sql`, `)}))` : sql`FALSE`)
+        : sql`TRUE`)
     : lf === 'all' ? sql`TRUE` : lineFilterSql(sql`c.phone`, lf, lf === 'two_way' ? lineSinceSql(q.lineSince) : null);
   const lineGate = familyMode ? lineOk : lf === 'all' ? sql`TRUE` : sql`(COALESCE(c.cloud_last_inbound_at, c.last_inbound_at) > NOW() - INTERVAL '24 hours' OR ${lineOk})`;
   const extra = f === 'players' ? sql`AND c.player_id IS NOT NULL`
@@ -123,7 +130,7 @@ export async function previewAudience(q: AudienceQuery) {
            c.display_name, c.player_id, c.last_inbound_at, p.name AS player_name, p.rank_tier,
            ${lineOk} AS line_ok
       FROM wa_conversations c LEFT JOIN players p ON p.id = c.player_id
-     WHERE ${reachableSql('c', 'bulk', 15)}
+     WHERE ${reachableSql('c', 'bulk', 15, { salvo: true })}
        AND c.phone NOT LIKE 'lid:%'
        AND ${lineGate}
        AND NOT EXISTS (SELECT 1 FROM wa_optouts o WHERE o.phone = c.phone)
@@ -133,14 +140,26 @@ export async function previewAudience(q: AudienceQuery) {
   `);
   const ex = new Set((q.excludeIds || []).map(Number));
   const previewLoad = new Map<number, number>();   // 👨‍👩‍👦 التوازن كما سيحدث عند الإرسال (بلا تحريك العدّاد)
+  const routeOf = (x: any) => ({
+    id: Number(x.id), phone: x.phone, waPhone: x.wa_phone, channel: x.channel, channelPin: x.channel_pin,
+    cloudLastInboundAt: x.cloud_last_inbound_at, lastInboundAt: x.last_inbound_at, webChatId: x.web_chat_id,
+    primaryLineId: x.primary_line_id, lastLineId: x.last_line_id, webLastInboundAt: x.web_last_inbound_at,
+    lines: Array.isArray(x.conv_lines) ? x.conv_lines : undefined,
+  });
+  // ⚖️ ب١: المقيَّد قبل المرن — سالفو أوّلاً (لا يحمّل رقماً)، ثمّ من لا يصله إلّا رقمٌ واحد، ثمّ من يصله أكثر.
+  //    كان الترتيب بالأحدث وحده: المرنون يملؤون رقماً يحتاجه من لا بديل له فيختلّ التوازن.
+  const openWeb = new Set(bl.web);
+  const flex = (x: any): number => {
+    if (!familyMode) return 0;
+    if (salvoBulkOk(routeOf(x))) return 0;
+    const n = (Array.isArray(x.conv_lines) ? x.conv_lines : []).filter((w: any) => openWeb.has(Number(w.lineId))).length;
+    return n <= 1 ? 1 : 2;
+  };
+  const ordered = rowsOf(r).filter((x: any) => !ex.has(Number(x.id))).map((x: any, i: number) => ({ x, i, k: flex(x) }))
+    .sort((a, b) => a.k - b.k || a.i - b.i).map(o => o.x);
   // 🔀 القناة التي سيخرج منها كلٌّ — ميتا لمن نافذته عندها مفتوحة، ورقم الأعمال لغيره (بحسب الوضع)
-  const rows = rowsOf(r).filter((x: any) => !ex.has(Number(x.id))).map((x: any) => {
-    const pk = pickChannel({
-      id: Number(x.id), phone: x.phone, waPhone: x.wa_phone, channel: x.channel, channelPin: x.channel_pin,
-      cloudLastInboundAt: x.cloud_last_inbound_at, lastInboundAt: x.last_inbound_at, webChatId: x.web_chat_id,
-      primaryLineId: x.primary_line_id, lastLineId: x.last_line_id, webLastInboundAt: x.web_last_inbound_at,
-      lines: Array.isArray(x.conv_lines) ? x.conv_lines : undefined,
-    }, 'bulk', { bulkLoad: previewLoad });
+  const rows = ordered.map((x: any) => {
+    const pk = pickChannel(routeOf(x), 'bulk', { bulkLoad: previewLoad, salvo: true });
     if (pk.channel === 'web' && pk.lineId != null) previewLoad.set(pk.lineId, (previewLoad.get(pk.lineId) || 0) + 1);
     const via = pk.channel;
     return {
@@ -154,10 +173,57 @@ export async function previewAudience(q: AudienceQuery) {
   void WINDOW_MARGIN;
   const cap = maxTargets();
   const byChannel = { cloud: rows.filter((x: any) => x.via === 'cloud').length, web: rows.filter((x: any) => x.via === 'web').length };
-  // 👨‍👩‍👦 كم يخرج من كلّ رقم (العيلة)
+  // 👨‍👩‍👦 كم يخرج من كلّ رقم (العيلة) — وسالفو بمعرّف خطّه
   const byLine: Record<string, number> = {};
-  for (const x of rows.slice(0, cap)) if (x.via === 'web' && x.viaLine != null) byLine[x.viaLine] = (byLine[x.viaLine] || 0) + 1;
-  return { total: rows.length, rows: rows.slice(0, cap), capped: rows.length > cap, byChannel, byLine, maxTargets: cap, estimate: estimateWeb(Math.min(byChannel.web, cap)) };
+  for (const x of rows.slice(0, cap)) if (x.viaLine != null && (x.via === 'web' || familyMode)) byLine[x.viaLine] = (byLine[x.viaLine] || 0) + 1;
+  const unreachable = familyMode ? await unreachableReasons(db, extra, new Set(rows.slice(0, cap).map((x: any) => x.id)), famSince, bl).catch(() => null) : null;
+  return { total: rows.length, rows: rows.slice(0, cap), capped: rows.length > cap, byChannel, byLine, maxTargets: cap, estimate: estimateWeb(Math.min(byChannel.web, cap)), unreachable };
+}
+
+// ══════════════════════════════════════════════════════
+// 🚫 ب١: أسباب من لا يصله البثّ (العيلة) — كلّ من يطابق الفلتر ولم يدخل القائمة، بسببٍ واحد (الأوّل يغلب)
+// ══════════════════════════════════════════════════════
+export const UNREACHABLE_AR: Record<string, string> = {
+  optout: 'طلب إيقاف الرسائل',
+  since: 'راسلَنا قبل «منذ»',
+  line_off: 'راسل رقماً بثّه مطفأ أو في حمايته',
+  meta_closed: 'راسل سالفو ومجلسه لا يتّسع الآن',
+  old_only: 'راسل الرقم القديم وحده',
+  never: 'لم يراسل أيّ رقم',
+  excluded: 'استُثني (بثٌّ سابق، أو يدويّاً، أو فوق السقف)',
+};
+/** يصنّف من لم يدخل: الأسباب بترتيبٍ ثابت — المعتذر، ثمّ «منذ»، ثمّ رقمٌ مطفأ، ثمّ سالفو، ثمّ القديم، ثمّ لا شيء */
+export function classifyUnreachable(f: { opt: boolean; famWeb: boolean; openWeb: boolean; openSince: boolean; metaAny: boolean; oldAny: boolean; salvoNow: boolean }): string {
+  if (f.opt) return 'optout';
+  if (f.openWeb && !f.openSince) return 'since';
+  if (f.openWeb || f.salvoNow) return 'excluded';
+  if (f.famWeb) return 'line_off';
+  if (f.metaAny) return 'meta_closed';
+  if (f.oldAny) return 'old_only';
+  return 'never';
+}
+async function unreachableReasons(db: any, extra: any, included: Set<number>, famSince: any, bl: { web: number[]; cloud: number | null }): Promise<Record<string, number>> {
+  const lit = (ids: number[]) => `{${ids.join(',')}}`;
+  const famWebIds = webLines().map(l => l.id);
+  const cl = cloudLine();
+  const oldIds = allLines().filter(l => l.retired).map(l => l.id);
+  const r = rowsOf(await db.execute(sql`SELECT c.id, c.cloud_last_inbound_at, c.last_inbound_at, c.channel,
+      EXISTS (SELECT 1 FROM wa_optouts o WHERE o.phone = c.phone) AS opt,
+      EXISTS (SELECT 1 FROM wa_conv_lines w WHERE w.conversation_id = c.id AND w.first_inbound_at IS NOT NULL AND w.line_id = ANY(${lit(famWebIds)}::int[])) AS fam_web,
+      EXISTS (SELECT 1 FROM wa_conv_lines w WHERE w.conversation_id = c.id AND w.first_inbound_at IS NOT NULL AND w.line_id = ANY(${lit(bl.web)}::int[])) AS open_web,
+      ${famSince ? sql`EXISTS (SELECT 1 FROM wa_conv_lines w WHERE w.conversation_id = c.id AND w.last_inbound_at >= ${famSince} AND w.line_id = ANY(${lit(bl.web)}::int[]))` : sql`TRUE`} AS open_since,
+      (c.cloud_last_inbound_at IS NOT NULL ${cl ? sql`OR EXISTS (SELECT 1 FROM wa_conv_lines w WHERE w.conversation_id = c.id AND w.first_inbound_at IS NOT NULL AND w.line_id = ${cl.id})` : sql``}) AS meta_any,
+      EXISTS (SELECT 1 FROM wa_conv_lines w WHERE w.conversation_id = c.id AND w.first_inbound_at IS NOT NULL AND w.line_id = ANY(${lit(oldIds)}::int[])) AS old_any
+    FROM wa_conversations c LEFT JOIN players p ON p.id = c.player_id
+    WHERE c.phone NOT LIKE 'lid:%' ${extra}`));
+  const out: Record<string, number> = {};
+  for (const x of r) {
+    if (included.has(Number(x.id))) continue;
+    const salvoNow = bl.cloud != null && salvoBulkOk({ cloudLastInboundAt: x.cloud_last_inbound_at, lastInboundAt: x.last_inbound_at, channel: x.channel });
+    const k = classifyUnreachable({ opt: !!x.opt, famWeb: !!x.fam_web, openWeb: !!x.open_web, openSince: !!x.open_since, metaAny: !!x.meta_any, oldAny: !!x.old_any, salvoNow });
+    out[k] = (out[k] || 0) + 1;
+  }
+  return out;
 }
 
 // ══════════════════════════════════════════════════════
@@ -206,8 +272,11 @@ export async function broadcastTestRecipients(): Promise<Array<{ staff: string; 
 /** 🛡️ البثّ يخرج من رقم الأعمال وحده في الوضع النهائيّ — والجماعيّ منه موقوف لحماية الرقم (قرار المالك 2026-12-05) */
 function bulkGuardReason(): string | null {
   const s = transportSettings();
-  // 👨‍👩‍👦 العيلة: المنع العامّ وحده (webBulk) — مراحل كلّ خطّ يحكم بها الموجِّه لكلّ مستلم
-  if (s.mode === 'family') return s.guard.webBulk ? null : webLaneBlockedReason('bulk');
+  // 👨‍👩‍👦 العيلة (ب١): مفتاحٌ لكلّ رقم — يكفي رقمٌ واحدٌ مفتوح (أو سالفو). مراحل كلّ خطّ يحكم بها الموجِّه لكلّ مستلم
+  if (s.mode === 'family') {
+    const any = [...webLines(), cloudLine()].some(l => !!l && bulkOnFor(l));
+    return any ? null : 'البثّ مطفأ لكلّ أرقام العيلة — شغّل مفتاح رقمٍ واحد على الأقلّ من شاشة الأرقام';
+  }
   return s.mode === 'web_final' ? webLaneBlockedReason('bulk') : null;
 }
 
@@ -384,6 +453,9 @@ export async function startBroadcast(input: AudienceQuery & { body: string; crea
   if (input.templateId) await db.update(waMessageTemplates).set({ usedCount: sql`COALESCE(${waMessageTemplates.usedCount}, 0) + 1` } as any).where(eq(waMessageTemplates.id, Number(input.templateId))).catch(() => {});
   running = row.id;
   const withFooter = input.appendOptout !== false;
+  // ⏳ ب١: ما ينتظر في طابور رقمٍ لا يخرج بعد وقت الفعاليّة، وبلا فعاليّة بعد ٤٨ ساعة (قرار المالك 2026-12-13)
+  const expiresAt = await bulkExpiry(db, input.activityId ?? null);
+  const bmeta = { salvoBulk: true, _expiresAt: expiresAt, broadcastId: row.id };
 
   (async () => {
     let sent = 0, skipped = 0, failed = 0, streak = 0, status = 'done', viaWeb = false;
@@ -396,10 +468,10 @@ export async function startBroadcast(input: AudienceQuery & { body: string; crea
         const media = { ...(mediaId ? { mediaId } : {}), ...(link ? { link } : {}), caption: msgText };
         const sentRes: any = await sendMessage(imgRel
           // ميتا: بالمعرّف (رفعةٌ واحدة) والرابط للعرض · رقم الأعمال: الملفّ نفسه من القرص عبر الرابط
-          ? { conversationId: t.id, image: media, source: 'broadcast' as any, lane: 'bulk' }
+          ? { conversationId: t.id, image: media, source: 'broadcast' as any, lane: 'bulk', meta: bmeta }
           : vidRel
-            ? { conversationId: t.id, video: media, source: 'broadcast' as any, lane: 'bulk' }
-            : { conversationId: t.id, text: msgText, source: 'broadcast' as any, lane: 'bulk' });
+            ? { conversationId: t.id, video: media, source: 'broadcast' as any, lane: 'bulk', meta: bmeta }
+            : { conversationId: t.id, text: msgText, source: 'broadcast' as any, lane: 'bulk', meta: bmeta });
         viaWeb = sentRes?.message?.channel === 'web';
         sent++; streak = 0;
         // 👁 معرّف الرسالة يربط المستلم بحالتها (وصلت/قُرئت) — تقرير القراءة لكلّ بثّ
@@ -421,6 +493,18 @@ export async function startBroadcast(input: AudienceQuery & { body: string; crea
   })().catch(e => { running = null; console.error('❌ WA broadcast loop:', e?.message); });
 
   return { ok: true, id: row.id, total: targets.length };
+}
+
+/** ⏳ صلاحيّة البثّ في طابور الأرقام: موعد الفعاليّة إن كانت قادمة، وإلّا ٤٨ ساعة من الآن */
+export const BULK_TTL_MS = 48 * 3600e3;
+export function bulkExpiryFrom(activityDate: any, now = Date.now()): string {
+  const t = activityDate ? new Date(activityDate).getTime() : NaN;
+  return new Date(Number.isFinite(t) && t > now ? t : now + BULK_TTL_MS).toISOString();
+}
+async function bulkExpiry(db: any, activityId: number | null): Promise<string> {
+  if (!activityId) return bulkExpiryFrom(null);
+  const r = rowsOf(await db.execute(sql`SELECT date FROM activities WHERE id = ${Number(activityId)} LIMIT 1`).catch(() => null))[0];
+  return bulkExpiryFrom(r?.date ?? null);
 }
 
 // «الأحد 20 أيلول · 7:00 م» بتوقيت عمّان

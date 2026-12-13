@@ -32,6 +32,8 @@ export interface PickOpts {
   bulkLoad?: Map<number, number>;
   /** (داخليّ) العميل راسل هذا الخطّ خلال ٢٤ ساعة — يحسبه الموجّه لكلّ خطّ، لا يمرّره المستدعي */
   recentInbound?: boolean;
+  /** 🎩 ب١: البثّ (وحده) يخرج من سالفو أوّلاً حين يتّسع مجلسه — المستدعي يطلبه صراحةً (لا العروض ولا المتابعات) */
+  salvo?: boolean;
 }
 
 /** بلا خطّ: هل يوجد رقم أعمالٍ مهيّأ؟ مع خطّ: هذا الخطّ وحده */
@@ -88,6 +90,28 @@ let coldPicker: () => number | null = () => null;
 export function bindColdPicker(fn: () => number | null): void { coldPicker = fn; }
 
 const joStamp = (ms: number) => new Date(ms + 3 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
+
+// ══════════════════════════════════════════════════════
+// 📢 ب١: مفتاح البثّ لكلّ رقم · سالفو في البثّ (قرار المالك 2026-12-13)
+// ══════════════════════════════════════════════════════
+/** مفتاح البثّ لرقمٍ بعينه (العيلة): guard.bulkLines[code] إن ضُبط، وإلّا المفتاح العامّ webBulk */
+export function bulkOnFor(l: WaLine | null | undefined): boolean {
+  const g = transportSettings().guard;
+  const v = l ? g.bulkLines?.[l.code] : undefined;
+  return typeof v === 'boolean' ? v : g.webBulk;
+}
+/** سالفو داخل مجلسه = «رسالة عاديّة لمن بيننا وبينه نافذة» لا بثّ ولا قالب: في ساعاته (عمّان ١١–٢١) وفي مجلسه ساعتان على الأقلّ */
+export const SALVO_HOURS = { from: 11, to: 21 };
+export const SALVO_MARGIN_MS = 2 * 3600e3;
+export function inSalvoHours(ms = Date.now()): boolean {
+  const h = new Date(ms + 3 * 3600e3).getUTCHours();
+  return h >= SALVO_HOURS.from && h < SALVO_HOURS.to;
+}
+/** سالفو يحمل هذه الرسالة الجماعيّة الآن؟ (مفتاحه، ميتا مهيّأة وغير مقفلة، ساعاته، ومجلسٌ يتّسع) */
+export function salvoBulkOk(conv: Pick<ConvRoutingRow, 'cloudLastInboundAt' | 'lastInboundAt' | 'channel'>): boolean {
+  const cl = cloudLine();
+  return !!cl && bulkOnFor(cl) && cloudConfigured() && !channelSuspendedReason('cloud') && inSalvoHours() && cloudWindowOpen(conv, SALVO_MARGIN_MS);
+}
 const nameOf = (l: WaLine | null) => (l && webLinesOrLegacy().length > 1 ? `«${l.persona.name}»` : 'رقم الأعمال');
 
 /** لماذا لا يخرج هذا المسار من رقم الأعمال (الخطّ المحدَّد أو الأوّل) الآن؟ null = يخرج.
@@ -96,7 +120,13 @@ export function webLaneBlockedReason(lane: Lane, opts: { otp?: boolean; recentIn
   if (lane === 'reply') return null;
   const g = transportSettings().guard;
   const l = resolveWebLine(lineId);
-  if (lane === 'bulk' && !g.webBulk) return 'الرسائل الجماعيّة من رقم الأعمال موقوفة لحماية الرقم — الترويج من قناة واتساب أو قوالب ميتا';
+  if (lane === 'bulk') {
+    // 👨‍👩‍👦 العيلة: مفتاحٌ لكلّ رقم (ب١) — والأوضاع القديمة على المفتاح العامّ كما كانت
+    const fam = transportSettings().mode === 'family';
+    if (fam ? !bulkOnFor(l) : !g.webBulk) {
+      return fam && l ? `البثّ من ${nameOf(l)} مطفأ — مفتاحه في شاشة الأرقام` : 'الرسائل الجماعيّة من رقم الأعمال موقوفة لحماية الرقم — الترويج من قناة واتساب أو قوالب ميتا';
+    }
+  }
   if (opts.otp) return null;
   const until = replyOnlyUntil(lineId);
   // 💬 من راسل الخطّ خلال ٢٤ ساعة في حديثٍ قائم: رسالة الخدمة له (تثبيت حجزٍ طلبه، فاتورته) امتدادٌ للردّ لا مبادرة —
@@ -238,11 +268,14 @@ export function warmLineIds(conv: ConvRoutingRow): Set<number> {
 }
 
 // ⚖️ البثّ المتوازن: ما أُسند لكلّ خطّ اليوم (توقيت عمّان) — يختار الأقلّ حملاً بين ما راسله اللاعب
+//    ب١: العدّاد كان في الذاكرة وحدها فيعود صفراً مع كلّ إعادة تشغيل — الآن له أرضيّةٌ من القاعدة (stages كلّ ١٠ دقائق)
 const bulkLoad = new Map<number, { day: string; n: number }>();
 const joDay = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
-function loadOf(id: number): number { const x = bulkLoad.get(id); return x && x.day === joDay() ? x.n : 0; }
+export function loadOf(id: number): number { const x = bulkLoad.get(id); return x && x.day === joDay() ? x.n : 0; }
 /** يُستدعى عند كتابة رسالة بثٍّ فعلاً (sendMessage) — المعاينة لا تحرّك التوزيع */
 export function noteBulkAssigned(id: number): void { const d = joDay(); const x = bulkLoad.get(id); bulkLoad.set(id, { day: d, n: (x && x.day === d ? x.n : 0) + 1 }); }
+/** أرضيّة اليوم من القاعدة (ما كُتب من بثٍّ لكلّ خطّ منذ منتصف ليل عمّان) — لا ينزل العدّاد عنها */
+export function setBulkLoadFloor(id: number, n: number): void { const d = joDay(); if (n > loadOf(id)) bulkLoad.set(id, { day: d, n }); }
 /** للاختبارات: تصفير التوزيع */
 export function __resetBulkLoad(): void { bulkLoad.clear(); }
 
@@ -288,6 +321,9 @@ function familyPick(conv: ConvRoutingRow, lane: Lane, opts: PickOpts): PickResul
 
   // ٣) نافذة ميتا مفتوحة — لكلّ ما ليس بثّاً
   if (service && cloudOpen) return cloud();
+
+  // ٣ب) 🎩 البثّ من سالفو أوّلاً حين يتّسع مجلسه (ب١) — لمن طلبه المستدعي وحده (البثّ لا العروض)
+  if (lane === 'bulk' && opts.salvo && salvoBulkOk(conv)) return cloud();
 
   // ٤) الدافئ: الأساسيّ أوّلاً ثمّ من راسله أحدث
   const lastIn = new Map<number, number>((conv.lines || []).map(x => [Number(x.lineId), ts(x.lastInboundAt || x.firstInboundAt)]));
@@ -343,13 +379,18 @@ function openLineIds(lane: Lane): number[] {
  * على الجلسة (الأوضاع القديمة) لا شرط ⇒ TRUE — والمستدعي يضيف شروطه الخاصّة (إيقاف التسويق، الحضور…).
  * العيلة: نافذة ميتا (لا للبثّ)، أو راسل خطّاً يخرج منه المسار، أو فترة الانتقال لرسائل الخدمة.
  */
-export function reachableSql(alias: string, lane: Lane, marginMin = 15): SQL {
+export function reachableSql(alias: string, lane: Lane, marginMin = 15, o: { salvo?: boolean } = {}): SQL {
   const a = sql.raw(alias);
   const m = transportSettings().mode;
   const cloudCond = sql`(COALESCE(${a}.cloud_last_inbound_at, ${a}.last_inbound_at) > NOW() - (${1440 - marginMin} * INTERVAL '1 minute'))`;
   if (m === 'family') {
     const parts: SQL[] = [];
     if (lane !== 'bulk' && cloudConfigured() && !channelSuspendedReason('cloud')) parts.push(cloudCond);
+    // 🎩 البثّ عبر سالفو (ب١): مجلسٌ فيه ساعتان، في ساعاته، ومفتاحه شغّال
+    const cl = cloudLine();
+    if (lane === 'bulk' && o.salvo && cl && bulkOnFor(cl) && cloudConfigured() && !channelSuspendedReason('cloud') && inSalvoHours()) {
+      parts.push(sql`(${a}.cloud_last_inbound_at > NOW() - (${1440 - Math.round(SALVO_MARGIN_MS / 60e3)} * INTERVAL '1 minute'))`);
+    }
     const ids = openLineIds(lane);
     if (ids.length) {
       parts.push(sql`EXISTS (SELECT 1 FROM wa_conv_lines wcl WHERE wcl.conversation_id = ${a}.id AND wcl.first_inbound_at IS NOT NULL
@@ -363,6 +404,13 @@ export function reachableSql(alias: string, lane: Lane, marginMin = 15): SQL {
   if (!webLaneBlockedReason(lane)) return sql`TRUE`;
   // 🛡️ محجوبة ⟵ ميتا وحدها حيث يجوز لها (وضعٌ يسمح بها، أو البديل في الوضع النهائيّ)
   return m !== 'web_final' || transportSettings().failover[lane] ? cloudCond : sql`FALSE`;
+}
+
+/** 📢 ب١: الخطوط التي يخرج منها البثّ الآن — أرقام الأعمال المفتوحة للبثّ، وسالفو إن جاز (للفلتر «راسلَنا منذ» وأسباب من لا يصله) */
+export function bulkLineIds(o: { salvo?: boolean } = {}): { web: number[]; cloud: number | null } {
+  const cl = cloudLine();
+  const cloudOk = !!o.salvo && !!cl && bulkOnFor(cl) && cloudConfigured() && !channelSuspendedReason('cloud') && inSalvoHours();
+  return { web: openLineIds('bulk'), cloud: cloudOk ? cl!.id : null };
 }
 
 /** هل يمكن الوصول إلى هذه المحادثة الآن عبر أيّ قناة؟ (للفحوص قبل الإرسال) */

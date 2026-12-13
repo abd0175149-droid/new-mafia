@@ -126,7 +126,7 @@ function ok(cond: boolean, name: string, extra = '') {
   ok(/UPDATE wa_conv_lines SET intro_at = NULL/.test(famSrc), 'فشل الإرسال يرفع العلامة');
   ok(/forceChannel: 'cloud'/.test(famSrc) && /lane: 'reply'/.test(famSrc), 'داخل نافذة سالفو، ردٌّ لا بثّ');
   ok(/bot_enabled === false \|\| \(c\.bot_paused_until/.test(famSrc), 'لا يقاطع موظّفاً يحادثه');
-  ok(/SALVO_MARGIN_MS = 2 \* 3600e3/.test(famSrc), 'هامش النافذة ساعتان');
+  ok(/SALVO_MARGIN_MS = 2 \* 3600e3/.test(fs.readFileSync('src/services/wa-transport/router.ts', 'utf8')) && /import \{ inSalvoHours, SALVO_MARGIN_MS \} from '\.\/router\.js'/.test(famSrc),'هامش النافذة ساعتان (واحدٌ للتعريف والبثّ)');
   ok(/opted_out\) return 'optout'/.test(famSrc), 'المعتذر لا يصله');
   const lines = fs.readFileSync('src/services/wa-transport/lines.ts', 'utf8');
   ok(/ADD COLUMN IF NOT EXISTS greet_source/.test(lines) && /ADD COLUMN IF NOT EXISTS intro_at/.test(lines), 'العمودان');
