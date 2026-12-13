@@ -109,7 +109,9 @@ export default function LinksPage() {
     setOs(/iPhone|iPad|iPod/i.test(ua) ? 'ios' : /Android/i.test(ua) ? 'android' : 'other');
     try { setLoggedIn(!!localStorage.getItem('mafia_player_auth')); } catch { /* خاصّ */ }
     const j = (u: string) => fetch(u, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null);
-    j('/api/player-app/public-links').then(d => setLinks(d?.success ? d : FALLBACK));
+    // 📣 فُتحت من إشعار التطبيق (/links?from=push) ⟵ روابط العيلة بتحيّة الإشعار فيُعدّ وحده
+    const from = new URLSearchParams(window.location.search).get('from') === 'push' ? '?from=push' : '';
+    j('/api/player-app/public-links' + from).then(d => setLinks(d?.success ? d : FALLBACK));
     j('/api/player-app/activities/upcoming?cityId=all').then(d => {
       const now = Date.now() - 3 * 3600e3;
       const list: Act[] = (d?.activities || []).filter((a: Act) => +new Date(a.date) > now).slice(0, 3);

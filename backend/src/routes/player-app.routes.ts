@@ -242,7 +242,9 @@ router.get('/wa-family', authenticatePlayer, async (req: Request, res: Response)
 //    أفراد العيلة بأرقامهم العامّة وروابطهم (تحيّة «أهلاً …» تكشف المصدر)، وقناة الواتساب، والهديّة.
 //    خارج وضع العيلة: family فارغة، وbot = زرّ الدون القديم (رابط رقم الأعمال).
 // ══════════════════════════════════════════════════════
-router.get('/public-links', async (_req: Request, res: Response) => {
+router.get('/public-links', async (req: Request, res: Response) => {
+  // 📣 ?from=push: الصفحة فُتحت من إشعار التطبيق ⟵ تحيّة «أهلين …» تكشف ذلك
+  const src = req.query.from === 'push' ? 'push' as const : 'links' as const;
   res.set('Cache-Control', 'public, max-age=300');
   let channel = 'https://whatsapp.com/channel/0029VbDvCna8F2p6cjMpJW3d';
   let bot = BUSINESS_BOT_URL;
@@ -262,7 +264,7 @@ router.get('/public-links', async (_req: Request, res: Response) => {
     if (members.length >= 2) {
       family = members.map(l => ({
         code: l.code, name: l.persona.name, title: l.persona.title, emoji: l.persona.emoji, color: l.persona.color,
-        about: l.persona.about || '', image: (l.persona as any).image || null, link: F.publicMemberLink(l),
+        about: l.persona.about || '', image: (l.persona as any).image || null, link: F.publicMemberLink(l, src),
       }));
       reward = { enabled: !!t.family.reward.enabled && t.family.reward.chips > 0, chips: t.family.reward.chips || 0 };
     }

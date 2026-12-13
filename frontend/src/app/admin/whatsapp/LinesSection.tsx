@@ -153,7 +153,7 @@ function FamilyPanel({ d, apiFetch, reload }: { d: any; apiFetch: Fetcher; reloa
 // ── 🧭 من أين جاؤوا (ن١): أوّل رسالةٍ لكلّ رقم بكلمة تحيّتها ─────────
 // كلّ باب يفتح واتساب بتحيّةٍ مختلفة: بطاقة التطبيق «مرحبا»، صفحة البايو «أهلاً»، الستوري «هلا»،
 // بطاقة الطاولة «سلام»، تعريف سالفو «يا هلا»، رسالة التثبيت «يا مرحبا». العدّ: شخصٌ ورقم.
-const SRC_ORDER = ['app', 'links', 'story', 'table', 'salvo', 'confirm', 'greet', 'free', 'media', ''];
+const SRC_ORDER = ['app', 'links', 'push', 'story', 'table', 'salvo', 'confirm', 'greet', 'free', 'media', ''];
 function SourcesBoard({ lines, apiFetch }: { lines: any[]; apiFetch: Fetcher }) {
   const [days, setDays] = useState(7);
   const [d, setD] = useState<any>(null);

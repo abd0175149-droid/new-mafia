@@ -37,6 +37,10 @@ function ok(cond: boolean, name: string, extra = '') {
   ok(F.greetingSource('مرحباً يا الدون', DO) === 'app', 'مرحباً يا …');
   ok(F.greetingSource('أهلاً لوتشيا', LU) === 'links', 'صفحة البايو «أهلاً»');
   ok(F.greetingSource('اهلا الدون!', DO) === 'links', 'اهلا بلا همزة');
+  ok(F.greetingSource('أهلين الدون', DO) === 'push', 'إشعار التطبيق «أهلين»');
+  ok(F.greetingSource('اهلين لوتشيا', LU) === 'push', 'اهلين بلا همزة');
+  ok(F.isFamilyGreeting('أهلين سالفو', SA), '«أهلين» تحيّة عيلة ⟵ يردّ بتعارفه');
+  ok(F.publicGreetingFor(DO) === 'أهلاً الدون' && F.publicGreetingFor(DO, 'push') === 'أهلين الدون', 'الصفحة «أهلاً» ومن الإشعار «أهلين»');
   ok(F.greetingSource('هلا سالفو', SA) === 'story', 'الستوري «هلا»');
   ok(F.greetingSource('يا هلا لوتشيا', LU) === 'salvo', 'تعريف سالفو «يا هلا» (لا يختلط بـ«هلا»)');
   ok(F.greetingSource('سلام الدون', DO) === 'table', 'بطاقة الطاولة «سلام»');
@@ -49,7 +53,7 @@ function ok(cond: boolean, name: string, extra = '') {
   ok(F.greetingSource('', LU, 'image') === 'media' && F.greetingSource('x', LU, 'audio') === 'media', 'صورة أو صوت');
   ok(F.greetingSource('مرحبا لوتشيا', null) === 'greet', 'بلا شخصيّة ⟵ تحيّة عامّة');
   ok(F.isFamilyGreeting('يا مرحبا الدون', DO) && F.isFamilyGreeting('يا هلا لوتشيا', LU), 'التحيّتان الجديدتان يردّ عليهما الفرد بتعارفه');
-  ok(Object.keys(F.SOURCE_LABEL).length === 9 && Object.values(F.SOURCE_LABEL).every(v => /[ء-ي]/.test(v)), 'لكلّ بابٍ اسمٌ عربيّ');
+  ok(Object.keys(F.SOURCE_LABEL).length === 10 && Object.values(F.SOURCE_LABEL).every(v => /[ء-ي]/.test(v)), 'لكلّ بابٍ اسمٌ عربيّ');
 
   console.log('— روابط الأبواب');
   const luc = L.lineById(LUCIA)!, don = L.lineById(DON)!;

@@ -42,8 +42,9 @@ export const greetingFor = (p: Persona): string => `مرحبا ${p.name}`;
 export const memberLink = (l: WaLine): string => `https://wa.me/${intlOf(l.phone)}?text=${encodeURIComponent(greetingFor(l.persona))}`;
 /** 🔗 رابط الصفحة العامّة (/links، بايو إنستغرام): التحيّة «أهلاً …» لا «مرحبا …» — كلمتها تكشف أنّ صاحبها
  *  جاء من الصفحة العامّة لا من بطاقة التطبيق، وHELLO يقبلها فيردّ الفرد بتعارفه كالعادة. */
-export const publicGreetingFor = (p: Persona): string => `أهلاً ${p.name}`;
-export const publicMemberLink = (l: WaLine): string => `https://wa.me/${intlOf(l.phone)}?text=${encodeURIComponent(publicGreetingFor(l.persona))}`;
+//  إشعار التطبيق يفتح الصفحة نفسها بـ?from=push ⟵ «أهلين …» فيُعدّ الإشعار وحده (لا يختلط بالبايو)
+export const publicGreetingFor = (p: Persona, src: 'links' | 'push' = 'links'): string => `${SOURCE_WORD[src]} ${p.name}`;
+export const publicMemberLink = (l: WaLine, src: 'links' | 'push' = 'links'): string => `https://wa.me/${intlOf(l.phone)}?text=${encodeURIComponent(publicGreetingFor(l.persona, src))}`;
 
 const fill = (t: string, n: string, p: string) => String(t || '').replace(/\{n\}/g, n).replace(/\{p\}/g, p);
 const firstName = (s: unknown) => String(s || '').trim().split(/\s+/)[0] || '';
@@ -137,22 +138,22 @@ export async function grantFamilyReward(playerId: number): Promise<boolean> {
 // ── الوارد: الرمز · التحيّة · الهديّة ─────────────────
 const TO_LATIN = (t: string) => t.replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 // الأطول أوّلاً: «أهلاً» قبل «أهلا» وإلّا بقي التنوين في الاسم، و«يا مرحبا» قبل «مرحبا»
-const HELLO = /^\s*(يا مرحباً|يا مرحبا|مرحباً|مرحبًا|مرحبا|أهلاً|أهلًا|أهلا|اهلاً|اهلا|يا هلا|هلا|السلام عليكم|سلام)\s*(?:يا\s+)?/;
+const HELLO = /^\s*(يا مرحباً|يا مرحبا|مرحباً|مرحبًا|مرحبا|أهلين|اهلين|أهلاً|أهلًا|أهلا|اهلاً|اهلا|يا هلا|هلا|السلام عليكم|سلام)\s*(?:يا\s+)?/;
 
 // ── 🧭 كلمة التحيّة تكشف الباب (ن١) ───────────────────
 // كلّ بابٍ يفتح واتساب بتحيّةٍ مختلفة، وكلّها يفهمها الفرد فيردّ بتعارفه. تُسجَّل مع أوّل رسالةٍ لكلّ رقم
 // (wa_conv_lines.greet_source) فنعرف بعد أسبوع ما الذي جاء بالناس. الإشعار يفتح بطاقة التطبيق ⟵ «مرحبا».
-export type GreetSource = 'app' | 'links' | 'story' | 'table' | 'salvo' | 'confirm' | 'greet' | 'free' | 'media';
+export type GreetSource = 'app' | 'links' | 'push' | 'story' | 'table' | 'salvo' | 'confirm' | 'greet' | 'free' | 'media';
 /** كلمة كلّ باب في روابطه — بلا إيموجي (wa.me يتلفها) */
-export const SOURCE_WORD: Record<'app' | 'links' | 'story' | 'table' | 'salvo' | 'confirm', string> = {
-  app: 'مرحبا', links: 'أهلاً', story: 'هلا', table: 'سلام', salvo: 'يا هلا', confirm: 'يا مرحبا',
+export const SOURCE_WORD: Record<'app' | 'links' | 'push' | 'story' | 'table' | 'salvo' | 'confirm', string> = {
+  app: 'مرحبا', links: 'أهلاً', push: 'أهلين', story: 'هلا', table: 'سلام', salvo: 'يا هلا', confirm: 'يا مرحبا',
 };
 export const SOURCE_LABEL: Record<GreetSource, string> = {
-  app: 'بطاقة التطبيق', links: 'صفحة البايو', story: 'الستوري', table: 'بطاقة الطاولة', salvo: 'تعريف سالفو',
+  app: 'بطاقة التطبيق', links: 'صفحة البايو', push: 'إشعار التطبيق', story: 'الستوري', table: 'بطاقة الطاولة', salvo: 'تعريف سالفو',
   confirm: 'رسالة التثبيت', greet: 'تحيّة بلا اسم', free: 'كتب مباشرةً', media: 'صورة أو صوت',
 };
 const WORD_SOURCE: Array<[RegExp, GreetSource]> = [
-  [/^يا مرحب/, 'confirm'], [/^مرحب/, 'app'], [/^(?:أهل|اهل)/, 'links'], [/^يا هلا$/, 'salvo'], [/^هلا$/, 'story'],
+  [/^يا مرحب/, 'confirm'], [/^مرحب/, 'app'], [/^(?:أهلين|اهلين)$/, 'push'], [/^(?:أهل|اهل)/, 'links'], [/^يا هلا$/, 'salvo'], [/^هلا$/, 'story'],
   [/^سلام$/, 'table'],
 ];
 /** رابط فردٍ بكلمة باب */
