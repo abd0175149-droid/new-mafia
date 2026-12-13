@@ -13,6 +13,7 @@ import NightPulse from '@/components/NightPulse';
 import OrderPanel from '@/components/OrderPanel';
 import { useLoyalty, remainingAr, fmtTimeAr, fmtLeadAr, periodNameAr, arNum as arN } from '@/hooks/useLoyalty';
 import TrainingCard from '@/components/guide/TrainingCard';
+import WaFamilyAfterBook from '@/components/WaFamilyAfterBook';
 
 type Tab = 'upcoming' | 'pulse' | 'history';
 
@@ -55,6 +56,9 @@ function GamesContent() {
   const [addFriendsFor, setAddFriendsFor] = useState<any>(null);
   const [friendsBusy, setFriendsBusy] = useState(false);
   const [joinMsg, setJoinMsg] = useState<string | null>(null);
+  // 🌹 ن١: بعد الحجز ⟵ «سلّم على العيلة» (تأكيد المقعد والتذكير منهم) — يظهر بعد رسالة رمز الانضمام إن وُجدت
+  const [afterBook, setAfterBook] = useState(false);
+  const closeAfterBook = useCallback(() => setAfterBook(false), []);
   const [confirmCancel, setConfirmCancel] = useState<any>(null);
   const [cancelLoading, setCancelLoading] = useState(false);
   const [selectedOffer, setSelectedOffer] = useState<number | null>(null);
@@ -270,6 +274,7 @@ function GamesContent() {
           else if (data.friends.text) setLoyaltyToast(String(data.friends.text).split('\n')[0]);
         }
         setFriendsVal(emptyFriends());
+        setAfterBook(true);
         setMyBookings(prev => [...prev, data.booking]);
         // 🎮 الغرفة قد تكون مفتوحةً أصلاً: زرّ «دخول ←» يظهر فور الحجز بلا إعادة تحميل
         void refreshRooms();
@@ -1096,6 +1101,7 @@ function GamesContent() {
             </div>
           </div>
         )}
+        {afterBook && !joinMsg && !confirmBooking && <WaFamilyAfterBook key="fam-after-book" onClose={closeAfterBook} />}
         {/* 🎟️ رسالة رمز الانضمام — تُحوَّل للمرافقين */}
         {joinMsg && (
           <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4" onClick={() => setJoinMsg(null)}>

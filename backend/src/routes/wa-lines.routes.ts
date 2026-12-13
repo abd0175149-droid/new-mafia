@@ -268,4 +268,21 @@ router.post('/lines/family/announce', authenticate, adminOnly, async (req: Reque
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
+// ── 🧭 من أين جاؤوا (ن١): أوّل رسالةٍ لكلّ رقم بكلمة تحيّتها، يوماً بيوم بتوقيت عمّان ─────────
+//    مَن راسل رقماً لأوّل مرّة في المدّة، بحسب الباب. كلّ صفّ = شخصٌ ورقم (من سلّم على ثلاثة يُعدّ ثلاثاً).
+router.get('/lines/sources', authenticate, adminOnly, async (req: Request, res: Response) => {
+  try {
+    const db = getDB(); if (!db) return res.json({ success: true, days: [], labels: {} });
+    const days = Math.min(60, Math.max(1, Number(req.query.days) || 14));
+    const { SOURCE_LABEL } = await import('../services/wa-transport/family.js');
+    const r: any = await db.execute(sql`SELECT to_char((cl.first_inbound_at + INTERVAL '3 hours')::date, 'YYYY-MM-DD') AS day,
+        cl.line_id, COALESCE(cl.greet_source, '') AS src, COUNT(*)::int AS n
+      FROM wa_conv_lines cl
+      WHERE cl.first_inbound_at >= (date_trunc('day', NOW() + INTERVAL '3 hours') - INTERVAL '3 hours') - make_interval(days => ${days - 1})
+      GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2`);
+    const rows = (r?.rows ?? r ?? []).map((x: any) => ({ day: String(x.day), lineId: Number(x.line_id), src: String(x.src), n: Number(x.n) }));
+    res.json({ success: true, days, rows, labels: { ...SOURCE_LABEL, '': 'قبل التسجيل' } });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
 export default router;

@@ -221,6 +221,9 @@ export async function ensureLinesSchema(db: any): Promise<void> {
       PRIMARY KEY (conversation_id, line_id)
     )`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_wa_conv_lines_line ON wa_conv_lines(line_id) WHERE first_inbound_at IS NOT NULL`);
+  // 🧭 ن١: باب أوّل رسالة (كلمة التحيّة — family.greetingSource)، ومتى عرّف هذا الرقمُ بالعيلة (سالفو)
+  await db.execute(sql`ALTER TABLE wa_conv_lines ADD COLUMN IF NOT EXISTS greet_source VARCHAR(12)`);
+  await db.execute(sql`ALTER TABLE wa_conv_lines ADD COLUMN IF NOT EXISTS intro_at TIMESTAMP`);
 
   // ── البذر: ميتا · الدون (الخطّ المربوط الآن) · الرقم القديم متقاعداً (للتاريخ) ──
   const flag = rowsOf(await db.execute(sql`SELECT value FROM wa_runtime_flags WHERE key = 'wa_line' LIMIT 1`).catch(() => null))[0]?.value || {};
@@ -299,4 +302,23 @@ export async function ensureLinesSchema(db: any): Promise<void> {
       ON CONFLICT (key) DO NOTHING`);
   }
   await loadLines();
+  // 🧭 ن١ مرّة واحدة: باب من راسل رقماً منذ تشغيل العيلة (2026-12-11 13:11 عمّان) — من نصّ رسالته الأولى لذلك الرقم
+  const gsDone = rowsOf(await db.execute(sql`SELECT 1 FROM wa_runtime_flags WHERE key = 'wa_greet_source_v1'`).catch(() => null)).length;
+  if (!gsDone) {
+    try {
+      const { greetingSource } = await import('./family.js');
+      const firsts = rowsOf(await db.execute(sql`SELECT DISTINCT ON (m.conversation_id, m.line_id) m.conversation_id, m.line_id, m.msg_type, m.body
+          FROM wa_messages m JOIN wa_conv_lines cl ON cl.conversation_id = m.conversation_id AND cl.line_id = m.line_id
+         WHERE m.direction = 'in' AND m.deleted_at IS NULL AND m.msg_type <> 'reaction' AND cl.greet_source IS NULL
+           AND cl.first_inbound_at >= '2026-12-11 10:00:00'
+         ORDER BY m.conversation_id, m.line_id, m.created_at ASC`));
+      for (const f of firsts) {
+        const src = greetingSource(String(f.body || ''), lineById(Number(f.line_id))?.persona, String(f.msg_type || 'text'));
+        await db.execute(sql`UPDATE wa_conv_lines SET greet_source = ${src}
+          WHERE conversation_id = ${Number(f.conversation_id)} AND line_id = ${Number(f.line_id)} AND greet_source IS NULL`);
+      }
+      await db.execute(sql`INSERT INTO wa_runtime_flags (key, value, updated_at)
+        VALUES ('wa_greet_source_v1', ${JSON.stringify({ done: true, rows: firsts.length })}::jsonb, NOW()) ON CONFLICT (key) DO NOTHING`);
+    } catch (e: any) { console.warn('⚠️ greet_source backfill:', e?.message); }
+  }
 }

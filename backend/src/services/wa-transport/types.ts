@@ -75,11 +75,15 @@ export interface TransportSettings {
    *  cold           — البارد المحدود (ق١٠): من رقمٍ ناضج بلا حادثةٍ منذ cleanDays يوماً، base يوميّاً يزيد ١ أسبوعيّاً
    *                   حتّى max، ورسالةٌ واحدة للشخص كلّ perPersonDays يوماً، تأكيدٌ أو فاتورة فقط.
    *  reward         — مكافأة «تعرّف على العيلة»: رقائق لمن راسل كلّ الأرقام (مرّة واحدة).
-   *  announce       — حين ينضمّ فرد: الأساسيّ يكتب لكلّ لاعب بصوته ومعه رابط الفرد الجديد، وإشعارٌ في التطبيق. */
+   *  announce       — حين ينضمّ فرد: الأساسيّ يكتب لكلّ لاعب بصوته ومعه رابط الفرد الجديد، وإشعارٌ في التطبيق.
+   *  salvoIntro     — ن١: سالفو يعرّف بالعيلة من يكتب له ولم يراسل أرقام الأعمال كلّها (مرّة للشخص، داخل نافذته).
+   *  confirmFooter  — ن١: رسالة التثبيت تحمل سطراً يعرّف بمن لم يراسله من أرقام الأعمال. */
   family: {
     transition: 'auto' | 'on' | 'off'; transitionPct: number; transitionEndedAt: string | null;
     push: boolean;
     announce: boolean;
+    salvoIntro: boolean;
+    confirmFooter: boolean;
     cold: { enabled: boolean; base: number; max: number; perPersonDays: number; cleanDays: number };
     reward: { enabled: boolean; chips: number };
   };
@@ -110,6 +114,8 @@ export const DEFAULT_TRANSPORT_SETTINGS: TransportSettings = {
     transition: 'auto', transitionPct: 60, transitionEndedAt: null,
     push: true,
     announce: true,
+    salvoIntro: true,
+    confirmFooter: true,
     cold: { enabled: true, base: 3, max: 8, perPersonDays: 30, cleanDays: 30 },
     reward: { enabled: true, chips: 50 },
   },

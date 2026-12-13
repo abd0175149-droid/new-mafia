@@ -135,8 +135,42 @@ export async function grantFamilyReward(playerId: number): Promise<boolean> {
 
 // ── الوارد: الرمز · التحيّة · الهديّة ─────────────────
 const TO_LATIN = (t: string) => t.replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
-// الأطول أوّلاً: «أهلاً» قبل «أهلا» وإلّا بقي التنوين في الاسم
-const HELLO = /^\s*(?:مرحباً|مرحبًا|مرحبا|أهلاً|أهلا|اهلاً|اهلا|يا هلا|هلا|السلام عليكم|سلام)\s*(?:يا\s+)?/;
+// الأطول أوّلاً: «أهلاً» قبل «أهلا» وإلّا بقي التنوين في الاسم، و«يا مرحبا» قبل «مرحبا»
+const HELLO = /^\s*(يا مرحباً|يا مرحبا|مرحباً|مرحبًا|مرحبا|أهلاً|أهلًا|أهلا|اهلاً|اهلا|يا هلا|هلا|السلام عليكم|سلام)\s*(?:يا\s+)?/;
+
+// ── 🧭 كلمة التحيّة تكشف الباب (ن١) ───────────────────
+// كلّ بابٍ يفتح واتساب بتحيّةٍ مختلفة، وكلّها يفهمها الفرد فيردّ بتعارفه. تُسجَّل مع أوّل رسالةٍ لكلّ رقم
+// (wa_conv_lines.greet_source) فنعرف بعد أسبوع ما الذي جاء بالناس. الإشعار يفتح بطاقة التطبيق ⟵ «مرحبا».
+export type GreetSource = 'app' | 'links' | 'story' | 'table' | 'salvo' | 'confirm' | 'greet' | 'free' | 'media';
+/** كلمة كلّ باب في روابطه — بلا إيموجي (wa.me يتلفها) */
+export const SOURCE_WORD: Record<'app' | 'links' | 'story' | 'table' | 'salvo' | 'confirm', string> = {
+  app: 'مرحبا', links: 'أهلاً', story: 'هلا', table: 'سلام', salvo: 'يا هلا', confirm: 'يا مرحبا',
+};
+export const SOURCE_LABEL: Record<GreetSource, string> = {
+  app: 'بطاقة التطبيق', links: 'صفحة البايو', story: 'الستوري', table: 'بطاقة الطاولة', salvo: 'تعريف سالفو',
+  confirm: 'رسالة التثبيت', greet: 'تحيّة بلا اسم', free: 'كتب مباشرةً', media: 'صورة أو صوت',
+};
+const WORD_SOURCE: Array<[RegExp, GreetSource]> = [
+  [/^يا مرحب/, 'confirm'], [/^مرحب/, 'app'], [/^(?:أهل|اهل)/, 'links'], [/^يا هلا$/, 'salvo'], [/^هلا$/, 'story'],
+  [/^سلام$/, 'table'],
+];
+/** رابط فردٍ بكلمة باب */
+export const sourceLink = (l: WaLine, src: keyof typeof SOURCE_WORD): string =>
+  `https://wa.me/${intlOf(l.phone)}?text=${encodeURIComponent(`${SOURCE_WORD[src]} ${l.persona.name}`)}`;
+
+/** من أين جاء صاحب أوّل رسالةٍ لهذا الرقم: تحيّة باسم الفرد ⟵ كلمتها، وإلّا تحيّةٌ بلا اسم أو كتابةٌ مباشرة */
+export function greetingSource(text: string, p: Persona | null | undefined, msgType = 'text'): GreetSource {
+  if (msgType !== 'text') return 'media';
+  const t = String(text || '').trim();
+  const m = HELLO.exec(t);
+  if (!m) return 'free';
+  if (p && isFamilyGreeting(t, p)) {
+    for (const [re, s] of WORD_SOURCE) if (re.test(m[1])) return s;
+    return 'greet';                                                    // «السلام عليكم لوتشيا»
+  }
+  const rest = t.slice(m[0].length).replace(/[!.،,؟?\s]+$/g, '').trim();
+  return rest.length <= 12 ? 'greet' : 'free';
+}
 
 /** هل هذه تحيّة البطاقة لهذا الفرد؟ («مرحبا لوتشيا» وما يشبهها، قصيرة) */
 export function isFamilyGreeting(text: string, p: Persona): boolean {
@@ -188,7 +222,96 @@ export async function onFamilyInbound(conv: any, body: string, lineId: number | 
 
   // ٣) الهديّة: صامتة، والبوت يردّ كالعادة
   if (playerId) void rewardAfter(playerId, send).catch(() => {});
+  // ٤) سالفو يعرّف بالعيلة من يكتب له (مرّة للشخص) — بعد ردّ البوت بقليل
+  if (line?.kind === 'cloud') scheduleSalvoIntro(Number(conv.id));
   return false;
+}
+
+// ── 🎩 سالفو يعرّف بالعيلة (ن١) ───────────────────────
+// كلّ من يكتب لسالفو ولم يراسل كلّ أرقام الأعمال: رسالةٌ عاديّة داخل نافذته، مرّة واحدة للشخص
+// (wa_conv_lines.intro_at على صفّ سالفو). ليست بثّاً ولا قالباً: ردٌّ في نافذةٍ فتحها للتوّ.
+// ساعاته ١١–٢١ بتوقيت عمّان (قرار المالك)، والنافذة يبقى فيها ساعتان على الأقلّ. خارجها ⟵ لا شيء ولا علامة،
+// فيعرّفه في المرّة القادمة. الإطفاء: family.salvoIntro=false في «القنوات».
+export const SALVO_INTRO_DELAY_MS = 45_000;
+export const SALVO_HOURS = { from: 11, to: 21 };
+const SALVO_MARGIN_MS = 2 * 3600e3;
+const pendingIntro = new Set<number>();
+export const salvoIntroTestHooks: { now: (() => number) | null; sent: any[] | null } = { now: null, sent: null };
+const nowMs = () => (salvoIntroTestHooks.now ? salvoIntroTestHooks.now() : Date.now());
+
+/** ساعة عمّان (UTC+3 طوال السنة) داخل ساعات سالفو؟ */
+export function inSalvoHours(ms: number): boolean {
+  const h = new Date(ms + 3 * 3600e3).getUTCHours();
+  return h >= SALVO_HOURS.from && h < SALVO_HOURS.to;
+}
+
+/** نصّ تعريف سالفو بصوته: لماذا تسلّم عليهم (التثبيت والتذكير منهم)، ثمّ من بقي بروابطه («يا هلا …») */
+export function salvoIntroText(writer: Persona, missing: WaLine[], name: string, chips: number): string {
+  const n = firstName(name);
+  const head = n && !/[A-Za-z]/.test(n) && writer.greet ? fill(writer.greet, n, '') : 'تفضّل.';
+  const who = missing.map(l => `${l.persona.emoji} ${l.persona.name}، ${l.persona.title}\n${sourceLink(l, 'salvo')}`).join('\n\n');
+  const one = missing.length === 1;
+  return [
+    head,
+    `عُرفي أنّي لا أرسل لأحد. لكنّ في العيلة من يكتب لك: تثبيت حجزك، وتذكير لعبتك، وأخبار الليالي. ${one ? `سلّم ${missing[0].persona.fem ? 'عليها' : 'عليه'} برسالة، ${missing[0].persona.fem ? 'وتعرّفك' : 'ويعرّفك'} على حاله${missing[0].persona.fem ? 'ا' : ''}:` : 'سلّم عليهم برسالة، وكلٌّ يعرّفك على حاله:'}`,
+    who,
+    chips > 0 ? `🎁 ومن يسلّم على العيلة كلّها، إله ${chips} رقاقة هديّة.` : '',
+    writer.sign || '',
+  ].filter(Boolean).join('\n\n');
+}
+
+function scheduleSalvoIntro(convId: number): void {
+  if (!familyReady() || transportSettings().family.salvoIntro === false || pendingIntro.has(convId)) return;
+  pendingIntro.add(convId);
+  setTimeout(() => { pendingIntro.delete(convId); void runSalvoIntro(convId).catch((e: any) => console.warn('⚠️ salvo intro:', e?.message)); }, SALVO_INTRO_DELAY_MS).unref?.();
+}
+
+/** يعرّف إن استحقّ. يعيد سبب عدم الإرسال (للاختبار والسجلّ) أو 'sent' */
+export async function runSalvoIntro(convId: number): Promise<string> {
+  const db = getDB(); if (!db) return 'no-db';
+  if (!familyReady() || transportSettings().family.salvoIntro === false) return 'off';
+  const cl = cloudLine();
+  if (!cl) return 'no-cloud';
+  if (!inSalvoHours(nowMs())) return 'hours';
+  const [c] = rowsOf(await db.execute(sql`SELECT c.id, c.display_name, c.phone, c.cloud_last_inbound_at, c.bot_enabled, c.bot_paused_until,
+      COALESCE((SELECT array_agg(cl2.line_id) FROM wa_conv_lines cl2 WHERE cl2.conversation_id = c.id AND cl2.first_inbound_at IS NOT NULL), '{}') AS warm,
+      (SELECT cl3.intro_at FROM wa_conv_lines cl3 WHERE cl3.conversation_id = c.id AND cl3.line_id = ${cl.id}) AS intro_at,
+      EXISTS (SELECT 1 FROM wa_optouts o WHERE o.phone = c.phone) AS opted_out
+    FROM wa_conversations c WHERE c.id = ${convId}`));
+  if (!c) return 'no-conv';
+  if (c.intro_at) return 'done';
+  if (c.opted_out) return 'optout';
+  // الموظّف يحادثه الآن ⟵ لا رسالة آليّة في منتصف حديثه
+  if (c.bot_enabled === false || (c.bot_paused_until && new Date(c.bot_paused_until).getTime() > nowMs())) return 'staff';
+  const last = c.cloud_last_inbound_at ? new Date(c.cloud_last_inbound_at).getTime() : 0;
+  if (!last || last + 24 * 3600e3 - nowMs() < SALVO_MARGIN_MS) return 'window';
+  const warm = new Set<number>((c.warm || []).map(Number));
+  const missing = familyMembers().filter(l => l.kind === 'web' && !warm.has(l.id));
+  if (!missing.length) return 'complete';
+  // يُحجز أوّلاً: واردان متتاليان لا يعرّفان مرّتين
+  const claimed = rowsOf(await db.execute(sql`INSERT INTO wa_conv_lines (conversation_id, line_id, intro_at) VALUES (${convId}, ${cl.id}, NOW())
+    ON CONFLICT (conversation_id, line_id) DO UPDATE SET intro_at = NOW() WHERE wa_conv_lines.intro_at IS NULL RETURNING 1`));
+  if (!claimed.length) return 'done';
+  const s = transportSettings().family;
+  const text = salvoIntroText(cl.persona, missing, c.display_name || '', s.reward.enabled ? s.reward.chips : 0);
+  const input = { conversationId: convId, source: 'system', lane: 'reply', forceChannel: 'cloud', lineId: cl.id, kind: 'family_intro', text, meta: { noWrap: true, salvoIntro: missing.map(l => l.code) } };
+  try {
+    if (salvoIntroTestHooks.sent) salvoIntroTestHooks.sent.push(input);
+    else { const { sendMessage } = await import('../whatsapp-inbox.service.js'); await sendMessage(input as any); }
+    return 'sent';
+  } catch (e: any) {
+    // لم يخرج ⟵ تُرفع العلامة فيُعرَّف في وارده القادم
+    await db.execute(sql`UPDATE wa_conv_lines SET intro_at = NULL WHERE conversation_id = ${convId} AND line_id = ${cl.id}`).catch(() => {});
+    return `failed: ${e?.message || e}`;
+  }
+}
+
+// ── 🎭 سطرٌ في رسالة التثبيت (ن١) ─────────────────────
+/** يعرّف بمن لم يراسله الشخص من أرقام الأعمال، عدا الرقم الذي تخرج منه الرسالة. '' = لا أحد */
+export function familyFooterFor(sendingLineId: number | null, warm: Set<number>): string {
+  if (!familyReady() || transportSettings().family.confirmFooter === false) return '';
+  const missing = familyMembers().filter(l => l.kind === 'web' && l.id !== sendingLineId && !warm.has(l.id)).slice(0, 2);
+  return missing.map(l => `${l.persona.emoji} وتعرّف على ${l.persona.name}، ${l.persona.title}. سلّم ${l.persona.fem ? 'عليها' : 'عليه'} برسالة:\n${sourceLink(l, 'confirm')}`).join('\n\n');
 }
 
 async function rewardAfter(playerId: number, send: (t: string, k: string, m?: any) => Promise<void>): Promise<void> {

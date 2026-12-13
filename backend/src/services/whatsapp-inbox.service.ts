@@ -425,12 +425,14 @@ function lineIdFor(channel: Channel, lineId?: number | null): number | null {
   return l && l.id !== LEGACY_LINE_ID ? l.id : null;
 }
 
-/** «راسل هذا الرقم»: يُحدَّث مع كلّ وارد (والمستورد بوقته الأصليّ) — تعريف الدفء في الموجِّه */
-async function noteConvLineInbound(db: any, convId: number, lineId: number | null, at: Date): Promise<void> {
+/** «راسل هذا الرقم»: يُحدَّث مع كلّ وارد (والمستورد بوقته الأصليّ) — تعريف الدفء في الموجِّه.
+ *  🧭 ن١: كلمة أوّل رسالةٍ لهذا الرقم (greet_source) تكشف الباب الذي جاء منه — تُكتب مرّة، مع أوّل وارد وحده. */
+async function noteConvLineInbound(db: any, convId: number, lineId: number | null, at: Date, source: string | null = null): Promise<void> {
   if (lineId == null) return;
-  await db.execute(sql`INSERT INTO wa_conv_lines (conversation_id, line_id, first_inbound_at, last_inbound_at, inbound_count)
-    VALUES (${convId}, ${lineId}, ${at}, ${at}, 1)
+  await db.execute(sql`INSERT INTO wa_conv_lines (conversation_id, line_id, first_inbound_at, last_inbound_at, inbound_count, greet_source)
+    VALUES (${convId}, ${lineId}, ${at}, ${at}, 1, ${source})
     ON CONFLICT (conversation_id, line_id) DO UPDATE SET
+      greet_source = CASE WHEN wa_conv_lines.first_inbound_at IS NULL THEN EXCLUDED.greet_source ELSE wa_conv_lines.greet_source END,
       first_inbound_at = LEAST(COALESCE(wa_conv_lines.first_inbound_at, EXCLUDED.first_inbound_at), EXCLUDED.first_inbound_at),
       last_inbound_at = GREATEST(COALESCE(wa_conv_lines.last_inbound_at, EXCLUDED.last_inbound_at), EXCLUDED.last_inbound_at),
       inbound_count = wa_conv_lines.inbound_count + 1`).catch((e: any) => console.warn('⚠️ wa_conv_lines:', e?.message));
@@ -484,8 +486,14 @@ async function handleInboundMessage(db: any, msg: any, contacts: any[], channel:
     .onConflictDoNothing({ target: waMessages.wamid })
     .returning();
   if (!saved) return; // سباق dedupe
-  // 👨‍👩‍👦 راسل هذا الخطّ (التفاعل ليس رسالة — لا يُحسب)
-  if (msgType !== 'reaction') await noteConvLineInbound(db, conv.id, inLine, saved.createdAt ? new Date(saved.createdAt) : new Date());
+  // 👨‍👩‍👦 راسل هذا الخطّ (التفاعل ليس رسالة — لا يُحسب)، وكلمة التحيّة تكشف بابه (المستورد قديمٌ بلا باب)
+  if (msgType !== 'reaction') {
+    let src: string | null = null;
+    if (!opts.imported && inLine != null) {
+      try { const F = await import('./wa-transport/family.js'); src = F.greetingSource(String(body || ''), lineById(inLine)?.persona, msgType); } catch { /* بلا باب */ }
+    }
+    await noteConvLineInbound(db, conv.id, inLine, saved.createdAt ? new Date(saved.createdAt) : new Date(), src);
+  }
 
   // 📥 الصور والملصقات والفيديو والملفّات: تُنزَّل الآن لتبقى بعد حذف ميتا لها
   if (channel === 'cloud' && ['image', 'sticker', 'video', 'document'].includes(msgType)) {
@@ -1006,8 +1014,20 @@ export async function sendMessage(input: SendMessageInput) {
   const blocked = sendingSuspendedReason(channel, channel === 'web' ? lineId : undefined);
   if (blocked) throw codeErr('SENDING_SUSPENDED', `الإرسال مقفل: ${blocked}`);
 
+  // 🧭 ن١: رسالة التثبيت تعرّف بمن لم يراسله الشخص من أرقام الأعمال، عدا الرقم الذي تخرج منه
+  //    (من يحكي مع الدون يُعرَّف بلوتشيا). نصٌّ وحده، ولا في البارد — أوّل رسالةٍ من رقمٍ لا تحمل أرقاماً أخرى.
+  let bodyText = text;
+  if (family && input.meta?.familyFooter && !pick.cold && text && !hasInteractive && !hasLocation && !hasImage && !hasVideo) {
+    try {
+      const { familyFooterFor } = await import('./wa-transport/family.js');
+      const warm = new Set<number>((routingConv.lines || []).map((x: any) => Number(x.lineId)));
+      const foot = familyFooterFor(channel === 'web' ? lineId : null, warm);
+      if (foot) bodyText = `${text}\n\n${foot}`;
+    } catch { /* الرسالة كما هي */ }
+  }
+
   // 🎭 العيلة: رسائل النظام والحملات تتكلّم بصوت الرقم الذي تخرج منه — تحيّته وختامه حول النصّ (لا تمسّ المحتوى)
-  let voiceText = text, voiceCaption = caption;
+  let voiceText = bodyText, voiceCaption = caption;
   //    ما يبدأه النادي وحده (خدمة، فاتورة، بثّ) — الردّ داخل حديثٍ جارٍ (lane=reply) يبقى كما هو بلا تحيّةٍ وختام
   if (family && lane !== 'reply' && ['system', 'outreach', 'broadcast'].includes(input.source) && !otp && !input.meta?.noWrap && !input.meta?.broadcastTest) {
     const { wrapForPersona, personaOfLine, isDonPersona } = await import('./wa-transport/persona.js');
@@ -1016,7 +1036,7 @@ export async function sendMessage(input: SendMessageInput) {
     // الدون: نصوص النظام مكتوبةٌ بصوته أصلاً — لا لفّ (رسائل الرقم الأساسيّ كما هي اليوم)
     if (p && !isDonPersona(p)) {
       if (hasImage || hasVideo) voiceCaption = wrapForPersona(caption, p, who).slice(0, CLOUD_CAPTION_MAX);
-      else if (!hasInteractive && !hasLocation && text) voiceText = wrapForPersona(text, p, who);
+      else if (!hasInteractive && !hasLocation && text) voiceText = wrapForPersona(bodyText, p, who);
     }
   }
 

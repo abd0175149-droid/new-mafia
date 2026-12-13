@@ -385,7 +385,8 @@ export async function processJob(job: any): Promise<any> {
     const input = {
       ...(conv ? { conversationId: Number(conv.id) } : { phone: local! }),
       text, source: 'system', lane: 'timely', priority: 2, staffName: 'رسالة التثبيت',
-      meta: { kind: 'res_confirm', resConfirmJob: id, staffName: AUTO_SENDER, ...(t.reservationId ? { reservationId: t.reservationId } : {}) },
+      // 🧭 familyFooter (ن١): سطرٌ يعرّف بمن لم يراسله من العيلة — يُضاف بعد اختيار الرقم (sendMessage)
+      meta: { kind: 'res_confirm', resConfirmJob: id, staffName: AUTO_SENDER, familyFooter: true, ...(t.reservationId ? { reservationId: t.reservationId } : {}) },
     };
     const res: any = testHooks.send ? await testHooks.send(input) : await (await import('./whatsapp-inbox.service.js')).sendMessage(input as any);
     const mid = res?.message?.id ?? null;

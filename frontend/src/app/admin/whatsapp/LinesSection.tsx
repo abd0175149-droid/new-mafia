@@ -59,6 +59,7 @@ export default function LinesSection({ apiFetch }: { apiFetch: Fetcher }) {
   return (
     <div style={{ display: 'grid', gap: 'var(--space-4, 16px)' }}>
       <FamilyPanel d={d} apiFetch={apiFetch} reload={load} />
+      <SourcesBoard lines={d.lines} apiFetch={apiFetch} />
       {d.lines.filter((l: any) => !l.retired).map((l: any) => <LineCard key={l.id} l={l} all={d.lines} apiFetch={apiFetch} reload={load} />)}
       {d.lines.some((l: any) => l.retired) && (
         <p style={SMALL}>متقاعد (للتاريخ وحده): {d.lines.filter((l: any) => l.retired).map((l: any) => `${l.persona.name} ${l.phone ? '+' + l.phone : ''}`).join('، ')}</p>
@@ -133,12 +134,69 @@ function FamilyPanel({ d, apiFetch, reload }: { d: any; apiFetch: Fetcher; reloa
       <Setting title="إعلان من ينضمّ" hint="الأساسيّ يكتب لكلّ لاعبٍ بصوته ومعه رابط الفرد الجديد، وإشعارٌ في التطبيق. مرّة لكلّ فرد.">
         <Toggle on={draft.announce} onChange={v => set('announce', v)} label="إعلان من ينضمّ" />
       </Setting>
+      <Setting title="سالفو يعرّف بالعيلة" hint="من يكتب لسالفو ولم يراسل الدون ولوتشيا تصله منه رسالةٌ بروابطهما، مرّة للشخص، داخل نافذته، بين ١١ و٩ مساءً.">
+        <Toggle on={draft.salvoIntro !== false} onChange={v => set('salvoIntro', v)} label="سالفو يعرّف بالعيلة" />
+      </Setting>
+      <Setting title="سطر العيلة في رسالة التثبيت" hint="رسالة التثبيت تعرّف بمن لم يراسله الشخص من أرقام الأعمال، عدا الرقم الذي تخرج منه.">
+        <Toggle on={draft.confirmFooter !== false} onChange={v => set('confirmFooter', v)} label="سطر العيلة في التثبيت" />
+      </Setting>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
         <button type="button" className="wa-btn primary" disabled={!dirty || busy} onClick={save}>{busy ? <Loader2 className="spin" /> : <Save />}حفظ</button>
         {dirty && <button type="button" className="wa-btn ghost" onClick={() => setDraft(f.settings)}><Undo2 />تراجع</button>}
         <span style={{ flex: 1 }} />
         <button type="button" className="wa-btn" disabled={busy || !f.on || !!f.pending?.length} onClick={announce}><Megaphone />أعلن الآن</button>
       </div>
+    </Card>
+  );
+}
+
+// ── 🧭 من أين جاؤوا (ن١): أوّل رسالةٍ لكلّ رقم بكلمة تحيّتها ─────────
+// كلّ باب يفتح واتساب بتحيّةٍ مختلفة: بطاقة التطبيق «مرحبا»، صفحة البايو «أهلاً»، الستوري «هلا»،
+// بطاقة الطاولة «سلام»، تعريف سالفو «يا هلا»، رسالة التثبيت «يا مرحبا». العدّ: شخصٌ ورقم.
+const SRC_ORDER = ['app', 'links', 'story', 'table', 'salvo', 'confirm', 'greet', 'free', 'media', ''];
+function SourcesBoard({ lines, apiFetch }: { lines: any[]; apiFetch: Fetcher }) {
+  const [days, setDays] = useState(7);
+  const [d, setD] = useState<any>(null);
+  useEffect(() => {
+    let live = true;
+    apiFetch(`/api/whatsapp/lines/sources?days=${days}`).then(r => { if (live) setD(r); }).catch(() => { if (live) setD({ rows: [], labels: {} }); });
+    return () => { live = false; };
+  }, [apiFetch, days]);
+  const shown = lines.filter((l: any) => !l.retired && l.enabled);
+  const rows: any[] = d?.rows || [];
+  const cell = (src: string, lineId?: number) => rows.filter(r => r.src === src && (lineId == null || r.lineId === lineId)).reduce((a, r) => a + r.n, 0);
+  const srcs = SRC_ORDER.filter(s => cell(s) > 0);
+  const today = rows.length ? rows[0].day : '';
+  const total = rows.reduce((a, r) => a + r.n, 0);
+  return (
+    <Card title="🧭 من أين جاؤوا" aside={d && total ? `${total} في المدّة` : undefined}>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+        <p style={{ ...SMALL, flex: 1, minWidth: 220, margin: 0 }}>أوّل رسالةٍ لكلّ رقم بكلمة تحيّتها: كلّ بابٍ يفتح واتساب بتحيّةٍ مختلفة. من سلّم على ثلاثة أرقام يُعدّ ثلاثاً.</p>
+        <select className="wa-input" value={days} onChange={e => setDays(Number(e.target.value))} aria-label="المدّة">
+          <option value={1}>اليوم</option><option value={7}>٧ أيّام</option><option value={14}>١٤ يوماً</option><option value={30}>٣٠ يوماً</option>
+        </select>
+      </div>
+      {!d ? <Skel h={120} /> : !srcs.length ? <p style={NOTE}>لا أحد راسل رقماً لأوّل مرّة في هذه المدّة.</p> : (
+        <div style={{ overflowX: 'auto' }}>
+          <table className="wa-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead><tr>
+              <th style={{ textAlign: 'start' }}>الباب</th>
+              {shown.map((l: any) => <th key={l.id} title={l.persona.name}>{l.persona.emoji} {l.persona.name}</th>)}
+              <th>المجموع</th>
+            </tr></thead>
+            <tbody>
+              {srcs.map(s => (
+                <tr key={s || 'none'}>
+                  <td>{d.labels?.[s] || s}</td>
+                  {shown.map((l: any) => <td key={l.id} className="num" style={{ textAlign: 'center' }}>{cell(s, l.id) || '·'}</td>)}
+                  <td className="num" style={{ textAlign: 'center', fontWeight: 700 }}>{cell(s)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {days > 1 && today && <p style={{ ...SMALL, marginTop: 8 }}>آخر يومٍ جاء فيه أحد: {new Date(today + 'T12:00:00').toLocaleDateString('ar-JO', { weekday: 'long', day: 'numeric', month: 'short' })}</p>}
+        </div>
+      )}
     </Card>
   );
 }
