@@ -143,7 +143,7 @@ const ago = (h: number) => new Date(Date.now() - h * H);
 
   console.log('— الربط');
   const bs = fs.readFileSync('src/services/whatsapp-broadcast.service.ts', 'utf8');
-  ok(/const bmeta = \{ salvoBulk: true, _expiresAt: expiresAt, broadcastId: row\.id \}/.test(bs) && (bs.match(/meta: bmeta/g) || []).length === 3, 'البثّ يطلب سالفو ويحمل صلاحيّته (نصّ وصورة وفيديو)');
+  ok(/const bmeta = \{ salvoBulk: true, _expiresAt: expiresAt, broadcastId: row\.id \}/.test(bs) && (bs.match(/meta: tmeta/g) || []).length === 3 && /const tmeta = voices \? \{ \.\.\.bmeta,/.test(bs), 'البثّ يطلب سالفو ويحمل صلاحيّته (نصّ وصورة وفيديو)');
   ok(/reachableSql\('c', 'bulk', 15, \{ salvo: true \}\)/.test(bs) && /pickChannel\(routeOf\(x\), 'bulk', \{ bulkLoad: previewLoad, salvo: true \}\)/.test(bs), 'المعاينة بسالفو');
   ok(/wcl\.last_inbound_at >= \$\{famSince\}\s*AND wcl\.line_id IN/.test(bs), '«منذ» على خطوط البثّ وحدها');
   ok(/\.sort\(\(a, b\) => a\.k - b\.k \|\| a\.i - b\.i\)/.test(bs), 'المقيَّد قبل المرن، ثمّ الترتيب الأصليّ');

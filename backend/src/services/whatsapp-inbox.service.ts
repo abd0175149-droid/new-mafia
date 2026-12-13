@@ -1029,8 +1029,20 @@ export async function sendMessage(input: SendMessageInput) {
 
   // 🎭 العيلة: رسائل النظام والحملات تتكلّم بصوت الرقم الذي تخرج منه — تحيّته وختامه حول النصّ (لا تمسّ المحتوى)
   let voiceText = bodyText, voiceCaption = caption;
+  // 🎙️ ب٢: البثّ يحمل نسخةً لكلّ رقم (مملوءةً لهذا الشخص) ⟵ نسخة الرقم الذي اختاره الموجّه، بلا لفّ
+  const voices: Record<string, string> | null = family && input.meta?.voices && typeof input.meta.voices === 'object' ? input.meta.voices : null;
+  let voiced = false;
+  if (voices && !hasInteractive && !hasLocation) {
+    const code = channel === 'cloud' ? cloudLine()?.code : lineById(lineId)?.code;
+    const v = code ? String(voices[code] || '') : '';
+    if (v) {
+      voiced = true;
+      if (hasImage || hasVideo) voiceCaption = v.slice(0, WA_CAPTION_MAX);
+      else voiceText = v;
+    }
+  }
   //    ما يبدأه النادي وحده (خدمة، فاتورة، بثّ) — الردّ داخل حديثٍ جارٍ (lane=reply) يبقى كما هو بلا تحيّةٍ وختام
-  if (family && lane !== 'reply' && ['system', 'outreach', 'broadcast'].includes(input.source) && !otp && !input.meta?.noWrap && !input.meta?.broadcastTest) {
+  if (family && !voiced && lane !== 'reply' && ['system', 'outreach', 'broadcast'].includes(input.source) && !otp && !input.meta?.noWrap && !input.meta?.broadcastTest) {
     const { wrapForPersona, personaOfLine, isDonPersona } = await import('./wa-transport/persona.js');
     const p = personaOfLine(channel === 'cloud' ? (cloudLine()?.id ?? null) : lineId);
     const who = conv.displayName || '';
@@ -1041,7 +1053,8 @@ export async function sendMessage(input: SendMessageInput) {
     }
   }
 
-  const content: { text: string; interactive?: any; location?: any; image?: any; video?: any } = {
+  const content: { text: string; interactive?: any; location?: any; image?: any; video?: any; voices?: Record<string, string> } = {
+    ...(voiced && voices ? { voices } : {}),   // تبقى مع الرسالة في الطابور: إن تعطّل رقمها تنتقل بنسخة الرقم الآخر (ب٣)
     text: voiceText,
     interactive: input.interactive,
     location: input.location,
@@ -1056,6 +1069,7 @@ export async function sendMessage(input: SendMessageInput) {
     : voiceText;
   const msgType = hasInteractive ? 'interactive' : hasLocation ? 'location' : hasImage ? 'image' : hasVideo ? 'video' : 'text';
   const meta: Record<string, any> = { ...(input.meta || {}), ...(pick.failover ? { failover: true } : {}) };
+  if (meta.voices) { delete meta.voices; if (voiced) meta.voice = channel === 'cloud' ? cloudLine()?.code : lineById(lineId)?.code; }   // النسخ في الطابور لا في السجلّ
 
   // 📲 التحويل إلى رقم الأعمال (قرار المالك): في «الجلسة أوّلاً» و«الجلسة + ميتا للتحويل» يحمل
   //    أوّلُ ردٍّ من ميتا في اليوم لكلّ محادثة سطراً برقم الأعمال. رابط wa.me **بلا** ?text=

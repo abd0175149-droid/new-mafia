@@ -224,6 +224,8 @@ export async function ensureLinesSchema(db: any): Promise<void> {
   // 🧭 ن١: باب أوّل رسالة (كلمة التحيّة — family.greetingSource)، ومتى عرّف هذا الرقمُ بالعيلة (سالفو)
   await db.execute(sql`ALTER TABLE wa_conv_lines ADD COLUMN IF NOT EXISTS greet_source VARCHAR(12)`);
   await db.execute(sql`ALTER TABLE wa_conv_lines ADD COLUMN IF NOT EXISTS intro_at TIMESTAMP`);
+  // 🎙️ ب٢: نسخ البثّ لكلّ رقم (رمز الخطّ ⟵ النصّ) — للسجلّ والتقرير بالصوت
+  await db.execute(sql`ALTER TABLE wa_broadcasts ADD COLUMN IF NOT EXISTS voices JSONB`).catch(() => {});
 
   // ── البذر: ميتا · الدون (الخطّ المربوط الآن) · الرقم القديم متقاعداً (للتاريخ) ──
   const flag = rowsOf(await db.execute(sql`SELECT value FROM wa_runtime_flags WHERE key = 'wa_line' LIMIT 1`).catch(() => null))[0]?.value || {};

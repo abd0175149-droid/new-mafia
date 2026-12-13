@@ -25,7 +25,7 @@ import { isLineReady, webConfigured, webLaneBlockedReason, replyOnlyUntil, wrote
 import { renderInteractive, renderPoll, saveMenu } from './menu-emulation.js';
 import { pollVotesReady } from './web.health.js';
 import * as gw from './openwa.client.js';
-import { clientFor, resolveWebLine, webLinesOrLegacy, isHomeLine, LEGACY_LINE_ID, type WaLine } from './lines.js';
+import { clientFor, resolveWebLine, webLinesOrLegacy, isHomeLine, LEGACY_LINE_ID, lineById, webLines, type WaLine } from './lines.js';
 import type { Lane, OutboundContent } from './types.js';
 
 const LANE_PRIORITY: Record<Lane, number> = { reply: 1, invoice: 1, timely: 2, bulk: 5 };
@@ -71,6 +71,8 @@ interface OutboxContent {
   fallbackText?: string;
   /** ⏳ لا تُرسل بعد هذا الوقت (ISO): تذكيرُ لعبةٍ حُجز خارج ساعات الخدمة لا يخرج صباحاً بعد أن مضت */
   expiresAt?: string;
+  /** 🎙️ ب٢/ب٣: نسخة البثّ لكلّ رقم — النقل عند التعطّل يأخذ نسخة الرقم البديل */
+  voices?: Record<string, string>;
 }
 
 /** الخيارات تُرسل استفتاءً؟ المفتاح في «القنوات» مفعّل، وبوّابة الخطّ قبلت الاشتراك في الأصوات */
@@ -141,6 +143,7 @@ export async function enqueueWeb(saved: any, conv: any, c: OutboundContent, lane
   }
   const exp = saved?.payload?._expiresAt;
   if (exp && Number.isFinite(Date.parse(String(exp)))) content.expiresAt = new Date(String(exp)).toISOString();
+  if (c.voices && (content.kind === 'text' || content.kind === 'image' || content.kind === 'video')) content.voices = c.voices;
   // ❄️ محادثةٌ باردة = ليست دافئةً في سجلّ جهات الخطّ (لا راسلَنا ولا خيطٌ قائم). أخطر ما يُحظر
   //    عليه الرقم، فتُعامَل بسقفٍ أصغر وتباعدٍ أوسع في المسار الجماعيّ. مصدرٌ واحد للحقيقة.
   //    👨‍👩‍👦 لكلّ خطّ: الأوّل يسأل سجلّ جهاته (التاريخ قبلنا)، وغيره «راسل هذا الرقم» من wa_conv_lines.
@@ -650,6 +653,7 @@ export function startWebOutbox(): void {
   const rec = setInterval(() => {
     // ⏳ ب١: ما فاتت صلاحيّته يسقط أوّلاً، فتُغلق الدفعة التي لم يبقَ فيها غيره
     void expireStaleBulk().catch(() => 0)
+      .then(() => failoverDownLines()).catch(() => {})
       .then(() => import('../whatsapp-broadcast.service.js')).then(m => m.reconcileSendingBatches()).catch(() => {});
   }, 60_000);
   rec.unref?.();
@@ -721,6 +725,69 @@ export async function resumeBulkNow(lineId?: number | null): Promise<{ released:
 }
 
 /** إيقاف دفعةٍ جماعيّة: حذف ما لم يُرسل بعد من صفوفها */
+// ══════════════════════════════════════════════════════
+// 🔀 ب٣: تعطّل رقمٌ وسط البثّ ⟵ رسائله لمن راسل رقماً آخر تنتقل إليه بنسخته (صوته)، ومن راسله وحده ينتظر
+//    عودته حتّى صلاحيّة البثّ. تلقائيّ بعد ١٠ دقائق من الانقطاع (لا يطارد انقطاعاً عابراً)، ويدويّ من شريط البثّ.
+//    لا ينقل رسالةً بلا نسخةٍ للرقم البديل: تحيّة رقمٍ وختامه لا يخرجان من رقمٍ آخر.
+// ══════════════════════════════════════════════════════
+export const FAILOVER_AFTER_MS = 10 * 60e3;
+const downSince = new Map<number, number>();
+
+/** أهداف النقل: أرقام العيلة المفتوحة للبثّ، المتّصلة، غير المقفلة — عدا الرقم المتعطّل */
+async function failoverTargets(fromId: number): Promise<number[]> {
+  const { bulkLineIds } = await import('./router.js');
+  return bulkLineIds().web.filter(id => id !== fromId && isLineReady(id) && !channelSuspendedReason('web', id) && !webLaneBlockedReason('bulk', {}, id));
+}
+
+export async function moveBulkOff(fromId: number, o: { broadcastId?: number | null } = {}): Promise<{ moved: number; waiting: number }> {
+  const db = getDB(); if (!db) return { moved: 0, waiting: 0 };
+  const from = lineById(fromId);
+  if (!from || from.kind !== 'web') return { moved: 0, waiting: 0 };
+  const targets = await failoverTargets(from.id);
+  const { loadOf, noteBulkAssigned } = await import('./router.js');
+  const r: any = await db.execute(sql`SELECT o.message_id, o.content, m.conversation_id,
+      ARRAY(SELECT w.line_id FROM wa_conv_lines w WHERE w.conversation_id = m.conversation_id AND w.first_inbound_at IS NOT NULL) AS warm
+    FROM wa_outbox o JOIN wa_messages m ON m.id = o.message_id
+   WHERE o.lane = 'bulk' AND o.line_id = ${from.id} AND (o.lease_until IS NULL OR o.lease_until < NOW())
+     ${o.broadcastId ? sql`AND m.payload->>'broadcastId' = ${String(o.broadcastId)}` : sql``}
+   ORDER BY o.message_id LIMIT 2000`);
+  let moved = 0, waiting = 0;
+  for (const row of (r?.rows ?? r ?? []) as any[]) {
+    const c: OutboxContent = row.content || {};
+    const warm = (Array.isArray(row.warm) ? row.warm : []).map(Number).filter((id: number) => targets.includes(id));
+    const opts = warm.map((id: number) => ({ id, l: lineById(id) })).filter((x: any) => x.l && c.voices?.[x.l.code]);
+    if (!opts.length) { waiting++; continue; }
+    opts.sort((a: any, b: any) => loadOf(a.id) - loadOf(b.id));
+    const to = opts[0].l as WaLine;
+    const v = String(c.voices![to.code]);
+    const next: OutboxContent = { ...c, ...(c.kind === 'text' ? { text: v } : { caption: v.slice(0, WA_CAPTION_MAX) }) };
+    const u: any = await db.execute(sql`UPDATE wa_outbox SET line_id = ${to.id}, content = ${JSON.stringify(next)}::jsonb, not_before = NOW(), cold = false
+      WHERE message_id = ${row.message_id} AND line_id = ${from.id} AND (lease_until IS NULL OR lease_until < NOW()) RETURNING message_id`);
+    if (!((u?.rows ?? u ?? []).length)) continue;
+    await db.execute(sql`UPDATE wa_messages SET line_id = ${to.id}, body = ${v.slice(0, 4000)},
+        payload = COALESCE(payload, '{}'::jsonb) || ${JSON.stringify({ _rendered: v, _route: 'warm', _movedFrom: from.code, voice: to.code })}::jsonb
+      WHERE id = ${row.message_id}`).catch(() => {});
+    noteBulkAssigned(to.id);
+    moved++;
+  }
+  if (moved) kick();
+  return { moved, waiting };
+}
+
+/** كلّ دقيقة: رقمٌ منقطعٌ منذ ١٠ دقائق وفي طابوره بثّ ⟵ انقل */
+export async function failoverDownLines(now = Date.now()): Promise<void> {
+  if (transportSettings().mode !== 'family') return;
+  for (const l of webLines()) {
+    if (isLineReady(l.id)) { downSince.delete(l.id); continue; }
+    const since = downSince.get(l.id);
+    if (since == null) { downSince.set(l.id, now); continue; }
+    if (now - since < FAILOVER_AFTER_MS) continue;
+    const r = await moveBulkOff(l.id).catch(() => ({ moved: 0, waiting: 0 }));
+    if (r.moved) console.log(`🔀 WA failover: ${l.code} down ${Math.round((now - since) / 60e3)}m — moved ${r.moved}, waiting ${r.waiting}`);
+  }
+}
+export const __failoverTest = { downSince };
+
 export async function cancelQueued(messageIds: number[]): Promise<number> {
   const db = getDB(); if (!db || !messageIds.length) return 0;
   const r: any = await db.execute(sql`DELETE FROM wa_outbox WHERE message_id IN (${sql.join(messageIds.map(i => sql`${i}`), sql`, `)}) RETURNING message_id`);

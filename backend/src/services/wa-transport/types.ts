@@ -131,6 +131,8 @@ export interface OutboundContent {
   image?: { link?: string; mediaId?: string; localPath?: string; caption?: string };
   /** 🎬 فيديو MP4 بتعليق — مثل الصورة تماماً (رابطنا العامّ أو معرّف ميتا)، حدّ واتساب ١٦ م.ب */
   video?: { link?: string; mediaId?: string; localPath?: string; caption?: string };
+  /** 🎙️ ب٢: نسخة البثّ لكلّ رقم (رمز الخطّ ⟵ النصّ المملوء) — تبقى في الطابور فينتقل البثّ بصوت الرقم البديل */
+  voices?: Record<string, string>;
 }
 
 export interface SendResult {

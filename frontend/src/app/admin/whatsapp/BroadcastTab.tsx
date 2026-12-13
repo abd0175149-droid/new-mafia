@@ -10,6 +10,7 @@ import { getSocket } from '@/lib/socket';
 import Swal from 'sweetalert2';
 import { swalAlert, swalConfirm, swalToast } from '@/lib/swal';
 import BroadcastHistory from './BroadcastHistory';
+import FamilyVoices, { voicesValid, type VoiceLine } from './FamilyVoices';
 import PlayedActivityPicker from './PlayedActivityPicker';
 import {
   Ban, CalendarCheck, Check, ChevronDown, ChevronUp, CircleCheck, CircleStop, Cloud, Dice5, DoorOpen, FileText, FlaskConical, Globe, Hand,
@@ -124,7 +125,10 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
   const imgRef = useRef<HTMLInputElement>(null);
   const vidRef = useRef<HTMLInputElement>(null);
   // 🧪 آخر اختبارٍ ناجح: بصمة المحتوى الذي اختُبر + متى + لمن
-  const [tested, setTested] = useState<{ sig: string; at: number; sentTo: Array<{ name: string; phone: string; ok: boolean; error?: string }> } | null>(null);
+  const [tested, setTested] = useState<{ sig: string; at: number; sentTo: Array<{ name: string; phone: string; ok: boolean; line?: string; error?: string }>; unseen?: string[] } | null>(null);
+  // 🎙️ ب٢: نسخةٌ لكلّ رقمٍ مشارك (رمز الخطّ ⟵ النصّ) — وما كُتبت له من نصّ
+  const [voices, setVoices] = useState<Record<string, string>>({});
+  const [voicesFor, setVoicesFor] = useState('');
   const [testing, setTesting] = useState(false);
   const [testRcpts, setTestRcpts] = useState<Array<{ name: string; phone: string }> | null>(null);
   // 🧭 رحلة البثّ: العرض (بثّ جديد/السجلّ)، الخطوة، والأقسام المطويّة
@@ -304,16 +308,24 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
   // المحتوى نفسه (نصّ/صورة/فيديو + التذييل + الفعاليّة إن كان متغيّرها في النصّ) يصل أرقامَ الإداريّين من رقم
   // الأعمال مباشرةً، ثمّ يُفتح زرّ البثّ. أيّ تعديلٍ بعد الاختبار يقفله من جديد — والخادم يفرض ذلك أيضاً.
   const TEST_VALID_MS = 12 * 3600e3;
-  const contentSig = JSON.stringify([body.trim(), img?.kind || '', img?.url || '', footer, ACT_VARS.test(body) ? activityId : null]);
+  // 🎙️ الأرقام المشاركة = من يحمل أحداً من هذا الجمهور في المعاينة (سالفو منها)
+  const famVoiceLines: VoiceLine[] = famLines.size && aud?.byLine
+    ? Object.keys(aud.byLine).map(id => famLines.get(Number(id))).filter((l: any) => l && l.code && !l.retired)
+        .map((l: any) => ({ code: l.code, name: l.name, emoji: l.emoji, color: l.color, bans: l.bans }))
+    : [];
+  const famCodes = famVoiceLines.map(l => l.code);
+  const givenVoices: Record<string, string> = Object.fromEntries(famCodes.filter(c => voices[c] != null).map(c => [c, voices[c].trim()]));
+  const voicesOk = voicesValid(body, voices, famVoiceLines);
+  const contentSig = JSON.stringify([body.trim(), img?.kind || '', img?.url || '', footer, ACT_VARS.test(body) ? activityId : null, Object.keys(givenVoices).sort().map(k => [k, givenVoices[k]])]);
   const testedOk = !!tested && tested.sig === contentSig && Date.now() - tested.at < TEST_VALID_MS;
   const canTest = !testing && !imgBusy && !missingActivity && body.trim().length >= 5 && body.length <= bodyMax;
   const runTest = async () => {
     setTesting(true);
     try {
-      const r = await apiFetch('/api/whatsapp/open-window-broadcast/test', { method: 'POST', body: JSON.stringify({ body, appendOptout: footer, activityId, imageUrl: img?.kind === 'image' ? img.url : null, videoUrl: img?.kind === 'video' ? img.url : null }) });
-      setTested({ sig: contentSig, at: Number(r.at) || Date.now(), sentTo: r.sentTo || [] });
+      const r = await apiFetch('/api/whatsapp/open-window-broadcast/test', { method: 'POST', body: JSON.stringify({ body, appendOptout: footer, activityId, imageUrl: img?.kind === 'image' ? img.url : null, videoUrl: img?.kind === 'video' ? img.url : null, ...(famCodes.length ? { voices: givenVoices, voiceCodes: famCodes } : {}) }) });
+      setTested({ sig: contentSig, at: Number(r.at) || Date.now(), sentTo: r.sentTo || [], unseen: r.unseen || [] });
       const n = (r.sentTo || []).filter((x: any) => x.ok).length;
-      swalToast(`🧪 خرج الاختبار من رقم الأعمال إلى ${n} — راجعوه على هواتفكم ثمّ اعتمد البثّ`, 'success');
+      swalToast(famCodes.length ? `🧪 خرج الاختبار: ${n} رسالة من أرقام العيلة — راجعوها على هواتفكم ثمّ اعتمد البثّ` : `🧪 خرج الاختبار من رقم الأعمال إلى ${n} — راجعوه على هواتفكم ثمّ اعتمد البثّ`, 'success');
     } catch (e: any) {
       setTested(null);
       const fails = (e.body?.sentTo || []).map((x: any) => `• ${x.name}: ${x.ok ? 'وصل' : x.error}`).join('\n');
@@ -331,8 +343,9 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
     if (!ok) return;
     setSending(true);
     try {
-      const r = await apiFetch('/api/whatsapp/open-window-broadcast', { method: 'POST', body: JSON.stringify({ body, filter, channel, lineFilter: line || undefined, lineSince: since || undefined, activityId, ...(filter === 'played' ? { playedActivityIds: playedIds, playedNotBooked: playedNotBooked && !!activityId } : {}), templateId: currentTpl && !tplDirty ? currentTpl.id : null, excludeBroadcastIds: exB, excludeIds: Array.from(excluded), appendOptout: footer, imageUrl: img?.kind === 'image' ? img.url : null, videoUrl: img?.kind === 'video' ? img.url : null }) });
+      const r = await apiFetch('/api/whatsapp/open-window-broadcast', { method: 'POST', body: JSON.stringify({ body, filter, channel, lineFilter: line || undefined, lineSince: since || undefined, activityId, ...(filter === 'played' ? { playedActivityIds: playedIds, playedNotBooked: playedNotBooked && !!activityId } : {}), templateId: currentTpl && !tplDirty ? currentTpl.id : null, excludeBroadcastIds: exB, excludeIds: Array.from(excluded), appendOptout: footer, imageUrl: img?.kind === 'image' ? img.url : null, videoUrl: img?.kind === 'video' ? img.url : null, ...(famCodes.length ? { voices: givenVoices, voiceCodes: famCodes } : {}) }) });
       swalToast(`بدأ البثّ إلى ${r.total}`, 'success');
+      setVoices({}); setVoicesFor('');
       setBody(''); setTplId(null); setExcluded(new Set()); setExB([]); setImg(null); setTested(null); setPlayedIds([]);
       setStep(1); setRcptOpen(false); setRcptQ('');
       scrollFlowTop();
@@ -376,7 +389,7 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
   // هي في الخادم؛ هنا ترتيب العرض فقط. الرجوع لأيّ خطوةٍ سابقة متاحٌ دائماً من الرأس.
   const actVarsUsed = ACT_VARS.test(body);
   const audienceOk = !(needsActivity && !activityId) && !missingPlayed;
-  const messageOk = body.trim().length >= 5 && body.length <= bodyMax && !imgBusy && !(actVarsUsed && !activityId);
+  const messageOk = body.trim().length >= 5 && body.length <= bodyMax && !imgBusy && !(actVarsUsed && !activityId) && voicesOk;
   const canReach = (s: Step) => s === 1 || (s === 2 ? audienceOk : audienceOk && messageOk);
   // أعلى الرحلة: على الحاسوب يتمرّر صندوق التبويب، وعلى الهاتف النافذة نفسها (تحت شريط الإدارة الثابت)
   // بعد أن تُرسم الخطوة الجديدة (قد تكون أقصر) — وإلّا حُسب الموضع على الخطوة القديمة
@@ -480,7 +493,53 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
                   {b.failed > 0 ? <span style={{ color: 'var(--danger)' }}>فشل <bdi className="ltr">{b.failed}</bdi></span> : <span />}
                   <span className="col-span-2">آخر رسالة: <b style={{ color: 'var(--ink)' }}>{fmtAt(b.lastSentAt)}</b> · بدأ {fmtAt(b.createdAt)}{b.createdBy ? ` · ${b.createdBy}` : ''}</span>
                 </div>
-                {b.queued > 0 && ln.state && (
+                {Array.isArray(b.lines) && b.lines.length > 0 && famLines.size > 0 && (
+                  // 🎙️ ب٣: سطرٌ لكلّ رقم — كم خرج، وكم ينتظر، ومتى التالية، ولماذا توقّف، وإيقافه أو نقل رسائله وحده
+                  <div className="stack" style={{ gap: 'var(--space-2)' }}>
+                    {b.lines.map((x: any) => {
+                      const tot = x.sent + x.queued + x.failed + x.expired;
+                      const st = x.state;
+                      const why = x.queued > 0 && st ? (st.state === 'sending' ? (x.nextAt ? `التالية ${fmtAt(x.nextAt)}` : 'يُرسل') : `${st.reason}${st.resumeAt ? ` — يستأنف ${fmtAt(st.resumeAt)}` : ''}`)
+                        : x.queued > 0 ? 'ينتظر' : 'انتهى';
+                      return (
+                        <div key={`${x.channel}-${x.lineId}`} className="stack" style={{ gap: 4, paddingBlock: 4, borderTop: '1px solid var(--line, #2f2a24)' }}>
+                          <div className="row" style={{ gap: 'var(--space-2)' }}>
+                            <span className="trunc" style={{ font: '700 13px/20px var(--font-sans)', color: x.color || undefined, flex: '0 1 120px', minWidth: 0 }}>{x.emoji} {x.name}</span>
+                            <Meter pct={tot ? Math.round(x.sent / tot * 100) : 0} tone="info" style={{ flex: 1, minWidth: 40 }} />
+                            <b className="ltr">{x.sent}/{tot}</b>
+                          </div>
+                          <div className="muted" style={{ ...SMALL }}>
+                            {why}{x.queued ? ` · ينتظر ${x.queued}` : ''}{x.read ? ` · قُرئ ${x.read}` : ''}{x.expired ? ` · سقط ${x.expired} بانتهاء الصلاحيّة` : ''}{x.failed ? ` · فشل ${x.failed}` : ''}{x.moved ? ` · انتقل إليه ${x.moved}` : ''}
+                          </div>
+                          {x.channel === 'web' && x.queued > 0 && x.lineId != null && (
+                            <div className="flex flex-wrap gap-2">
+                              {st?.code === 'offline' && (
+                                <button type="button" className="wa-btn" onClick={async () => {
+                                  try {
+                                    const r = await apiFetch(`/api/whatsapp/open-window-broadcast/${b.id}/line/${x.lineId}/move`, { method: 'POST' });
+                                    swalToast(`انتقل ${r.moved} لرقمٍ آخر راسلوه${r.waiting ? `، و${r.waiting} ينتظرون عودة ${x.name}` : ''}`, 'success');
+                                    setTimeout(() => apiFetch('/api/whatsapp/open-window-broadcast/live').then(d => setLive({ broadcasts: d.broadcasts || [], lane: d.lane || null })).catch(() => {}), 1000);
+                                  } catch (e: any) { swalToast(e.message, 'error'); }
+                                }}><RotateCw aria-hidden />انقل رسائله الآن</button>
+                              )}
+                              <button type="button" className="wa-btn danger" onClick={async () => {
+                                const ok = await swalConfirm(`يُلغى ما لم يخرج من ${x.name} في هذا البثّ (${x.queued}). الأرقام الأخرى تكمل.`, { title: `أوقف ${x.name} وحده`, confirmText: 'أوقفه', icon: 'warning' });
+                                if (!ok) return;
+                                try {
+                                  const r = await apiFetch(`/api/whatsapp/open-window-broadcast/${b.id}/line/${x.lineId}/stop`, { method: 'POST' });
+                                  swalToast(`أُلغي ${r.cancelled} من ${x.name}`, 'success');
+                                  setTimeout(() => apiFetch('/api/whatsapp/open-window-broadcast/live').then(d => setLive({ broadcasts: d.broadcasts || [], lane: d.lane || null })).catch(() => {}), 1000);
+                                } catch (e: any) { swalToast(e.message, 'error'); }
+                              }}><CircleStop aria-hidden />أوقف {x.name} وحده</button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                    <div className="muted" style={SMALL}>إن انقطع رقمٌ عشر دقائق، تنتقل رسائله وحدها لمن راسل رقماً آخر، بصوت ذلك الرقم.</div>
+                  </div>
+                )}
+                {b.queued > 0 && ln.state && !(Array.isArray(b.lines) && b.lines.length > 0 && famLines.size > 0) && (
                   <div className={`wa-banner ${ln.state === 'sending' ? 'ok' : 'warn'}`}>
                     <div>
                       <b>{ln.state === 'sending' ? 'يُرسل:' : 'سبب التوقّف:'}</b> {ln.reason}
@@ -746,6 +805,11 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
           <Setting title="تذييل «لإيقاف هذه الرسائل أرسل: إيقاف»" hint="يُنصح بإبقائه — البلاغات هي ما يُغلق الحسابات">
             <Toggle on={footer} onChange={setFooter} label="تذييل الإيقاف" />
           </Setting>
+
+          {famVoiceLines.length > 0 && (
+            <FamilyVoices body={body} lines={famVoiceLines} voices={voices} setVoices={setVoices}
+              writtenFor={voicesFor} setWrittenFor={setVoicesFor} apiFetch={apiFetch} />
+          )}
         </div>
 
         {/* المعاينة بجانب المحرّر — للحاسوب؛ الهاتف يراها في خطوة المراجعة */}
@@ -772,8 +836,36 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
               <b className="ltr" style={{ fontSize: 20, color: 'var(--gold)' }}>{targets.length}</b> <span style={{ color: 'var(--ink-2)' }}>مستلماً</span>
               {excluded.size > 0 && <span className="muted"> · استبعدت {excluded.size}</span>}
               {aud?.byChannel && (famLines.size && aud.byLine && Object.keys(aud.byLine).length
-                ? <div className="muted" style={SMALL}>يتوزّع على العيلة: {Object.entries(aud.byLine).map(([id, n]) => { const l = famLines.get(Number(id)); return <span key={id} style={{ whiteSpace: 'nowrap' }}>{l ? `${l.emoji} ${l.name}` : `#${id}`} <bdi className="ltr">{String(n)}</bdi>{'  '}</span>; })}
-                    · كلّ رقمٍ بطابوره وفاصله، ولا يكتب إلا لمن راسله</div>
+                ? (() => {
+                  // 🗓️ ب٣: لوح التوزيع بالأوقات — كلّ رقم بطابوره وسقفه، ومتى يبدأ ومتى ينتهي
+                  const eta = aud.lineEta?.lines || {};
+                  const ents = Object.entries(aud.byLine as Record<string, number>).sort((a, b) => Number(b[1]) - Number(a[1]));
+                  const mx = Math.max(1, ...ents.map(([, n]) => Number(n)));
+                  const late = ents.reduce((s, [id]) => s + Number(eta[id]?.late || 0), 0);
+                  return (
+                    <div className="stack" style={{ gap: 6, marginTop: 6 }}>
+                      {ents.map(([id, n]) => {
+                        const l = famLines.get(Number(id)); const e = eta[id];
+                        return (
+                          <div key={id} className="stack" style={{ gap: 2 }}>
+                            <div className="row" style={{ gap: 'var(--space-2)' }}>
+                              <span className="trunc" style={{ font: '700 13px/20px var(--font-sans)', color: l?.color, minWidth: 0, flex: '0 1 120px' }}>{l ? `${l.emoji} ${l.name}` : `#${id}`}</span>
+                              <Meter pct={Math.round(Number(n) / mx * 100)} tone="info" style={{ flex: 1, minWidth: 40 }} />
+                              <b className="ltr">{String(n)}</b>
+                            </div>
+                            {e && <div className="muted" style={{ ...SMALL, paddingInlineStart: 4 }}>
+                              {e.why ? e.why
+                                : e.salvo ? `يخرج الآن من مجلسه، وينتهي ${fmtAt(e.lastAt)}`
+                                : `من ${fmtAt(e.firstAt)} حتّى ${fmtAt(e.lastAt)} · سقف اليوم ${e.dayCap}${e.todaySent ? ` (خرج منه ${e.todaySent})` : ''}`}
+                            </div>}
+                          </div>
+                        );
+                      })}
+                      <div className="muted" style={SMALL}>كلّ رقمٍ بطابوره وفاصله، والأرقام ترسل معاً، ولا يكتب رقمٌ إلا لمن راسله.</div>
+                      {late > 0 && <div style={{ ...SMALL, color: 'var(--warn)' }}>تنتهي صلاحيّة الرسالة {fmtAt(aud.lineEta?.expiresAt)}{activityId ? ' (موعد الفعاليّة)' : ' (بعد 48 ساعة)'}: <b className="ltr">{late}</b> لن يلحقوا، فلا تخرج رسائلهم. ضيّق الجمهور أو ابدأ أبكر.</div>}
+                    </div>
+                  );
+                })()
                 : <div className="muted" style={SMALL}>ميتا <bdi className="ltr">{aud.byChannel.cloud}</bdi> · رقم الأعمال <bdi className="ltr">{aud.byChannel.web}</bdi></div>)}
               {aud?.unreachable && (() => {
                 const rs = Object.entries(aud.unreachable as Record<string, number>).filter(([, n]) => Number(n) > 0).sort((a, b) => Number(b[1]) - Number(a[1]));
@@ -847,13 +939,19 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
               <b style={{ font: '700 14px/20px var(--font-sans)' }}>{testedOk ? 'وصل الاختبار' : 'الاختبار قبل الإرسال (إلزاميّ)'}</b>
             </div>
             <p style={{ margin: 0, font: '400 13px/20px var(--font-sans)', color: 'var(--ink-2)' }}>
-              يصل من رقم الأعمال كما سيصل الناس (بالاسم والتذييل{img ? (img.kind === 'video' ? ' والفيديو' : ' والصورة') : ''}) إلى:{' '}
+              {famCodes.length ? 'تصل كلّ إداريّ نسخةُ كلّ رقمٍ مشارك، بصوته، ومن الأرقام التي راسلها وحدها' : 'يصل من رقم الأعمال'} كما سيصل الناس (بالاسم والتذييل{img ? (img.kind === 'video' ? ' والفيديو' : ' والصورة') : ''}) إلى:{' '}
               {testRcpts === null ? '…' : testRcpts.length ? <b style={{ color: 'var(--ink)' }}>{testRcpts.map(r => r.name).join('، ')}</b> : <span style={{ color: 'var(--danger)' }}>لا أرقام إداريّين مربوطة</span>}
             </p>
             {testedOk && <p style={{ margin: 0, font: '500 13px/20px var(--font-sans)', color: 'var(--ok)' }}>خرج {new Date(tested!.at).toLocaleTimeString('ar-JO-u-nu-latn', { hour: 'numeric', minute: '2-digit' })} — راجعوه على هواتفكم ثمّ اضغط «أرسل».</p>}
             {tested && !testedOk && <p className="row" style={{ margin: 0, font: '500 13px/20px var(--font-sans)', color: 'var(--warn)', alignItems: 'flex-start' }}><TriangleAlert aria-hidden />تغيّرت الرسالة بعد الاختبار (أو مضى عليه 12 ساعة) — اختبر من جديد.</p>}
             {testedOk && tested!.sentTo.some(x => !x.ok) && (
-              <p style={{ ...SMALL, margin: 0, color: 'var(--warn)' }}>{tested!.sentTo.filter(x => !x.ok).map(x => `${x.name}: ${x.error}`).join(' · ')}</p>
+              <p style={{ ...SMALL, margin: 0, color: 'var(--warn)' }}>{tested!.sentTo.filter(x => !x.ok).map(x => `${x.name}${x.line ? ` ⟵ ${x.line}` : ''}: ${x.error}`).join(' · ')}</p>
+            )}
+            {testedOk && famCodes.length > 0 && tested!.sentTo.some(x => x.ok && x.line) && (
+              <p style={{ ...SMALL, margin: 0, color: 'var(--ink-2)' }}>وصلت: {tested!.sentTo.filter(x => x.ok && x.line).map(x => `${x.line} ⟵ ${x.name}`).join(' · ')}</p>
+            )}
+            {testedOk && (tested!.unseen || []).length > 0 && (
+              <p className="row" style={{ ...SMALL, margin: 0, color: 'var(--warn)', alignItems: 'flex-start' }}><TriangleAlert aria-hidden />لم تصل نسخة {tested!.unseen!.join(' و')} أيّ إداريّ: لم يراسله أحدكم. راجعوها هنا على الشاشة، أو سلّموا عليه من هواتفكم وأعيدوا الاختبار.</p>
             )}
             {testedOk && (
               <button type="button" disabled={!canTest} onClick={runTest} className="wa-btn" style={{ alignSelf: 'flex-start' }}>

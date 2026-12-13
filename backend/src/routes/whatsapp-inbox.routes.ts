@@ -851,11 +851,24 @@ router.get('/open-window-broadcast/test-recipients', authenticate, adminOnly, as
     res.json({ success: true, recipients: list.map(x => ({ name: x.name, phone: x.phone.length > 6 ? `${x.phone.slice(0, 4)}•••${x.phone.slice(-2)}` : x.phone })) });
   } catch (err: any) { res.status(500).json({ error: err.message }); }
 });
+// 🎙️ ب٢: «اكتبها بأصوات العيلة» — مسوّدةٌ لكلّ رقمٍ مشارك مع فحوصها (لا يُرسل شيء)
+router.post('/open-window-broadcast/voices', authenticate, adminOnly, async (req: Request, res: Response) => {
+  try {
+    const body = String(req.body?.body || '').trim();
+    if (body.length < 5) return res.status(400).json({ error: 'اكتب نصّ الرسالة أوّلاً' });
+    if (body.length > 900) return res.status(400).json({ error: 'النصّ طويل — الحدّ ٩٠٠ حرف' });
+    const B = await import('../services/whatsapp-broadcast.service.js');
+    const V = await import('../services/wa-transport/voices.js');
+    const codes = B.participatingCodes(req.body?.codes);
+    const drafts = await V.writeVoices(body, codes);
+    res.json({ success: true, drafts: drafts.map(d => ({ ...d, name: V.voiceLine(d.code)?.persona.name || d.code })) });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
 router.post('/open-window-broadcast/test', authenticate, adminOnly, async (req: Request, res: Response) => {
   try {
     const B = await import('../services/whatsapp-broadcast.service.js');
     const u = (req as any).user;
-    const r = await B.testBroadcast({ body: req.body?.body, imageUrl: req.body?.imageUrl ?? null, videoUrl: req.body?.videoUrl ?? null, appendOptout: req.body?.appendOptout !== false, activityId: req.body?.activityId ?? null, createdBy: u?.displayName || u?.username || '' });
+    const r = await B.testBroadcast({ body: req.body?.body, imageUrl: req.body?.imageUrl ?? null, videoUrl: req.body?.videoUrl ?? null, appendOptout: req.body?.appendOptout !== false, activityId: req.body?.activityId ?? null, voices: req.body?.voices ?? null, voiceCodes: req.body?.voiceCodes ?? null, createdBy: u?.displayName || u?.username || '' });
     if (!r.ok) return res.status(400).json({ error: r.error, sentTo: r.sentTo });
     res.json({ success: true, ...r });
   } catch (err: any) { res.status(500).json({ error: err.message }); }
@@ -865,10 +878,25 @@ router.post('/open-window-broadcast', authenticate, adminOnly, async (req: Reque
   try {
     const B = await import('../services/whatsapp-broadcast.service.js');
     const u: any = (req as any).user;
-    const r = await B.startBroadcast({ body: req.body?.body, imageUrl: req.body?.imageUrl ?? null, videoUrl: req.body?.videoUrl ?? null, filter: req.body?.filter || 'all', activityId: req.body?.activityId ?? null, playedActivityIds: Array.isArray(req.body?.playedActivityIds) ? req.body.playedActivityIds.map(Number) : [], playedNotBooked: req.body?.playedNotBooked === true, excludeIds: Array.isArray(req.body?.excludeIds) ? req.body.excludeIds : [], templateId: req.body?.templateId ? Number(req.body.templateId) : null, excludeBroadcastIds: Array.isArray(req.body?.excludeBroadcastIds) ? req.body.excludeBroadcastIds.map(Number) : [], appendOptout: req.body?.appendOptout !== false, channel: ['cloud', 'web'].includes(req.body?.channel) ? req.body.channel : 'all', lineFilter: ['all','warm','two_way'].includes(String(req.body?.lineFilter)) ? req.body.lineFilter : undefined, lineSince: req.body?.lineSince ? String(req.body.lineSince) : null, createdBy: u?.displayName || u?.username || '' });
+    const r = await B.startBroadcast({ body: req.body?.body, imageUrl: req.body?.imageUrl ?? null, videoUrl: req.body?.videoUrl ?? null, filter: req.body?.filter || 'all', activityId: req.body?.activityId ?? null, playedActivityIds: Array.isArray(req.body?.playedActivityIds) ? req.body.playedActivityIds.map(Number) : [], playedNotBooked: req.body?.playedNotBooked === true, excludeIds: Array.isArray(req.body?.excludeIds) ? req.body.excludeIds : [], templateId: req.body?.templateId ? Number(req.body.templateId) : null, excludeBroadcastIds: Array.isArray(req.body?.excludeBroadcastIds) ? req.body.excludeBroadcastIds.map(Number) : [], appendOptout: req.body?.appendOptout !== false, voices: req.body?.voices ?? null, voiceCodes: req.body?.voiceCodes ?? null, channel: ['cloud', 'web'].includes(req.body?.channel) ? req.body.channel : 'all', lineFilter: ['all','warm','two_way'].includes(String(req.body?.lineFilter)) ? req.body.lineFilter : undefined, lineSince: req.body?.lineSince ? String(req.body.lineSince) : null, createdBy: u?.displayName || u?.username || '' });
     if (!r.ok) return res.status(400).json({ error: r.error, code: r.code });
     try { const { logStaffAction } = await import('../services/staff-action-log.service.js'); void logStaffAction({ staffId: u?.id, staffUsername: u?.username, staffRole: u?.role, source: 'rest', action: 'rest:wa-broadcast', category: 'WHATSAPP_ADMIN', labelAr: 'بثّ واتساب للنوافذ المفتوحة', details: { broadcastId: r.id, targets: r.total, filter: req.body?.filter || 'all', playedActivityIds: req.body?.playedActivityIds || undefined, activityId: req.body?.activityId ?? undefined, body: String(req.body?.body || '').slice(0, 200) } }); } catch { /* غير حاجب */ }
     res.json({ success: true, id: r.id, total: r.total });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+// 🎙️ ب٣: رقمٌ واحد من بثٍّ جارٍ — إيقافه وحده، أو نقل رسائله لمن راسل رقماً آخر (بنسخة ذلك الرقم)
+router.post('/open-window-broadcast/:id/line/:lineId/stop', authenticate, adminOnly, async (req: Request, res: Response) => {
+  try {
+    const B = await import('../services/whatsapp-broadcast.service.js');
+    const n = await B.stopBroadcastLine(parseInt(req.params.id), parseInt(req.params.lineId));
+    res.json({ success: true, cancelled: n });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+router.post('/open-window-broadcast/:id/line/:lineId/move', authenticate, adminOnly, async (req: Request, res: Response) => {
+  try {
+    const W = await import('../services/wa-transport/web.transport.js');
+    const r = await W.moveBulkOff(parseInt(req.params.lineId), { broadcastId: parseInt(req.params.id) });
+    res.json({ success: true, ...r });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 router.post('/open-window-broadcast/:id/stop', authenticate, adminOnly, async (req: Request, res: Response) => {

@@ -105,7 +105,8 @@ router.get('/lines/brief', authenticate, async (_req: Request, res: Response) =>
     success: true, mode: transportSettings().mode,
     pending: pendingMembers().map(l => l.persona.name),
     lines: allLines().map(l => ({ id: l.id, code: l.code, kind: l.kind, enabled: l.enabled, retired: l.retired,
-      name: l.persona.name, title: l.persona.title, emoji: l.persona.emoji, color: l.persona.color, fem: !!l.persona.fem, image: l.persona.image || null })),
+      name: l.persona.name, title: l.persona.title, emoji: l.persona.emoji, color: l.persona.color, fem: !!l.persona.fem, image: l.persona.image || null,
+      bans: l.persona.bans || '' })),   // 🎙️ ب٢: فحص النسخ في صفحة البثّ
   });
 });
 

@@ -20,7 +20,8 @@ import { env } from '../config/env.js';
 import { waBroadcasts, waMessageTemplates } from '../schemas/admin.schema.js';
 import { sendMessage, sendingSuspendedReason, uploadWaMedia, WA_CAPTION_MAX, isUnreachable } from './whatsapp-inbox.service.js';
 import { pickChannel, reachableSql, isWebReady, webLaneBlockedReason, bulkLineIds, bulkOnFor, salvoBulkOk } from './wa-transport/router.js';
-import { allLines, cloudLine, webLines } from './wa-transport/lines.js';
+import { allLines, cloudLine, webLines, lineById } from './wa-transport/lines.js';
+import { validateVoices, completeVoices, voiceLine } from './wa-transport/voices.js';
 import { transportSettings } from './wa-transport/settings.js';
 import type { Channel, LineFilter } from './wa-transport/types.js';
 import { lineFilterSql, lineSinceSql } from './wa-transport/line-roster.js';
@@ -177,7 +178,61 @@ export async function previewAudience(q: AudienceQuery) {
   const byLine: Record<string, number> = {};
   for (const x of rows.slice(0, cap)) if (x.viaLine != null && (x.via === 'web' || familyMode)) byLine[x.viaLine] = (byLine[x.viaLine] || 0) + 1;
   const unreachable = familyMode ? await unreachableReasons(db, extra, new Set(rows.slice(0, cap).map((x: any) => x.id)), famSince, bl).catch(() => null) : null;
-  return { total: rows.length, rows: rows.slice(0, cap), capped: rows.length > cap, byChannel, byLine, maxTargets: cap, estimate: estimateWeb(Math.min(byChannel.web, cap)), unreachable };
+  const lineEta = familyMode ? await lineSchedule(db, byLine, q.activityId ?? null).catch(() => null) : null;
+  return { total: rows.length, rows: rows.slice(0, cap), capped: rows.length > cap, byChannel, byLine, maxTargets: cap, estimate: estimateWeb(Math.min(byChannel.web, cap)), unreachable, lineEta };
+}
+
+// ══════════════════════════════════════════════════════
+// 🗓️ ب٣: لوح التوزيع بالأوقات — متى يبدأ كلّ رقم ومتى ينتهي، وكم لا يلحق قبل انتهاء الصلاحيّة
+// ══════════════════════════════════════════════════════
+const AMMAN_MS = 3 * 3600e3;
+const hmMin = (s: string) => { const [h, m] = String(s || '0:0').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+/** جدولة رقمٍ واحد (نقيّة): فاصلٌ وسطيّ، وسقف اليوم (وما خرج اليوم)، وساعات البثّ بتوقيت عمّان، والصلاحيّة */
+export function scheduleLine(o: { n: number; now: number; gapSec: number; dayCap: number; todaySent: number; from: string; to: string; expiresAt: number | null }):
+  { firstAt: string | null; lastAt: string | null; days: number; inTime: number; late: number } {
+  if (o.n <= 0) return { firstAt: null, lastAt: null, days: 0, inTime: 0, late: 0 };
+  const DAY = 86400e3;
+  const fromM = hmMin(o.from), toRaw = hmMin(o.to), toM = toRaw <= fromM ? toRaw + 1440 : toRaw;   // ٠٠:١٥ = بعد منتصف الليل
+  const dayStart = (t: number) => Math.floor((t + AMMAN_MS) / DAY) * DAY - AMMAN_MS;
+  let d0 = dayStart(o.now);
+  // نافذة اليوم: إن كنّا بعد منتصف الليل وقبل نهاية نافذة أمس الممتدّة فهي نافذة أمس
+  if (toM > 1440 && o.now < d0 + (toM - 1440) * 60e3) d0 -= DAY;
+  let open = d0 + fromM * 60e3, close = d0 + toM * 60e3;
+  let t = Math.max(o.now, open), used = Math.max(0, o.todaySent), days = 1, first = 0, last = 0, inTime = 0;
+  const cap = Math.max(1, o.dayCap), gap = Math.max(1, o.gapSec) * 1000;
+  for (let i = 0; i < o.n; i++) {
+    if (used >= cap || t > close) { d0 += DAY; open = d0 + fromM * 60e3; close = d0 + toM * 60e3; t = open; used = 0; days++; }
+    if (!first) first = t;
+    last = t;
+    if (o.expiresAt == null || t < o.expiresAt) inTime++;
+    t += gap; used++;
+    if (days > 60) break;   // حزام: لا حلقة بلا نهاية مع سقفٍ صغير
+  }
+  return { firstAt: new Date(first).toISOString(), lastAt: new Date(last).toISOString(), days, inTime, late: o.n - inTime };
+}
+
+async function lineSchedule(db: any, byLine: Record<string, number>, activityId: number | null) {
+  const exp = Date.parse(await bulkExpiry(db, activityId));
+  const { bulkLaneState } = await import('./wa-transport/web.transport.js');
+  const b = transportSettings().bulk;
+  const out: Record<string, any> = {};
+  const now = Date.now();
+  for (const [id, n] of Object.entries(byLine)) {
+    const l = lineById(Number(id)); if (!l) continue;
+    if (l.kind === 'cloud') {
+      // سالفو: يخرج أثناء الحلقة نفسها، رسالةٌ كلّ ~١٫٥ ثانية
+      const last = now + n * 1550;
+      out[id] = { n, firstAt: new Date(now).toISOString(), lastAt: new Date(last).toISOString(), days: 1, inTime: n, late: 0, dayCap: null, salvo: true };
+      continue;
+    }
+    const st: any = await bulkLaneState(l.id).catch(() => null);
+    const dayCap = st?.dayCap ?? b.dailyCap;
+    const blocked = st?.code === 'guard' || st?.code === 'locked' || st?.code === 'not_configured';
+    if (blocked || !dayCap) { out[id] = { n, firstAt: null, lastAt: null, days: 0, inTime: 0, late: n, dayCap: dayCap || 0, why: st?.reason || 'لا بثّ منه الآن' }; continue; }
+    const sc = scheduleLine({ n, now, gapSec: (b.gapMinSec + b.gapMaxSec) / 2, dayCap, todaySent: Number(st?.todaySent || 0), from: b.from, to: b.to, expiresAt: Number.isFinite(exp) ? exp : null });
+    out[id] = { ...sc, n, dayCap, todaySent: Number(st?.todaySent || 0) };
+  }
+  return { expiresAt: Number.isFinite(exp) ? new Date(exp).toISOString() : null, lines: out };
 }
 
 // ══════════════════════════════════════════════════════
@@ -287,6 +342,7 @@ export async function testBroadcast(input: ContentInput & { createdBy: string })
   if ('error' in prep) return { ok: false, error: prep.error };
   // 🛡️ البثّ من رقم الأعمال موقوف (حماية الرقم 2026-12-05) ⟵ لا اختبار لبثٍّ لن يُعتمد
   const guard = bulkGuardReason(); if (guard) return { ok: false, error: guard };
+  if (transportSettings().mode === 'family') return testFamily(db, prep, input);
   if (!isWebReady()) return { ok: false, error: 'رقم الأعمال غير متّصل الآن — الاختبار يخرج منه' };
   const admins: any[] = await broadcastTestRecipients();
   if (!admins.length) return { ok: false, error: 'لا أرقام إداريّين: اربط حساب الأدمن بملفّ لاعبه (رقمه)' };
@@ -316,6 +372,51 @@ export async function testBroadcast(input: ContentInput & { createdBy: string })
   return { ok: true, key: prep.key, at, sentTo };
 }
 
+/** 🎙️ ب٢: اختبار العيلة — كلّ إداريّ تصله نسخةُ كلّ رقمٍ مشارك، بصوته، ومن الأرقام التي راسلها وحدها
+ *  (لا يبدأ رقمٌ محادثةً مع إداريّ لم يراسله — الموجّه يرفض كما يرفض لأيّ شخص). */
+export function participatingCodes(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw.map(String) : [];
+  const ok = list.filter(c => !!voiceLine(c));
+  return ok.length ? [...new Set(ok)] : [...webLines().filter(l => bulkOnFor(l)).map(l => l.code), ...(cloudLine() && bulkOnFor(cloudLine()) ? [cloudLine()!.code] : [])];
+}
+async function testFamily(db: any, prep: PreparedContent, input: ContentInput & { createdBy: string }) {
+  const codes = participatingCodes(input.voiceCodes);
+  if (!codes.length) return { ok: false, error: 'لا رقم مشارك في هذا البثّ' };
+  const voices = completeVoices(prep.body, prep.voices, codes);
+  const admins: any[] = await broadcastTestRecipients();
+  if (!admins.length) return { ok: false, error: 'لا أرقام إداريّين: اربط حساب الأدمن بملفّ لاعبه (رقمه)' };
+  const { getOrCreateConversation } = await import('./whatsapp-inbox.service.js');
+  const sentTo: Array<{ name: string; phone: string; ok: boolean; line?: string; error?: string }> = [];
+  const reached = new Set<string>();
+  for (const a of admins) {
+    const masked = a.phone.length > 6 ? `${a.phone.slice(0, 4)}•••${a.phone.slice(-2)}` : a.phone;
+    let conv: any;
+    try { conv = await getOrCreateConversation(a.phone, a.name, { channel: 'web' }); }
+    catch (e: any) { sentTo.push({ name: a.name, phone: masked, ok: false, error: String(e?.message || e).slice(0, 160) }); continue; }
+    for (const code of codes) {
+      const l = voiceLine(code); if (!l) continue;
+      try {
+        const msgText = fillVars(voices[code], { name: a.name, rank: a.rank, activity: prep.activityName, venue: prep.venueName, place: prep.placeText, when: prep.whenText }) + (prep.withFooter ? OPTOUT_FOOTER : '');
+        const media = { link: `${env.PUBLIC_URL || ''}${prep.mediaRel}`, caption: msgText };
+        await sendMessage({ kind: 'broadcast',
+          conversationId: conv.id, source: 'system', lane: 'timely', lineId: l.id, priority: 1,
+          meta: { broadcastTest: true, noWrap: true, by: input.createdBy, voice: code },
+          ...(prep.imgRel ? { image: media } : prep.vidRel ? { video: media } : { text: msgText }),
+        });
+        reached.add(code);
+        sentTo.push({ name: a.name, phone: masked, ok: true, line: l.persona.name });
+      } catch (e: any) {
+        sentTo.push({ name: a.name, phone: masked, ok: false, line: l.persona.name, error: String(e?.message || e).slice(0, 160) });
+      }
+    }
+  }
+  const unseen = codes.filter(c => !reached.has(c)).map(c => voiceLine(c)?.persona.name || c);
+  if (!reached.size) return { ok: false, error: 'لم يخرج الاختبار من أيّ رقم — راسلوا أرقام العيلة من هواتفكم أوّلاً', sentTo };
+  const at = Date.now();
+  await setAux(`bcast-test:${prep.key}`, { at, by: input.createdBy, sent: sentTo.filter(x => x.ok).length, codes });
+  return { ok: true, key: prep.key, at, sentTo, unseen };
+}
+
 /** 📡 البثوث الجارية الآن (الجماعيّ في الطابور) + حالة المسار: يُرسل أم متوقّف ولماذا ومتى يستأنف */
 export async function liveBroadcasts(): Promise<{ broadcasts: any[]; lane: any }> {
   const db = getDB(); if (!db) return { broadcasts: [], lane: null };
@@ -333,8 +434,36 @@ export async function liveBroadcasts(): Promise<{ broadcasts: any[]; lane: any }
    WHERE b.status IN ('running', 'sending')
    GROUP BY b.id ORDER BY b.id DESC LIMIT 5`));
   const iso = (v: any) => (v ? new Date(v).toISOString() : null);
-  const { bulkLaneState } = await import('./wa-transport/web.transport.js');
+  const { bulkLaneState, bulkLaneStates, EXPIRED_BULK } = await import('./wa-transport/web.transport.js');
   const lane = await bulkLaneState().catch(() => null);
+  // 🎙️ ب٣: سطرٌ لكلّ رقم في كلّ بثٍّ جارٍ — كم خرج، وكم ينتظر، ومتى التالية، ولماذا توقّف
+  const ids = rows.map((b: any) => Number(b.id));
+  const perLine = ids.length ? rowsOf(await db.execute(sql`SELECT r.broadcast_id AS bid, m.channel, m.line_id,
+      COUNT(*) FILTER (WHERE m.status IN ('queued', 'sending'))::int AS queued,
+      COUNT(*) FILTER (WHERE m.status NOT IN ('queued', 'sending', 'failed'))::int AS sent,
+      COUNT(*) FILTER (WHERE m.status = 'failed' AND m.error_message = ${EXPIRED_BULK})::int AS expired,
+      COUNT(*) FILTER (WHERE m.status = 'failed' AND m.error_message <> ${EXPIRED_BULK})::int AS failed,
+      COUNT(*) FILTER (WHERE m.status = 'read')::int AS read,
+      COUNT(*) FILTER (WHERE m.payload ? '_movedFrom')::int AS moved,
+      MIN(o.not_before) AS next_at
+    FROM wa_broadcast_recipients r JOIN wa_messages m ON m.id = r.wa_message_id
+    LEFT JOIN wa_outbox o ON o.message_id = m.id
+   WHERE r.broadcast_id IN (${sql.join(ids.map(i => sql`${i}`), sql`, `)})
+   GROUP BY r.broadcast_id, m.channel, m.line_id`)) : [];
+  const states = transportSettings().mode === 'family' ? await bulkLaneStates().catch(() => []) : [];
+  const stOf = (id: number | null) => (states as any[]).find(x => Number(x?.lineId) === Number(id)) || null;
+  const linesOf = (bid: number) => perLine.filter((x: any) => Number(x.bid) === bid).map((x: any) => {
+    const lid = x.line_id != null ? Number(x.line_id) : null;
+    const l = lid != null ? lineById(lid) : null;
+    const st = x.channel === 'web' ? stOf(lid) : null;
+    return {
+      lineId: lid, channel: x.channel, code: l?.code || null, name: l?.persona.name || (x.channel === 'cloud' ? 'ميتا' : 'رقم الأعمال'),
+      emoji: l?.persona.emoji || '', color: l?.persona.color || null,
+      sent: Number(x.sent || 0), queued: Number(x.queued || 0), failed: Number(x.failed || 0), expired: Number(x.expired || 0),
+      read: Number(x.read || 0), moved: Number(x.moved || 0), nextAt: iso(x.next_at),
+      state: st ? { state: st.state, code: st.code, reason: st.reason, resumeAt: st.resumeAt || null } : null,
+    };
+  }).sort((a: any, b: any) => (a.channel === 'cloud' ? -1 : 0) - (b.channel === 'cloud' ? -1 : 0) || (b.sent + b.queued) - (a.sent + a.queued));
   return {
     broadcasts: rows.map((b: any) => {
       const raw = String(b.body || '');
@@ -344,6 +473,7 @@ export async function liveBroadcasts(): Promise<{ broadcasts: any[]; lane: any }
         text: media ? raw.slice(media[0].length) : raw, media: media ? (media[1] === '🎬' ? 'video' : 'image') : null,
         total: Number(b.total_targets || 0), sent: Number(b.sent || 0), queued: Number(b.queued || 0), sending: Number(b.sending || 0),
         failed: Number(b.failed || 0), delivered: Number(b.delivered || 0), read: Number(b.read || 0), lastSentAt: iso(b.last_sent_at),
+        lines: linesOf(Number(b.id)),
       };
     }),
     lane,
@@ -356,12 +486,15 @@ export async function broadcastStatus() {
 }
 
 /** محتوى البثّ المحضَّر — مشتركٌ بين الاختبار والبثّ نفسه فيصل الاختبارُ نصّاً وبوسيطٍ مطابقَين */
-interface PreparedContent { body: string; imgRel: string; vidRel: string; mediaRel: string; activityName: string; venueName: string; whenText: string; placeText: string; key: string; withFooter: boolean }
-type ContentInput = { body: string; imageUrl?: string | null; videoUrl?: string | null; appendOptout?: boolean; activityId?: number | null };
+interface PreparedContent { body: string; imgRel: string; vidRel: string; mediaRel: string; activityName: string; venueName: string; whenText: string; placeText: string; key: string; withFooter: boolean; voices: Record<string, string> }
+/** voices (ب٢): نسخةٌ لكلّ رقمٍ مشارك راجعها الإداريّ (رمز الخطّ ⟵ النصّ) · voiceCodes: الأرقام المشاركة في المعاينة */
+type ContentInput = { body: string; imageUrl?: string | null; videoUrl?: string | null; appendOptout?: boolean; activityId?: number | null; voices?: unknown; voiceCodes?: unknown };
 
 /** بصمة المحتوى: ما يغيّر الرسالة الواصلة (النصّ، الوسيط، التذييل، والفعاليّة إن كان في النصّ متغيّرها) */
-function contentKey(c: { body: string; imgRel: string; vidRel: string; withFooter: boolean; activityId: number | null }): string {
-  return crypto.createHash('sha256').update(JSON.stringify([c.body, c.imgRel, c.vidRel, c.withFooter, c.activityId])).digest('hex').slice(0, 32);
+function contentKey(c: { body: string; imgRel: string; vidRel: string; withFooter: boolean; activityId: number | null; voices?: Record<string, string> }): string {
+  // 🎙️ ب٢: أيّ تعديلٍ في أيّ نسخة يطلب اختباراً جديداً (بلا نسخٍ تبقى البصمة كما كانت)
+  const v = c.voices && Object.keys(c.voices).length ? Object.keys(c.voices).sort().map(k => [k, c.voices![k]]) : null;
+  return crypto.createHash('sha256').update(JSON.stringify(v ? [c.body, c.imgRel, c.vidRel, c.withFooter, c.activityId, v] : [c.body, c.imgRel, c.vidRel, c.withFooter, c.activityId])).digest('hex').slice(0, 32);
 }
 
 async function prepareContent(db: any, input: ContentInput): Promise<PreparedContent | { error: string }> {
@@ -403,18 +536,28 @@ async function prepareContent(db: any, input: ContentInput): Promise<PreparedCon
   // 🖼️ حدُّ تعليق الصورة يُقاس على النصّ **بعد** حلّ متغيّرات الفعاليّة (اسمُ فعاليّةٍ طويل قد
   //    يضيف عشرات الأحرف)، مع هامشٍ لمتغيّرات المستلم (الاسم واللقب). يُقاس هنا لا عند ميتا:
   //    رفضُها يأتي وسطَ بثٍّ نصفِ منفَّذ. وسقفُ `sendMessage` يبقى شبكةَ أمانٍ أخيرة تقصّ لا تُسقط.
+  // 🎙️ ب٢: النسخ تُفحص هنا أيضاً (الواجهة تفحص، والخادم لا يثق) — في العيلة وحدها
+  let voices: Record<string, string> = {};
+  if (transportSettings().mode === 'family' && input.voices != null) {
+    const vv = validateVoices(body, input.voices);
+    if ('error' in vv) return { error: vv.error };
+    voices = vv.voices;
+  }
   if (mediaRel) {
-    const resolved = fillVars(body, { name: 'م'.repeat(28), rank: 'م'.repeat(12), activity: activityName, venue: venueName, place: placeText, when: whenText });
-    const longest = resolved.length + (input.appendOptout !== false ? OPTOUT_FOOTER.length : 0);
     const what = vidRel ? 'الفيديو' : 'الصورة';
-    if (longest > WA_CAPTION_MAX) return { error: `النصّ مع ${what} أطول من ${WA_CAPTION_MAX} حرفاً بعد حلّ المتغيّرات (حدّ التعليق) — اختصره ${longest - WA_CAPTION_MAX} حرفاً` };
+    for (const [who, t] of [['', body], ...Object.entries(voices)] as Array<[string, string]>) {
+      const resolved = fillVars(t, { name: 'م'.repeat(28), rank: 'م'.repeat(12), activity: activityName, venue: venueName, place: placeText, when: whenText });
+      const longest = resolved.length + (input.appendOptout !== false ? OPTOUT_FOOTER.length : 0);
+      const label = who ? `نسخة ${voiceLine(who)?.persona.name || who}` : 'النصّ';
+      if (longest > WA_CAPTION_MAX) return { error: `${label} مع ${what} أطول من ${WA_CAPTION_MAX} حرفاً بعد حلّ المتغيّرات (حدّ التعليق) — اختصره ${longest - WA_CAPTION_MAX} حرفاً` };
+    }
   }
   const withFooter = input.appendOptout !== false;
-  const key = contentKey({ body, imgRel, vidRel, withFooter, activityId: /\{(الفعالية|المكان|الموقع|الموعد)\}/.test(body) ? Number(input.activityId) || null : null });
-  return { body, imgRel, vidRel, mediaRel, activityName, venueName, whenText, placeText, key, withFooter };
+  const key = contentKey({ body, imgRel, vidRel, withFooter, activityId: /\{(الفعالية|المكان|الموقع|الموعد)\}/.test(body) || Object.values(voices).some(v => /\{(الفعالية|المكان|الموقع|الموعد)\}/.test(v)) ? Number(input.activityId) || null : null, voices });
+  return { body, imgRel, vidRel, mediaRel, activityName, venueName, whenText, placeText, key, withFooter, voices };
 }
 
-export async function startBroadcast(input: AudienceQuery & { body: string; createdBy: string; appendOptout?: boolean; templateId?: number | null; imageUrl?: string | null; videoUrl?: string | null }): Promise<{ ok: boolean; error?: string; code?: string; id?: number; total?: number }> {
+export async function startBroadcast(input: AudienceQuery & { body: string; createdBy: string; appendOptout?: boolean; templateId?: number | null; imageUrl?: string | null; videoUrl?: string | null; voices?: unknown; voiceCodes?: unknown }): Promise<{ ok: boolean; error?: string; code?: string; id?: number; total?: number }> {
   const db = getDB(); if (!db) return { ok: false, error: 'DB unavailable' };
   // 🧪 موقع اختبار: لا بثّ عن فعاليّةٍ هناك — للعميل والأدمن سواء
   if (input.activityId && await isTestActivity(db, input.activityId)) return { ok: false, error: 'فعاليّة في موقع اختبار — لا بثّ عنها' };
@@ -456,6 +599,12 @@ export async function startBroadcast(input: AudienceQuery & { body: string; crea
   // ⏳ ب١: ما ينتظر في طابور رقمٍ لا يخرج بعد وقت الفعاليّة، وبلا فعاليّة بعد ٤٨ ساعة (قرار المالك 2026-12-13)
   const expiresAt = await bulkExpiry(db, input.activityId ?? null);
   const bmeta = { salvoBulk: true, _expiresAt: expiresAt, broadcastId: row.id };
+  // 🎙️ ب٢: نسخةٌ لكلّ رقمٍ يحمل أحداً من هذا الجمهور — ما راجعه الإداريّ، وإلّا تحيّة الرقم وختامه حول النصّ
+  const famCodes = transportSettings().mode === 'family'
+    ? [...new Set(Object.keys((aud as any).byLine || {}).map(id => lineById(Number(id))?.code).filter((c): c is string => !!c && !!voiceLine(c)))]
+    : [];
+  const voices = famCodes.length ? completeVoices(body, prep.voices, famCodes) : null;
+  if (voices) await db.execute(sql`UPDATE wa_broadcasts SET voices = ${JSON.stringify(voices)}::jsonb WHERE id = ${row.id}`).catch(() => {});
 
   (async () => {
     let sent = 0, skipped = 0, failed = 0, streak = 0, status = 'done', viaWeb = false;
@@ -463,15 +612,17 @@ export async function startBroadcast(input: AudienceQuery & { body: string; crea
       if (stopFlags.has(row.id)) { status = 'stopped'; break; }
       if (sendingSuspendedReason()) { status = 'stopped'; break; }           // إنذار صحّة الحساب أثناء البثّ
       try {
-        const msgText = fillVars(body, { ...t, activity: activityName, venue: venueName, place: placeText, when: whenText }) + (withFooter ? OPTOUT_FOOTER : '');
+        const vars = { ...t, activity: activityName, venue: venueName, place: placeText, when: whenText };
+        const msgText = fillVars(body, vars) + (withFooter ? OPTOUT_FOOTER : '');
         const link = mediaRel && env.PUBLIC_URL ? `${env.PUBLIC_URL}${mediaRel}` : '';
         const media = { ...(mediaId ? { mediaId } : {}), ...(link ? { link } : {}), caption: msgText };
+        const tmeta = voices ? { ...bmeta, voices: Object.fromEntries(Object.entries(voices).map(([c, v]) => [c, fillVars(v, vars) + (withFooter ? OPTOUT_FOOTER : '')])) } : bmeta;
         const sentRes: any = await sendMessage(imgRel
           // ميتا: بالمعرّف (رفعةٌ واحدة) والرابط للعرض · رقم الأعمال: الملفّ نفسه من القرص عبر الرابط
-          ? { conversationId: t.id, image: media, source: 'broadcast' as any, lane: 'bulk', meta: bmeta }
+          ? { conversationId: t.id, image: media, source: 'broadcast' as any, lane: 'bulk', meta: tmeta }
           : vidRel
-            ? { conversationId: t.id, video: media, source: 'broadcast' as any, lane: 'bulk', meta: bmeta }
-            : { conversationId: t.id, text: msgText, source: 'broadcast' as any, lane: 'bulk', meta: bmeta });
+            ? { conversationId: t.id, video: media, source: 'broadcast' as any, lane: 'bulk', meta: tmeta }
+            : { conversationId: t.id, text: msgText, source: 'broadcast' as any, lane: 'bulk', meta: tmeta });
         viaWeb = sentRes?.message?.channel === 'web';
         sent++; streak = 0;
         // 👁 معرّف الرسالة يربط المستلم بحالتها (وصلت/قُرئت) — تقرير القراءة لكلّ بثّ
@@ -653,6 +804,20 @@ export async function stopBroadcast(id: number) {
 }
 
 /** كم يستغرق الجماعيّ عبر رقم الأعمال: بالسقف اليوميّ ومتوسّط التباعد */
+/** 🎙️ ب٣: أوقف رقماً واحداً من بثٍّ جارٍ — ما لم يخرج منه يُلغى، والأرقام الأخرى تكمل */
+export async function stopBroadcastLine(id: number, lineId: number): Promise<number> {
+  const db = getDB(); if (!db) return 0;
+  const r: any = await db.execute(sql`SELECT r.wa_message_id AS mid FROM wa_broadcast_recipients r
+    JOIN wa_messages m ON m.id = r.wa_message_id WHERE r.broadcast_id = ${Number(id)} AND m.status = 'queued' AND m.line_id = ${Number(lineId)}`);
+  const ids = rowsOf(r).map((x: any) => Number(x.mid)).filter(Boolean);
+  if (!ids.length) return 0;
+  const { cancelQueued } = await import('./wa-transport/web.transport.js');
+  const n = await cancelQueued(ids);
+  await db.execute(sql`UPDATE wa_messages SET error_message = 'أُوقف هذا الرقم من البثّ' WHERE id IN (${sql.join(ids.map(i => sql`${i}`), sql`, `)}) AND status = 'failed'`).catch(() => {});
+  console.log(`📢 WA broadcast #${id}: line ${lineId} stopped — ${n} cancelled`);
+  return n;
+}
+
 export function estimateWeb(n: number): { messages: number; perDay: number; days: number; minutesFirstDay: number } | null {
   if (!n) return null;
   const b = transportSettings().bulk;
@@ -669,7 +834,7 @@ export function estimateWeb(n: number): { messages: number; perDay: number; days
 // (±٢ دقيقة) — طابقت ١٠٠٪ في آخر خمسة بثوث.
 // ⚠️ «وصلت ولم تُقرأ» تشمل من أطفأ إيصالات القراءة: واتساب لا يُبلغ بقراءته أصلاً.
 const RECIPIENT_MSG = sql`LEFT JOIN LATERAL (
-    SELECT m.id, m.status, m.payload FROM wa_messages m
+    SELECT m.id, m.status, m.payload, m.line_id, m.channel FROM wa_messages m
      WHERE (r.wa_message_id IS NOT NULL AND m.id = r.wa_message_id)
         OR (r.wa_message_id IS NULL AND m.conversation_id = r.conversation_id AND m.direction = 'out' AND m.source = 'broadcast'
             AND m.created_at BETWEEN r.sent_at - interval '2 minutes' AND r.sent_at + interval '2 minutes')
@@ -738,12 +903,13 @@ export async function pageBroadcasts(o: { page?: unknown; pageSize?: unknown; so
              COUNT(*) FILTER (WHERE m.status = 'delivered')::int AS delivered,
              COUNT(*) FILTER (WHERE m.status = 'failed')::int AS failed,
              COUNT(*) FILTER (WHERE m.status IN ('queued', 'sending'))::int AS queued,
-             COUNT(*) FILTER (WHERE m.id IS NULL OR m.status NOT IN ('read', 'delivered', 'failed', 'queued', 'sending'))::int AS not_delivered
+             COUNT(*) FILTER (WHERE m.id IS NULL OR m.status NOT IN ('read', 'delivered', 'failed', 'queued', 'sending'))::int AS not_delivered,
+             ARRAY_AGG(DISTINCT m.line_id) FILTER (WHERE m.line_id IS NOT NULL) AS line_ids
         FROM wa_broadcast_recipients r ${RECIPIENT_MSG}
        WHERE r.broadcast_id IN (SELECT id FROM sc)
        GROUP BY r.broadcast_id),
     j AS (
-      SELECT sc.*, t.name AS template_name, st.recipients, st.read, st.delivered, st.failed AS failed_msgs, st.not_delivered, st.queued,
+      SELECT sc.*, t.name AS template_name, st.recipients, st.read, st.delivered, st.failed AS failed_msgs, st.not_delivered, st.queued, st.line_ids,
              CASE WHEN COALESCE(st.recipients, 0) > 0 THEN st.read::float / st.recipients END AS read_rate
         FROM sc LEFT JOIN st ON st.id = sc.id LEFT JOIN wa_message_templates t ON t.id = sc.template_id)
     SELECT * FROM j ORDER BY ${order} ${sort === 'read' ? sql`LIMIT ${pageSize} OFFSET ${off}` : sql``}`));
@@ -769,6 +935,10 @@ export async function pageBroadcasts(o: { page?: unknown; pageSize?: unknown; so
         readStats: b.recipients != null ? { recipients: Number(b.recipients), read: Number(b.read), delivered: Number(b.delivered), notDelivered: Number(b.not_delivered), failed: Number(b.failed_msgs), queued: Number(b.queued || 0) } : null,
         origin: b.origin || 'inbox', lane: b.lane || 'bulk', audienceLabel: b.audience_label || '',
         readRate: b.read_rate != null ? Number(b.read_rate) : null,
+        // 🎙️ ب٣: الأرقام التي خرج منها (عمود الرقم في السجلّ)
+        lineIds: Array.isArray(b.line_ids) ? b.line_ids.map(Number) : [],
+        lines: (Array.isArray(b.line_ids) ? b.line_ids.map(Number) : []).map((id: number) => lineById(id)).filter(Boolean)
+          .map((l: any) => ({ id: l.id, code: l.code, name: l.persona.name, emoji: l.persona.emoji, color: l.persona.color })),
       };
     }),
   };
@@ -780,7 +950,10 @@ export async function broadcastReadReport(id: number) {
   const [b] = await db.select().from(waBroadcasts).where(eq(waBroadcasts.id, id)).limit(1);
   if (!b) return null;
   const rows = rowsOf(await db.execute(sql`
-    SELECT r.conversation_id, r.sent_at, c.display_name, c.phone, p.name AS player_name, m.status, m.payload
+    SELECT r.conversation_id, r.sent_at, c.display_name, c.phone, p.name AS player_name, m.status, m.payload, m.line_id, m.channel,
+           EXISTS (SELECT 1 FROM wa_messages i WHERE i.conversation_id = r.conversation_id AND i.direction = 'in'
+                     AND i.created_at > COALESCE((m.payload->>'_sentAt')::timestamptz, r.sent_at)
+                     AND i.created_at < COALESCE((m.payload->>'_sentAt')::timestamptz, r.sent_at) + INTERVAL '48 hours') AS replied
       FROM wa_broadcast_recipients r
       JOIN wa_conversations c ON c.id = r.conversation_id
       LEFT JOIN players p ON p.id = c.player_id
@@ -803,11 +976,30 @@ export async function broadcastReadReport(id: number) {
     sentAt: r.sent_at,
     deliveredAt: atOf(r.payload, 'delivered'),
     readAt: atOf(r.payload, 'read'),
+    lineId: r.line_id != null ? Number(r.line_id) : null,
+    channel: r.channel || null,
+    voice: r.payload?.voice || null,
+    moved: !!r.payload?._movedFrom,
+    replied: !!r.replied,
   }));
   const count = (g: string) => recipients.filter(x => x.group === g).length;
+  // 🎙️ ب٣: القراءة والردّ لكلّ صوت — أيّ رقمٍ يُقرأ ويُردّ عليه أكثر
+  const byLineMap = new Map<string, { lineId: number | null; recipients: number; read: number; delivered: number; replied: number; failed: number; queued: number }>();
+  for (const x of recipients) {
+    const k = x.lineId != null ? String(x.lineId) : 'none';
+    const e = byLineMap.get(k) || { lineId: x.lineId, recipients: 0, read: 0, delivered: 0, replied: 0, failed: 0, queued: 0 };
+    e.recipients++; if (x.group === 'read') e.read++; if (x.group === 'delivered') e.delivered++;
+    if (x.replied) e.replied++; if (x.group === 'failed') e.failed++; if (x.group === 'queued') e.queued++;
+    byLineMap.set(k, e);
+  }
+  const byLine = [...byLineMap.values()].map(e => {
+    const l = e.lineId != null ? lineById(e.lineId) : null;
+    return { ...e, code: l?.code || null, name: l?.persona.name || 'بلا رقم', emoji: l?.persona.emoji || '', color: l?.persona.color || null };
+  }).sort((a, b) => b.recipients - a.recipients);
   return {
     broadcast: { id: Number(b.id), createdAt: (b as any).createdAt, createdBy: (b as any).createdBy, sentCount: (b as any).sentCount },
-    totals: { recipients: recipients.length, read: count('read'), delivered: count('delivered'), notDelivered: count('notDelivered'), failed: count('failed'), queued: count('queued') },
+    totals: { recipients: recipients.length, read: count('read'), delivered: count('delivered'), notDelivered: count('notDelivered'), failed: count('failed'), queued: count('queued'), replied: recipients.filter(x => x.replied).length },
+    byLine,
     recipients,
   };
 }

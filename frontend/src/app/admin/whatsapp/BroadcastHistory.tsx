@@ -17,6 +17,7 @@ interface Row {
   totalTargets: number; sentCount: number; skippedCount: number; failedCount: number;
   readStats: ReadStats | null; readRate: number | null;
   origin?: string; lane?: string; audienceLabel?: string;
+  lines?: Array<{ id: number; code: string; name: string; emoji: string; color?: string }>;   // 🎙️ ب٣: الأرقام التي خرج منها
 }
 const ORIGIN_AR: Record<string, string> = { reservations: 'من الحجوزات', analytics: 'من التحليلات', explorer: 'من المستكشف' };
 
@@ -70,8 +71,25 @@ function ReadReport({ id, apiFetch }: { id: number; apiFetch: Fetcher }) {
   }, [id, apiFetch]);
   if (err) return <p style={{ ...small, margin: 0, color: 'var(--danger)' }}>{err}</p>;
   if (!rep) return <div className="stack" aria-label="جارٍ التحميل…"><Skel h={18} w="40%" /><Skel h={36} /></div>;
+  const byLine: any[] = Array.isArray(rep.byLine) ? rep.byLine.filter((x: any) => x.lineId != null) : [];
+  const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '—');
   return (
     <div className="stack">
+      {byLine.length > 1 && (
+        // 🎙️ ب٣: القراءة والردّ لكلّ صوت — أيّ رقمٍ يُقرأ ويُردّ عليه أكثر
+        <div className="stack" style={{ gap: 4 }}>
+          <div style={{ font: '700 13px/18px var(--font-sans)' }}>لكلّ صوت</div>
+          {byLine.map((x: any) => (
+            <div key={x.lineId} className="row" style={{ gap: 'var(--space-2)', font: '400 13px/20px var(--font-sans)' }}>
+              <span className="trunc" style={{ fontWeight: 700, color: x.color || undefined, flex: '0 1 120px', minWidth: 0 }}>{x.emoji} {x.name}</span>
+              <span className="muted">وصل <bdi className="ltr">{x.recipients}</bdi></span>
+              <span style={{ color: 'var(--info)' }}>قرأها <bdi className="ltr">{pct(x.read, x.recipients)}</bdi></span>
+              <span style={{ color: 'var(--ok)' }}>ردّ <bdi className="ltr">{pct(x.replied, x.recipients)}</bdi></span>
+            </div>
+          ))}
+          <div className="muted" style={small}>«ردّ» = كتب للنادي خلال 48 ساعة من وصولها.</div>
+        </div>
+      )}
       {READ_GROUPS.map(g => {
         const list = rep.recipients.filter((r: any) => r.group === g.key);
         if (!list.length) return null;
@@ -235,6 +253,7 @@ export default function BroadcastHistory({ apiFetch, refreshKey, onReuse }: {
                       <div className="flex flex-wrap gap-x-2 muted" style={small}>
                         <span>{dt(r.createdAt)}</span>
                         {r.createdBy && <span>· {r.createdBy}</span>}
+                        {r.lines && r.lines.length > 0 && <span title={r.lines.map(l => l.name).join('، ')}>· {r.lines.map(l => l.emoji).join(' ')}</span>}
                         {r.origin && ORIGIN_AR[r.origin] && <span style={{ color: 'var(--ch-web)' }}>· {ORIGIN_AR[r.origin]}{r.audienceLabel ? ` (${r.audienceLabel})` : ''}</span>}
                         {r.templateName && <span className="row" style={{ gap: 4, color: 'var(--gold)' }}>· <FileText className="s" aria-hidden /> {r.templateName}</span>}
                       </div>
