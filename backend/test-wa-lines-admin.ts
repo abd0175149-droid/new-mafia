@@ -79,7 +79,7 @@ const H = 3600e3;
   const inboxR = fs.readFileSync('src/routes/whatsapp-inbox.routes.ts', 'utf8');
   ok(/sendLineId: p\.lineId \?\? null/.test(inboxR) && /warmLines \}/.test(inboxR), 'المحادثة تحمل أرقامها ورقم الردّ');
   const bc = fs.readFileSync('src/services/whatsapp-broadcast.service.ts', 'utf8');
-  ok(/'bulk', \{ bulkLoad: previewLoad, salvo: true \}/.test(bc) && /byLine/.test(bc), 'المعاينة توزّع وتعدّ لكلّ رقم');
+  ok(/'bulk', \{ bulkLoad: previewLoad, salvo: true, skip \}/.test(bc) && /byLine/.test(bc), 'المعاينة توزّع وتعدّ لكلّ رقم');
   const ch = fs.readFileSync('src/routes/wa-channels.routes.ts', 'utf8');
   ok(/family: 'العيلة'/.test(ch) && /webLines: getAllWebHealth\(\)/.test(ch), 'القنوات: وضع العيلة وصحّة كلّ رقم');
 

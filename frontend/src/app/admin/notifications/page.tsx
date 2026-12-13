@@ -51,7 +51,7 @@ export default function AdminNotificationsPage() {
   const [staffList, setStaffList] = useState<any[]>([]);
   const [selectedStaffIds, setSelectedStaffIds] = useState<number[]>([]);
   const [sending, setSending] = useState(false);
-  const [result, setResult] = useState<{ success: boolean; sentCount?: number; error?: string } | null>(null);
+  const [result, setResult] = useState<{ success: boolean; sentCount?: number; error?: string; queued?: boolean } | null>(null);
 
   // ── حالة اختيار اللاعبين ──
   const [playerSearch, setPlayerSearch] = useState('');
@@ -128,6 +128,7 @@ export default function AdminNotificationsPage() {
           body: 'هذا إشعار تجريبي للتأكد من وصول الإشعارات لجهازك ✅',
           target: 'specific', targetAudience: 'players', targetIds: [playerId],
           data: { url: '/player/home' },
+          force: true, // اختبار الجهاز يُعاد عمداً — لا يمنعه حارس التكرار
         }),
       });
       const data = await res.json();
@@ -176,16 +177,10 @@ export default function AdminNotificationsPage() {
     setSending(true);
     setResult(null);
     try {
-      // تحديد الـ targetIds حسب الحالة
-      let ids: number[] = [];
-      if (target === 'specific') {
-        if (targetAudience === 'staff' || targetAudience === 'both') {
-          ids = selectedStaffIds;
-        }
-        if (targetAudience === 'players' || targetAudience === 'both') {
-          ids = [...ids, ...selectedPlayers.map(p => p.id)];
-        }
-      }
+      // اللاعبون في targetIds والموظّفون في staffIds — كانا يُخلطان فيصل إشعار الموظّف
+      // للّاعب صاحب نفس الرقم
+      const playerIds = target === 'specific' && targetAudience !== 'staff' ? selectedPlayers.map(p => p.id) : [];
+      const staffIds = target === 'specific' && targetAudience !== 'players' ? selectedStaffIds : [];
 
       const res = await fetch('/api/staff-notifications/send-custom', {
         method: 'POST',
@@ -194,7 +189,8 @@ export default function AdminNotificationsPage() {
           title: title.trim(), body: body.trim(), target, targetAudience,
           activityId: target === 'booked' ? parseInt(activityId) : null,
           cityId: target === 'city' ? Number(cityId) : null,
-          targetIds: target === 'specific' ? ids : [],
+          targetIds: playerIds,
+          staffIds,
           data: {
             url: linkUrl.trim() || '/player/home',
             ...(imageUrl ? { imageUrl } : {}),
@@ -786,7 +782,9 @@ export default function AdminNotificationsPage() {
                   border: `1px solid ${result.success ? 'rgba(34,197,94,0.3)' : 'rgba(239,68,68,0.3)'}`,
                   color: result.success ? '#22c55e' : '#ef4444', fontSize: 13,
                 }}>
-                  {result.success ? `✅ تم الإرسال بنجاح — ${result.sentCount || 0} مستلم` : `❌ ${result.error}`}
+                  {result.success
+                    ? (result.queued ? `✅ قُبل الإشعار ويُرسَل الآن لـ ${result.sentCount || 0} مستلم — لا تضغط مرّة ثانية` : `✅ تم الإرسال بنجاح — ${result.sentCount || 0} مستلم`)
+                    : `❌ ${result.error}`}
                   {result.success && (
                     <a href="/admin/whatsapp?tab=service&view=push" style={{ display: 'block', marginTop: 6, color: 'inherit', textDecoration: 'underline', fontWeight: 600 }}>
                       تابع وصولها: كم وصل الهواتف، وكم فُتح، وكم قُرئ ←

@@ -61,7 +61,8 @@ const routesCode = code(waRoutes);
 // الرفعُ الوحيد المسموح منذ 2026-09-28: صورةٌ لرسالة الصورة (JPG/PNG بقائمةٍ بيضاء) — لا جداول ولا قوائم أرقام
 const multerBlocks = routesCode.split('multer({').slice(1).map((b) => b.slice(0, 900));
 const mimeMap = (routesCode.match(/const WA_MIME_EXT[^;]*;/) || [''])[0];
-check(multerBlocks.length <= 1 && multerBlocks.every((b) => /fileFilter/.test(b) && /WA_MIME_EXT\[file\.mimetype\]/.test(b))
+// + فيديو البثّ (MP4 وحده، منذ ٢٠٢٦-١٢) — كلّ كتلة رفعٍ لها قائمتها البيضاء، ولا جداول
+check(multerBlocks.length <= 2 && multerBlocks.every((b) => /fileFilter/.test(b) && (/WA_MIME_EXT\[file\.mimetype\]/.test(b) || /file\.mimetype === 'video\/mp4'/.test(b)))
   && !!mimeMap && !/csv|sheet|excel|xls|text\//i.test(mimeMap), 'الرفعُ الوحيد في مسارات واتساب صورٌ بقائمةٍ بيضاء (لا جداول ولا ملفّات أرقام)');
 check(!/upload-numbers|parseNumbersFile|preview-uploaded/.test(routesCode), 'لا مسار رفع أرقام');
 const parsers = files.filter((f) => /parseNumbersFile/.test(code(f)));

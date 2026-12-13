@@ -11,6 +11,7 @@ import Swal from 'sweetalert2';
 import { swalAlert, swalConfirm, swalToast } from '@/lib/swal';
 import BroadcastHistory from './BroadcastHistory';
 import FamilyVoices, { voicesValid, type VoiceLine } from './FamilyVoices';
+import FamilyAudience, { UnreachableList } from './FamilyAudience';
 import PlayedActivityPicker from './PlayedActivityPicker';
 import {
   Ban, CalendarCheck, Check, ChevronDown, ChevronUp, CircleCheck, CircleStop, Cloud, Dice5, DoorOpen, FileText, FlaskConical, Globe, Hand,
@@ -45,16 +46,6 @@ const LINE_OPTS: Array<{ key: '' | 'all' | 'warm' | 'two_way'; label: string }> 
 // ══════════════════════════════════════════════════════
 // ✂️ حدود النصّ — كلّها مرآةٌ لما يفرضه الخادم، لا اجتهادَ هنا
 // ══════════════════════════════════════════════════════
-/** ب١: أسباب من لا يصله البثّ في العيلة — نصّاً بنصّ كما في الخادم (UNREACHABLE_AR في whatsapp-broadcast.service) */
-const UNREACHABLE_AR: Record<string, string> = {
-  optout: 'طلب إيقاف الرسائل',
-  since: 'راسلَنا قبل «منذ»',
-  line_off: 'راسل رقماً بثّه مطفأ أو في حمايته',
-  meta_closed: 'راسل سالفو ومجلسه لا يتّسع الآن',
-  old_only: 'راسل الرقم القديم وحده',
-  never: 'لم يراسل أيّ رقم',
-  excluded: 'استُثني (بثٌّ سابق، أو يدويّاً، أو فوق السقف)',
-};
 const BODY_MAX = 900;                                  // حدّ النصّ (whatsapp-broadcast.service)
 const CAPTION_MAX = 1024;                                // حدّ واتساب لتعليق الصورة (WA_CAPTION_MAX)
 const OPTOUT_FOOTER = '\n\n— لإيقاف هذه الرسائل أرسل: إيقاف';   // نصّاً بنصّ كما في الخادم
@@ -129,6 +120,8 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
   // 🎙️ ب٢: نسخةٌ لكلّ رقمٍ مشارك (رمز الخطّ ⟵ النصّ) — وما كُتبت له من نصّ
   const [voices, setVoices] = useState<Record<string, string>>({});
   const [voicesFor, setVoicesFor] = useState('');
+  // 👨‍👩‍👦 أرقامٌ استُبعدت من هذا البثّ وحده (معرّفات الخطوط)
+  const [skipLines, setSkipLines] = useState<number[]>([]);
   const [testing, setTesting] = useState(false);
   const [testRcpts, setTestRcpts] = useState<Array<{ name: string; phone: string }> | null>(null);
   // 🧭 رحلة البثّ: العرض (بثّ جديد/السجلّ)، الخطوة، والأقسام المطويّة
@@ -267,13 +260,13 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
     try {
       const qs = `filter=${filter}${(filter === 'activity' || filter === 'not_booked_activity') && activityId ? `&activityId=${activityId}` : ''}`
         + (filter === 'played' ? `&played=${playedIds.join(',')}${activityId && playedNotBooked ? `&activityId=${activityId}&notBooked=1` : ''}` : '');
-      const d = await apiFetch(`/api/whatsapp/open-window-broadcast/audience?${qs}&channel=${channel}${line ? `&line=${line}` : ''}${since ? `&lineSince=${encodeURIComponent(since)}` : ''}${exB.length ? `&excludeBroadcasts=${exB.join(',')}` : ''}`);
+      const d = await apiFetch(`/api/whatsapp/open-window-broadcast/audience?${qs}&channel=${channel}${line ? `&line=${line}` : ''}${since ? `&lineSince=${encodeURIComponent(since)}` : ''}${exB.length ? `&excludeBroadcasts=${exB.join(',')}` : ''}${skipLines.length ? `&skip=${skipLines.join(',')}` : ''}`);
       setAud(d);
       setRows(d.rows || []); setStatus(d.status || null); setHistory(d.history || []); setActivities(d.activities || []);
       setErr(null); setHistoryTick(t => t + 1);
     } catch (e: any) { setErr(e.message); }
     setLoading(false);
-  }, [apiFetch, filter, activityId, exB, channel, line, since, playedIds, playedNotBooked]);
+  }, [apiFetch, filter, activityId, exB, channel, line, since, playedIds, playedNotBooked, skipLines]);
 
   useEffect(() => { setLoading(true); load(); }, [load]);
   // أثناء بثٍّ جارٍ: حدّث العدّادات كلّ 5 ثوانٍ، وعند انتهائه فوراً
@@ -343,9 +336,9 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
     if (!ok) return;
     setSending(true);
     try {
-      const r = await apiFetch('/api/whatsapp/open-window-broadcast', { method: 'POST', body: JSON.stringify({ body, filter, channel, lineFilter: line || undefined, lineSince: since || undefined, activityId, ...(filter === 'played' ? { playedActivityIds: playedIds, playedNotBooked: playedNotBooked && !!activityId } : {}), templateId: currentTpl && !tplDirty ? currentTpl.id : null, excludeBroadcastIds: exB, excludeIds: Array.from(excluded), appendOptout: footer, imageUrl: img?.kind === 'image' ? img.url : null, videoUrl: img?.kind === 'video' ? img.url : null, ...(famCodes.length ? { voices: givenVoices, voiceCodes: famCodes } : {}) }) });
+      const r = await apiFetch('/api/whatsapp/open-window-broadcast', { method: 'POST', body: JSON.stringify({ body, filter, channel, lineFilter: line || undefined, lineSince: since || undefined, activityId, ...(filter === 'played' ? { playedActivityIds: playedIds, playedNotBooked: playedNotBooked && !!activityId } : {}), templateId: currentTpl && !tplDirty ? currentTpl.id : null, excludeBroadcastIds: exB, excludeIds: Array.from(excluded), appendOptout: footer, imageUrl: img?.kind === 'image' ? img.url : null, videoUrl: img?.kind === 'video' ? img.url : null, ...(famCodes.length ? { voices: givenVoices, voiceCodes: famCodes } : {}), ...(skipLines.length ? { skipLines } : {}) }) });
       swalToast(`بدأ البثّ إلى ${r.total}`, 'success');
-      setVoices({}); setVoicesFor('');
+      setVoices({}); setVoicesFor(''); setSkipLines([]);
       setBody(''); setTplId(null); setExcluded(new Set()); setExB([]); setImg(null); setTested(null); setPlayedIds([]);
       setStep(1); setRcptOpen(false); setRcptQ('');
       scrollFlowTop();
@@ -433,7 +426,8 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
     if (step === 1) {
       if (missingPlayed) return 'اختر فعاليّةً سابقة واحدة على الأقلّ';
       if (needsActivity && !activityId) return 'اختر الفعاليّة';
-      if (!loading && rows.length === 0) return 'لا أحد ضمن هذا الجمهور';
+      if (!loading && rows.length === 0) return Array.isArray(aud?.lineStates) && aud.lineStates.length && aud.lineStates.every((x: any) => !x.open)
+        ? 'البثّ مطفأ لكلّ أرقام العيلة — افتحه من شاشة الأرقام' : 'لا أحد ضمن هذا الجمهور';
       return aud?.byChannel ? `ميتا ${aud.byChannel.cloud} · رقم الأعمال ${aud.byChannel.web}` : '';
     }
     if (step === 2) {
@@ -628,6 +622,8 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
           </Panel>
         </div>
       )}
+
+      {aud?.lineStates && <FamilyAudience aud={aud} skip={skipLines} onSkip={ids => { setSkipLines(ids); setExcluded(new Set()); }} fmtAt={fmtAt} activityId={activityId} />}
 
       <Disclosure title="تضييق إضافي" icon={<SlidersHorizontal aria-hidden />} badge={advancedCount} open={advOpen} onToggle={() => setAdvOpen(v => !v)}>
         <div className="stack" style={{ gap: 'var(--space-4)' }}>
@@ -867,22 +863,7 @@ export default function BroadcastTab({ apiFetch }: { apiFetch: Fetcher }) {
                   );
                 })()
                 : <div className="muted" style={SMALL}>ميتا <bdi className="ltr">{aud.byChannel.cloud}</bdi> · رقم الأعمال <bdi className="ltr">{aud.byChannel.web}</bdi></div>)}
-              {aud?.unreachable && (() => {
-                const rs = Object.entries(aud.unreachable as Record<string, number>).filter(([, n]) => Number(n) > 0).sort((a, b) => Number(b[1]) - Number(a[1]));
-                const sum = rs.reduce((s, [, n]) => s + Number(n), 0);
-                return sum > 0 && (
-                  <details style={{ ...SMALL, marginTop: 4 }}>
-                    <summary className="muted" style={{ cursor: 'pointer' }}>لا يصلهم: <bdi className="ltr">{sum}</bdi> — لماذا؟</summary>
-                    <div style={{ display: 'grid', gap: 2, marginTop: 4 }}>
-                      {rs.map(([k, n]) => (
-                        <div key={k} className="muted" style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
-                          <span>{UNREACHABLE_AR[k] || k}</span><bdi className="ltr">{String(n)}</bdi>
-                        </div>
-                      ))}
-                    </div>
-                  </details>
-                );
-              })()}
+              <UnreachableList unreachable={aud?.unreachable} />
               {aud?.capped && <div style={{ ...SMALL, color: 'var(--warn)' }}>الجمهور أكبر من السقف — يُرسل لأوّل {aud.maxTargets}</div>}
               {aud?.estimate && <div style={{ ...SMALL, color: 'var(--ch-web)' }}>نحو {aud.estimate.minutesFirstDay} دقيقة اليوم{aud.estimate.days > 1 ? ` — تكتمل خلال ${aud.estimate.days} أيّام (${aud.estimate.perDay} يوميّاً)` : ''}</div>}
             </SummaryRow>

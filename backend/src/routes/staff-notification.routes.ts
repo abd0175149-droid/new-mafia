@@ -67,6 +67,8 @@ router.post('/send-custom', authenticate, adminOnly, async (req: Request, res: R
 
   const { title, body, target, targetIds, activityId, targetAudience, data } = req.body;
   // targetAudience: 'players' | 'staff' | 'both'
+  // staffIds: الموظّفون المختارون (كانوا يُخلطون مع اللاعبين في targetIds فيصل إشعار
+  //           «الموظّف ٢٦» للّاعب ٢٦ — يبقى targetIds للموظّفين فقط حين يغيب staffIds)
 
   if (!title || !body) return res.status(400).json({ error: 'العنوان والنص مطلوبان' });
 
@@ -74,12 +76,18 @@ router.post('/send-custom', authenticate, adminOnly, async (req: Request, res: R
   let sentCount = 0;
   // 📣 متابعة الإرسالة (واتساب ← رسائل الخدمات ← إشعارات التطبيق): مصدرها، ولمن، ومن أرسلها
   const by = String((req.user as any)?.displayName || (req.user as any)?.username || '');
+  const staffIds: number[] = Array.isArray(req.body.staffIds) ? req.body.staffIds
+    : (audience === 'staff' && Array.isArray(targetIds) ? targetIds : []);
+  const playerIds: number[] = Array.isArray(targetIds) && !(audience === 'staff' && !Array.isArray(req.body.staffIds)) ? targetIds : [];
+  // 🛑 الإرسال يجري بالخلفية والطلب يُردّ فوراً — كان ينتظر كلّ أجهزة الموظّفين فيعلّق الزرّ
+  //    فيُضغط ثانيةً، فيصل الإشعار نفسه مرّتين وثلاثاً (انظر push-send-guard)
+  const jobs: Array<() => Promise<unknown>> = [];
 
   try {
     // ── إرسال للاعبين ──
     if (audience === 'players' || audience === 'both') {
       if (target === 'all') {
-        await sendPushToAllPlayers(title, body, 'custom', data || {}, { source: 'admin', by });
+        jobs.push(() => sendPushToAllPlayers(title, body, 'custom', data || {}, { source: 'admin', by }));
         const [count] = await db.select({ c: sql<number>`COUNT(*)::int` }).from(players);
         sentCount += count?.c || 0;
       } else if (target === 'booked' && activityId) {
@@ -89,18 +97,18 @@ router.post('/send-custom', authenticate, adminOnly, async (req: Request, res: R
         if (ids.length > 0) {
           const an: any = await db.execute(sql`SELECT name FROM activities WHERE id = ${Number(activityId)}`).catch(() => null);
           const actName = String((an?.rows ?? an ?? [])[0]?.name || `#${activityId}`);
-          await sendPushToPlayers(ids, title, body, 'custom', data || {}, { source: 'admin', by, target: `حاجزو «${actName}»` });
+          jobs.push(() => sendPushToPlayers(ids, title, body, 'custom', data || {}, { source: 'admin', by, target: `حاجزو «${actName}»` }));
           sentCount += ids.length;
         }
-      } else if (target === 'specific' && Array.isArray(targetIds) && targetIds.length > 0) {
-        await sendPushToPlayers(targetIds, title, body, 'custom', data || {}, { source: 'admin', by, target: `قائمة مختارة (${targetIds.length})` });
-        sentCount += targetIds.length;
+      } else if (target === 'specific' && playerIds.length > 0) {
+        jobs.push(() => sendPushToPlayers(playerIds, title, body, 'custom', data || {}, { source: 'admin', by, target: `قائمة مختارة (${playerIds.length})` }));
+        sentCount += playerIds.length;
       } else if (target === 'city') {
         // 🏙️ لاعبو مدينة (مدينتُهم الأساسيّة أو لعبوا/حجزوا فيها)
         const cityId = parseInt(String(req.body.cityId));
         if (!Number.isFinite(cityId) || cityId <= 0) return res.status(400).json({ error: 'المدينة مطلوبة', code: 'CITY_REQUIRED' });
         const { sendPushToCityPlayers } = await import('../services/fcm.service.js');
-        await sendPushToCityPlayers(cityId, title, body, 'custom', data || {}, { source: 'admin', by });
+        jobs.push(() => sendPushToCityPlayers(cityId, title, body, 'custom', data || {}, { source: 'admin', by }));
         const cnt: any = await db.execute(sql`
           SELECT COUNT(DISTINCT p.id)::int AS n FROM players p
           WHERE p.deleted_at IS NULL AND (p.home_city_id = ${cityId}
@@ -111,24 +119,42 @@ router.post('/send-custom', authenticate, adminOnly, async (req: Request, res: R
 
     // ── إرسال للموظفين ──
     if (audience === 'staff' || audience === 'both') {
-      const { staff } = await import('../schemas/admin.schema.js');
-      const allStaff = await db.select({ id: staff.id }).from(staff);
-
+      let ids: number[] = [];
       if (target === 'all') {
-        for (const s of allStaff) {
-          await sendPushToStaff(s.id, title, body, 'new_activity', data || {});
-          sentCount++;
-        }
-      } else if (target === 'specific' && Array.isArray(targetIds)) {
-        for (const id of targetIds) {
-          await sendPushToStaff(id, title, body, 'new_activity', data || {});
-          sentCount++;
-        }
+        const { staff } = await import('../schemas/admin.schema.js');
+        ids = (await db.select({ id: staff.id }).from(staff)).map(s => s.id);
+      } else if (target === 'specific') {
+        ids = Array.from(new Set(staffIds.map(Number).filter(n => Number.isInteger(n) && n > 0)));
+      }
+      if (ids.length) {
+        jobs.push(async () => {
+          for (const id of ids) {
+            await sendPushToStaff(id, title, body, 'new_activity', data || {})
+              .catch((e: any) => console.warn(`⚠️ push to staff #${id}:`, e?.message));
+          }
+        });
+        sentCount += ids.length;
       }
     }
 
-    console.log(`📢 Custom notification sent by staff #${req.user!.id}: "${title}" → ${sentCount} recipients`);
-    res.json({ success: true, sentCount });
+    if (jobs.length === 0) return res.json({ success: true, sentCount: 0 });
+
+    // 🛑 نفسُ الإشعار لنفس الجمهور خلال عشر دقائق ⟵ يُرفض (force لزرّ «إشعار اختبار» وحده)
+    const { pushSendKey, claimPushSend, duplicateMessage } = await import('../services/push-send-guard.js');
+    if (req.body.force !== true) {
+      const claim = claimPushSend(pushSendKey({ ...req.body, targetAudience: audience, staffIds }));
+      if ('agoMs' in claim) return res.status(409).json({ success: false, code: 'DUPLICATE_PUSH', error: duplicateMessage(claim.agoMs, claim.leftMs) });
+    }
+
+    setImmediate(() => {
+      (async () => {
+        for (const job of jobs) {
+          try { await job(); } catch (e: any) { console.error('❌ send-custom job:', e?.message); }
+        }
+        console.log(`📢 Custom notification sent by staff #${req.user!.id}: "${title}" → ${sentCount} recipients`);
+      })();
+    });
+    res.json({ success: true, sentCount, queued: true });
   } catch (err: any) {
     console.error('❌ send-custom error:', err.message);
     res.status(500).json({ error: err.message });

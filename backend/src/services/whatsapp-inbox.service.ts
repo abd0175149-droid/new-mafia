@@ -989,7 +989,8 @@ export async function sendMessage(input: SendMessageInput) {
     pick = cloudConfigured() && cloudWindowOpen(conv, 10 * 60e3) ? { channel: 'cloud', lineId: cloudLine()?.id ?? null } : { channel: null, code: 'WINDOW_EXPIRED', reason: 'نافذة ميتا مغلقة مع هذا الرقم' };
   } else {
     // 🎩 ب١: البثّ وحده يطلب سالفو أوّلاً (meta.salvoBulk) — العروض والمتابعات على أرقام الأعمال كما كانت
-    pick = pickChannel(routingConv, lane, { otp, lineId: reqLine, salvo: lane === 'bulk' && input.meta?.salvoBulk === true });
+    pick = pickChannel(routingConv, lane, { otp, lineId: reqLine, salvo: lane === 'bulk' && input.meta?.salvoBulk === true,
+      skip: lane === 'bulk' && Array.isArray(input.meta?.skipLines) ? input.meta.skipLines.map(Number) : undefined });
   }
 
   // 👨‍👩‍👦 لا رقم يصل اللاعب: الإشعار ⟵ البارد المحدود ⟵ الموظّف (العيلة وحدها تعيد push)

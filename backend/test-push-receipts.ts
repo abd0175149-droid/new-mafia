@@ -40,7 +40,8 @@ const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
   ok(/buildFCMPayload\(fcmTokens, pushTitle, pushBody, type, pushData\)/.test(single), 'FCM يأخذ الحمولة الموسومة');
   ok(/sendWebPush\(wp\.sub, pushTitle, pushBody, type, pushData\)/.test(single), 'Web Push (آيفون) يأخذها');
   ok(/values\(\{\s*playerId, title, body, type, data,/.test(single), 'الصندوق يحفظ البيانات بلا توقيع');
-  ok(/recordSent\(db, insertedNotif\.id, playerId, type/.test(single) && single.indexOf('recordSent') > single.indexOf('isDelivered && insertedNotif?.id'), 'الإيصال يُكتب حين يقبله المزوّد');
+  // الإيصال يُكتب قبل الإرسال (ردّ «وصل» قد يسبق نهايته)، ويُسحب إن لم يقبله المزوّد لأيّ جهاز
+  ok(/recordSent\(db, insertedNotif\.id, playerId, type/.test(single) && single.indexOf('recordSent(db') < single.indexOf('sendWebPush(') && /dropUnsent\(db, \[insertedNotif\.id\]\)/.test(single), 'الإيصال يُكتب قبل الإرسال ويُسحب إن لم يُقبل');
   ok(/return \{ id: insertedNotif\?\.id \?\? null, delivered: isDelivered \}/.test(single), 'العقد مع بديل واتساب باقٍ');
   const idx = read('backend/src/index.ts');
   ok(/ensurePushReceipts\(db\)/.test(idx), 'الجدول يُنشأ عند الإقلاع');

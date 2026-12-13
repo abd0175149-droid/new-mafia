@@ -41,7 +41,7 @@ function ok(cond: boolean, name: string, extra = '') {
   ok(/target: 'كلّ اللاعبين'/.test(fcm) && /target: cityName \? `مدينة \$\{cityName\}`/.test(fcm), 'الكلّ والمدينة يسمّيان جمهورهما');
   const sn = fs.readFileSync('src/routes/staff-notification.routes.ts', 'utf8');
   ok((sn.match(/source: 'admin', by/g) || []).length === 4, 'صفحة الإشعارات: الكلّ والحاجزون والقائمة والمدينة — مصدرها المدير ومن أرسل', String((sn.match(/source: 'admin', by/g) || []).length));
-  ok(/target: `حاجزو «\$\{actName\}»`/.test(sn) && /target: `قائمة مختارة \(\$\{targetIds\.length\}\)`/.test(sn), 'الحاجزون باسم النشاط، والقائمة بعددها');
+  ok(/target: `حاجزو «\$\{actName\}»`/.test(sn) && /target: `قائمة مختارة \(\$\{playerIds\.length\}\)`/.test(sn), 'الحاجزون باسم النشاط، والقائمة بعددها');
   const route = fs.readFileSync('src/routes/wa-service.routes.ts', 'utf8');
   ok(/batches: await batchStats\(db, days\)/.test(route), 'الشاشة تستلم الإرسالات');
   const tab = fs.readFileSync('../frontend/src/app/admin/whatsapp/ServiceTab.tsx', 'utf8');

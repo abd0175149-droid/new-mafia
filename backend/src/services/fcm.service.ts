@@ -574,9 +574,13 @@ export async function sendPushToStaff(
   //    بعكس مسار اللاعب الذي يحرس فرع FCM فقط
   const messaging = getMessaging();
 
-  const tokens = await db.select({ token: staffFcmTokens.fcmToken })
+  // 📱 أحدث أجهزته فقط: هاتفٌ واحد تراكم عليه ٢٨٥ اشتراكاً (يُسجَّل جديدٌ مع كلّ تثبيت)،
+  //    والإرسال لها كلّها كان يعلّق طلب الإشعار دقائق. لا يُحذف شيء — يُختار الأحدث وقت الإرسال.
+  const allTokens = await db.select({ token: staffFcmTokens.fcmToken, createdAt: staffFcmTokens.createdAt })
     .from(staffFcmTokens)
     .where(and(eq(staffFcmTokens.staffId, staffId), eq(staffFcmTokens.isActive, true)));
+  const { latestDevices } = await import('./push-send-guard.js');
+  const tokens = latestDevices(allTokens);
 
   if (tokens.length === 0) {
     // 🔇 حسابٌ بلا جهازٍ مسجَّل — كان يخرج بصمتٍ تامّ فيظنّ المكان أنّ الإشعارات
@@ -617,7 +621,7 @@ export async function sendPushToStaff(
     }
   }
 
-  console.log(`🔔 Push to staff #${staffId}: ${ok}/${tokens.length} (fcm ${fcmTokens.length} · webpush ${webpushSubs.length})`);
+  console.log(`🔔 Push to staff #${staffId}: ${ok}/${tokens.length} (fcm ${fcmTokens.length} · webpush ${webpushSubs.length}${allTokens.length > tokens.length ? ` · من ${allTokens.length} مسجّلة` : ''})`);
 }
 
 // ── إرسال Push حسب الصلاحية ──────────────────────────

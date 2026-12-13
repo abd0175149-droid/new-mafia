@@ -34,6 +34,8 @@ export interface PickOpts {
   recentInbound?: boolean;
   /** 🎩 ب١: البثّ (وحده) يخرج من سالفو أوّلاً حين يتّسع مجلسه — المستدعي يطلبه صراحةً (لا العروض ولا المتابعات) */
   salvo?: boolean;
+  /** 🎙️ أرقامٌ استبعدها الإداريّ من هذا البثّ وحده (البثّ فقط) */
+  skip?: number[];
 }
 
 /** بلا خطّ: هل يوجد رقم أعمالٍ مهيّأ؟ مع خطّ: هذا الخطّ وحده */
@@ -323,7 +325,7 @@ function familyPick(conv: ConvRoutingRow, lane: Lane, opts: PickOpts): PickResul
   if (service && cloudOpen) return cloud();
 
   // ٣ب) 🎩 البثّ من سالفو أوّلاً حين يتّسع مجلسه (ب١) — لمن طلبه المستدعي وحده (البثّ لا العروض)
-  if (lane === 'bulk' && opts.salvo && salvoBulkOk(conv)) return cloud();
+  if (lane === 'bulk' && opts.salvo && !(cloudId != null && opts.skip?.includes(cloudId)) && salvoBulkOk(conv)) return cloud();
 
   // ٤) الدافئ: الأساسيّ أوّلاً ثمّ من راسله أحدث
   const lastIn = new Map<number, number>((conv.lines || []).map(x => [Number(x.lineId), ts(x.lastInboundAt || x.firstInboundAt)]));
@@ -331,13 +333,13 @@ function familyPick(conv: ConvRoutingRow, lane: Lane, opts: PickOpts): PickResul
     .sort((a, b) => (a.id === conv.primaryLineId ? -1 : b.id === conv.primaryLineId ? 1 : (lastIn.get(b.id) || 0) - (lastIn.get(a.id) || 0)));
   const states = new Map(warmLines.map(l => [l.id, lineState(l, lane, opts, conv)]));
   if (lane === 'bulk') {
-    const open = warmLines.filter(l => ['ok', 'down'].includes(states.get(l.id)!.st));
+    const open = warmLines.filter(l => !opts.skip?.includes(l.id) && ['ok', 'down'].includes(states.get(l.id)!.st));
     if (open.length) {
       const ld = (id: number) => loadOf(id) + (opts.bulkLoad?.get(id) || 0);
       const pick = open.reduce((a, b) => (ld(b.id) < ld(a.id) ? b : a));
       return web(pick);
     }
-    const why = warmLines.length ? states.get(warmLines[0].id)!.reason : null;
+    const why = warmLines.length ? (warmLines.every(l => opts.skip?.includes(l.id)) ? 'راسل أرقاماً استبعدتَها من هذا البثّ' : states.get(warmLines[0].id)!.reason) : null;
     return unavailable(why || 'لم يراسل أيّ رقمٍ من أرقام العيلة — البثّ لمن راسل الرقم فقط');
   }
   for (const l of warmLines) if (states.get(l.id)!.st === 'ok') return web(l);
@@ -379,7 +381,7 @@ function openLineIds(lane: Lane): number[] {
  * على الجلسة (الأوضاع القديمة) لا شرط ⇒ TRUE — والمستدعي يضيف شروطه الخاصّة (إيقاف التسويق، الحضور…).
  * العيلة: نافذة ميتا (لا للبثّ)، أو راسل خطّاً يخرج منه المسار، أو فترة الانتقال لرسائل الخدمة.
  */
-export function reachableSql(alias: string, lane: Lane, marginMin = 15, o: { salvo?: boolean } = {}): SQL {
+export function reachableSql(alias: string, lane: Lane, marginMin = 15, o: { salvo?: boolean; skip?: number[] } = {}): SQL {
   const a = sql.raw(alias);
   const m = transportSettings().mode;
   const cloudCond = sql`(COALESCE(${a}.cloud_last_inbound_at, ${a}.last_inbound_at) > NOW() - (${1440 - marginMin} * INTERVAL '1 minute'))`;
@@ -388,10 +390,10 @@ export function reachableSql(alias: string, lane: Lane, marginMin = 15, o: { sal
     if (lane !== 'bulk' && cloudConfigured() && !channelSuspendedReason('cloud')) parts.push(cloudCond);
     // 🎩 البثّ عبر سالفو (ب١): مجلسٌ فيه ساعتان، في ساعاته، ومفتاحه شغّال
     const cl = cloudLine();
-    if (lane === 'bulk' && o.salvo && cl && bulkOnFor(cl) && cloudConfigured() && !channelSuspendedReason('cloud') && inSalvoHours()) {
+    if (lane === 'bulk' && o.salvo && cl && !o.skip?.includes(cl.id) && bulkOnFor(cl) && cloudConfigured() && !channelSuspendedReason('cloud') && inSalvoHours()) {
       parts.push(sql`(${a}.cloud_last_inbound_at > NOW() - (${1440 - Math.round(SALVO_MARGIN_MS / 60e3)} * INTERVAL '1 minute'))`);
     }
-    const ids = openLineIds(lane);
+    const ids = openLineIds(lane).filter(i => !(lane === 'bulk' && o.skip?.includes(i)));
     if (ids.length) {
       parts.push(sql`EXISTS (SELECT 1 FROM wa_conv_lines wcl WHERE wcl.conversation_id = ${a}.id AND wcl.first_inbound_at IS NOT NULL
         AND wcl.line_id IN (${sql.join(ids.map(i => sql`${i}`), sql`, `)}))`);
@@ -407,10 +409,10 @@ export function reachableSql(alias: string, lane: Lane, marginMin = 15, o: { sal
 }
 
 /** 📢 ب١: الخطوط التي يخرج منها البثّ الآن — أرقام الأعمال المفتوحة للبثّ، وسالفو إن جاز (للفلتر «راسلَنا منذ» وأسباب من لا يصله) */
-export function bulkLineIds(o: { salvo?: boolean } = {}): { web: number[]; cloud: number | null } {
+export function bulkLineIds(o: { salvo?: boolean; skip?: number[] } = {}): { web: number[]; cloud: number | null } {
   const cl = cloudLine();
-  const cloudOk = !!o.salvo && !!cl && bulkOnFor(cl) && cloudConfigured() && !channelSuspendedReason('cloud') && inSalvoHours();
-  return { web: openLineIds('bulk'), cloud: cloudOk ? cl!.id : null };
+  const cloudOk = !!o.salvo && !!cl && !o.skip?.includes(cl.id) && bulkOnFor(cl) && cloudConfigured() && !channelSuspendedReason('cloud') && inSalvoHours();
+  return { web: openLineIds('bulk').filter(i => !o.skip?.includes(i)), cloud: cloudOk ? cl!.id : null };
 }
 
 /** هل يمكن الوصول إلى هذه المحادثة الآن عبر أيّ قناة؟ (للفحوص قبل الإرسال) */
