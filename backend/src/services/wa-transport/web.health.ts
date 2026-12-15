@@ -53,9 +53,30 @@ export interface WebHealth {
   persona?: { name: string; emoji: string; color: string };
 }
 
+/** حالاتٌ لا يُتدخَّل فيها: الجلسة تعمل أو تقلع أو تنتظر الربط */
+const LIVE_STATUSES = new Set(['ready', 'qr_ready', 'initializing', 'authenticating']);
+const REVIVE_EVERY_MS = 5 * 60e3;
+const TERMINAL_REASON = /logout|unpaired|banned|tos/i;
+
+/** 🩹 2026-12-15 — جلسةٌ أُطفئ محرّكها والرقم ما زال مربوطاً عند واتساب؟ (لوتشيا ١٧:٠٧–١٩:٤٢: إعادة التشغيل
+ *  أوقفتها وفشل تشغيلها بصمت، والحارس لا يعيد إلّا «جاهزةً لا تستجيب» — فبقيت مُطفأةً حتّى شُغّلت يدويّاً).
+ *  لا نمسّ فكّ الربط النهائيّ (نحن أوقفناها عمداً، والربط قرارٌ بشريّ)، ولا بوّابةً لا تخبر عن محرّكها. */
+export function needsRevive(x: {
+  status: string; engineLoaded: boolean | undefined; linkedAt: string | null;
+  disconnectReason: string | null; locked: string | null; msSinceRevive: number;
+}): boolean {
+  if (x.engineLoaded !== false) return false;
+  if (LIVE_STATUSES.has(String(x.status || '').toLowerCase())) return false;
+  if (!x.linkedAt) return false;
+  if (TERMINAL_REASON.test(x.disconnectReason || '')) return false;
+  if (x.locked && x.locked.startsWith(UNLINKED_PREFIX)) return false;
+  return x.msSinceRevive >= REVIVE_EVERY_MS;
+}
+
 interface LineRuntime {
   state: WebHealth;
   lastRestartAt: number;
+  lastReviveAt: number;
   lastSig: string;
   nextProbeAt: number;
   pollRetryAt: number;
@@ -72,7 +93,7 @@ const freshState = (): WebHealth => ({
 });
 function rt(l: WaLine): LineRuntime {
   let r = runtimes.get(l.id);
-  if (!r) { r = { state: freshState(), lastRestartAt: 0, lastSig: '', nextProbeAt: 0, pollRetryAt: 0, started: false }; runtimes.set(l.id, r); }
+  if (!r) { r = { state: freshState(), lastRestartAt: 0, lastReviveAt: 0, lastSig: '', nextProbeAt: 0, pollRetryAt: 0, started: false }; runtimes.set(l.id, r); }
   return r;
 }
 /** الخطّ المقصود (أو الأوّل) */
@@ -295,8 +316,10 @@ async function tick(l: WaLine, forceProbe = false): Promise<void> {
   if (!webConfigured(l.id)) return;
   const r = rt(l), state = r.state;
   const gw = clientFor(l);
+  let engineLoaded: boolean | undefined;
   try {
     const s = await gw.session();
+    engineLoaded = typeof s?.engineLoaded === 'boolean' ? s.engineLoaded : undefined;
     await applyStatus(l, String(s?.status || ''), {
       phone: String(s?.phone || '').replace(/\D/g, '') || null,
       pushName: s?.pushName ?? null,
@@ -329,8 +352,19 @@ async function tick(l: WaLine, forceProbe = false): Promise<void> {
   // جلسة «جاهزة» لا تستجيب مرّتين متتاليتين (الثانية بعد ٢–٤ دقائق) ⟵ إعادة تشغيل (مرّة كلّ ٣٠ دقيقة على الأكثر)
   if (state.probeFailStreak >= 2 && Date.now() - r.lastRestartAt > 30 * 60e3) {
     r.lastRestartAt = Date.now();
+    r.lastReviveAt = Date.now();   // لا يسابق الإحياءُ تشغيلَ إعادةٍ جارية (محاولاتها تمتدّ حتّى ~٥٠ ثانية)
     console.warn(`🔁 WA web[${l.code}] session wedged — restarting`);
-    void gw.restart().catch(() => {});
+    void gw.restart().catch(e => console.warn(`⚠️ WA web[${l.code}] restart: start failed after 3 tries —`, e?.message || e));
+  }
+
+  // 🩹 مُطفأةٌ وهي مربوطة (إعادة تشغيلٍ فشل نصفها الثاني، أو أيّ إيقافٍ لم يتبعه تشغيل) ⟵ نشغّلها، مرّةً كلّ ٥ دقائق
+  if (needsRevive({
+    status: state.status, engineLoaded, linkedAt: state.linkedAt, disconnectReason: state.disconnectReason,
+    locked: channelSuspendedReason('web', l.id), msSinceRevive: Date.now() - r.lastReviveAt,
+  })) {
+    r.lastReviveAt = Date.now();
+    console.warn(`🩹 WA web[${l.code}] session is stopped while still linked (${state.status}) — starting it`);
+    void gw.start().catch(e => console.warn(`⚠️ WA web[${l.code}] revive start failed —`, e?.message || e));
   }
   state.checkedAt = new Date().toISOString();
   await persist(l); emit(l); await notifyOnChange(l);

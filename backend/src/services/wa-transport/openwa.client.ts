@@ -74,10 +74,19 @@ export function makeClient(cfgOf: () => GatewayCfg) {
   const qr = async () => unwrap(await S('GET', '/qr'));
   const pairingCode = async (phoneNumber: string) =>
     unwrap(await S('POST', '/pairing-code', { phoneNumber: String(phoneNumber).replace(/\D/g, '') }, { timeout: 60000 }));
-  async function restart(): Promise<void> {
+  /** إيقافٌ ثمّ تشغيل. 🩹 2026-12-15: كان فشل التشغيل يُبتلع — نجح إيقاف لوتشيا ١٧:٠٧ وفشل تشغيلها بصمت،
+   *  فبقيت مُطفأةً ساعتين ونصفاً. الآن ٣ محاولات متباعدة، وفشلها الأخير يُرمى لمن استدعى. */
+  async function restart(o: { waitMs?: number } = {}): Promise<void> {
+    const w = o.waitMs ?? 5000;
+    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
     await stop().catch(() => {});
-    await new Promise(r => setTimeout(r, 5000));
-    await start().catch(() => {});
+    await sleep(w);
+    let last: unknown;
+    for (let i = 0; i < 3; i++) {
+      if (i) await sleep(w * 3 * i);   // ٥ث ثمّ ١٥ث ثمّ ٣٠ث
+      try { await start(); return; } catch (e) { last = e; }
+    }
+    throw last;
   }
 
   // ── الويبهوك ──────────────────────────────────────────

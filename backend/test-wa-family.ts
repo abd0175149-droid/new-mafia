@@ -286,6 +286,40 @@ const ago = (h: number) => new Date(Date.now() - h * H);
   ok(await inb.handleOpenWaEvent({ event: 'noop', sessionId: 's-lucia' } as any) === 'foreign-session', 'جلسة لوتشيا على ويبهوك الدون ⟵ غريبة');
   ok(await inb.handleOpenWaEvent({ event: 'noop' } as any, 'ghost') === 'unknown-line', 'خطٌّ مجهول');
 
+  console.log('— إحياء جلسةٍ أُطفئت وهي ما زالت مربوطة (لوتشيا 2026-12-15 ١٧:٠٧–١٩:٤٢)');
+  const dead = { status: 'disconnected', engineLoaded: false as boolean | undefined, linkedAt: '2026-12-11T09:56:28Z' as string | null,
+    disconnectReason: 'liveness probe failed (watchdog)', locked: null as string | null, msSinceRevive: Infinity };
+  ok(H2.needsRevive(dead) === true, 'المحرّك مُطفأ والرقم مربوط ⟵ تُشغَّل');
+  ok(H2.needsRevive({ ...dead, engineLoaded: true }) === false, 'البوّابة تعيد الاتّصال بنفسها ⟵ لا نتدخّل');
+  ok(H2.needsRevive({ ...dead, engineLoaded: undefined }) === false, 'بوّابةٌ لا تخبر عن محرّكها ⟵ لا نخمّن');
+  ok(H2.needsRevive({ ...dead, status: 'ready' }) === false, 'جاهزة');
+  ok(H2.needsRevive({ ...dead, status: 'qr_ready' }) === false, 'تنتظر رمز الربط');
+  ok(H2.needsRevive({ ...dead, status: 'initializing' }) === false, 'تقلع الآن');
+  ok(H2.needsRevive({ ...dead, linkedAt: null }) === false, 'لا يوم ربط (فُكّ ربطها أو لم تُربط قطّ)');
+  ok(H2.needsRevive({ ...dead, disconnectReason: 'LOGOUT' }) === false, 'فكّ ربطٍ نهائيّ ⟵ نحن أوقفناها عمداً');
+  ok(H2.needsRevive({ ...dead, locked: 'رقم الأعمال غير مربوط: UNPAIRED' }) === false, 'قفل «غير مربوط» ⟵ الربط قرارٌ بشريّ');
+  ok(H2.needsRevive({ ...dead, msSinceRevive: 60e3 }) === false, 'محاولةٌ قبل دقيقة ⟵ ننتظر');
+  ok(H2.needsRevive({ ...dead, msSinceRevive: 5 * 60e3 }) === true, 'بعد ٥ دقائق ⟵ نحاول من جديد');
+
+  console.log('— إعادة التشغيل تعيد محاولة التشغيل ولا تبتلع فشله');
+  const C = await import('./src/services/wa-transport/openwa.client.js');
+  const calls: string[] = []; let startFails = 2;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: any, init: any) => {
+    const p = String(url).replace(/^.*\/sessions\/[^/]+/, '');
+    calls.push(`${init?.method} ${p}`);
+    if (p === '/start' && startFails-- > 0) return new Response(JSON.stringify({ message: 'busy' }), { status: 409 });
+    return new Response('{}', { status: 200 });
+  }) as any;
+  const gwT = C.makeClient(() => ({ url: 'http://gw', key: 'k', sid: 's' }));
+  await gwT.restart({ waitMs: 0 });
+  ok(calls[0] === 'POST /stop' && calls.filter(c => c === 'POST /start').length === 3, 'التشغيل يُعاد حتّى ينجح (فشل مرّتين ثمّ نجح)', calls.join(','));
+  startFails = 9; calls.length = 0;
+  let threw = false;
+  try { await gwT.restart({ waitMs: 0 }); } catch { threw = true; }
+  ok(threw && calls.filter(c => c === 'POST /start').length === 3, 'فشل التشغيل في المحاولات الثلاث يُرمى ولا يُبتلع', calls.join(','));
+  globalThis.fetch = realFetch;
+
   console.log(`\n${fail ? '❌' : '✅'} wa-family: ${pass}/${pass + fail}`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
