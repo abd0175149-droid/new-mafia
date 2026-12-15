@@ -28,7 +28,8 @@ const ago = (h: number) => new Date(Date.now() - h * H);
 (async () => {
   const L = await import('./src/services/wa-transport/lines.js');
   const R = await import('./src/services/wa-transport/router.js');
-  const { __setTransportSettingsForTest } = await import('./src/services/wa-transport/settings.js');
+  const Settings = await import('./src/services/wa-transport/settings.js');
+  const { __setTransportSettingsForTest } = Settings;
   const K = await import('./src/services/wa-transport/locks.js');
   const S = await import('./src/services/wa-transport/stages.js');
   const { sqlText } = await (async () => {
@@ -190,6 +191,28 @@ const ago = (h: number) => new Date(Date.now() - h * H);
   ok(R.webLaneBlockedReason('timely', {}, LUCIA) === null, 'الخدمة: تذكيرٌ مسموح');
   __setTransportSettingsForTest({ mode: 'web_final', guard: { webBulk: true } });
   ok(R.webLaneBlockedReason('bulk', {}, LUCIA) === null, 'الأوضاع القديمة لا تعرف المراحل');
+  fam();
+
+  // 🔓 قيود المراحل مرفوعة عن رقمٍ بعينه (قرار المالك 2026-12-15): بثٌّ لمن راسله، بسقف يومه المضبوط
+  S.__setStageForTest(DON, { stage: 1, ageDays: 4, cleanDays: 4 }); S.__setStageForTest(LUCIA, { stage: 0 });
+  ok(/لا بثّ/.test(R.webLaneBlockedReason('bulk', {}, DON) || ''), 'قبل الرفع: الخدمة لا تبثّ');
+  fam({ guard: { webBulk: true, stageFree: { don: 100 } } });
+  ok(Settings.stageFreeCap('don') === 100 && Settings.stageFreeCap('lucia') === null, 'السقف لرمز الرقم وحده');
+  ok(R.webLaneBlockedReason('bulk', {}, DON) === null, 'بعد الرفع: البثّ من الدون يخرج');
+  ok(R.webLaneBlockedReason('timely', {}, DON) === null, 'بعد الرفع: الخدمة تخرج');
+  ok(/الحضانة/.test(R.webLaneBlockedReason('bulk', {}, LUCIA) || ''), 'لوتشيا لم تُرفع عنها القيود');
+  ok(R.pickChannel(base({ lines: warm([DON]) }), 'bulk').lineId === DON, 'من راسل الدون يأتيه البثّ منه');
+  ok(R.pickChannel(base({ lines: [] }), 'bulk').channel === null, 'الرفع لا يفتح البثّ لمن لم يراسله');
+  fam({ guard: { webBulk: false, stageFree: { don: 100 } } });
+  ok(R.pickChannel(base({ lines: warm([DON]) }), 'bulk').channel === null, 'مفتاح البثّ المطفأ يبقى حاكماً');
+  fam({ guard: { webBulk: true, stageFree: { don: 100 } } });
+  S.__setStageForTest(DON, { stage: 1, hold: true });
+  ok(/يدويّاً/.test(R.webLaneBlockedReason('bulk', {}, DON) || ''), 'الحجز اليدويّ يبقى حاجباً');
+  S.__setStageForTest(DON, { stage: 1, hold: false });
+  ok(Settings.normalizeSettings({ guard: { stageFree: { don: 100, lucia: 0, 'X!': 5 } } }).guard.stageFree?.don === 100
+    && !('lucia' in (Settings.normalizeSettings({ guard: { stageFree: { lucia: 0 } } }).guard.stageFree || {})), 'الصفر يعيد الرقم إلى مراحله، والرمز الغريب يُرمى');
+  __setTransportSettingsForTest({ mode: 'web_final', guard: { webBulk: true, stageFree: { don: 100 } } as any });
+  ok(Settings.stageFreeCap('don') === null, 'الرفع للعيلة وحدها');
   fam();
 
   // البثّ المتوازن

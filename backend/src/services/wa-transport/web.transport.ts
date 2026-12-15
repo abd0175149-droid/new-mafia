@@ -19,7 +19,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { getDB } from '../../config/db.js';
 import { waMessages, waConversations } from '../../schemas/admin.schema.js';
 import { buildCloudBody, WA_CAPTION_MAX } from './cloud.transport.js';
-import { transportSettings } from './settings.js';
+import { transportSettings, stageFreeCap } from './settings.js';
 import { channelSuspendedReason } from './locks.js';
 import { isLineReady, webConfigured, webLaneBlockedReason, replyOnlyUntil, wroteRecently } from './router.js';
 import { renderInteractive, renderPoll, saveMenu } from './menu-emulation.js';
@@ -295,6 +295,9 @@ export function bindStageBulkCap(fn: (lineId: number) => number): void { stageBu
 /** سقف الجماعيّ اليوميّ للخطّ: المضبوط، ومعه تدرّج عمر الجلسة ما لم يُعفَ الدافئ منه، وسقف مرحلته */
 function bulkDayCap(l: WaLine, ageOffset = 0): number {
   const s = transportSettings();
+  // 🔓 قيود المراحل مرفوعة عنه: سقفه المضبوط وحده (بلا تدرّج العمر ولا سقف المرحلة) — قرار المالك 2026-12-15
+  const free = stageFreeCap(l.code);
+  if (free != null) return Math.min(s.bulk.dailyCap, free);
   const stage = transportSettings().mode === 'family' ? stageBulkCap(l.id) : Infinity;
   if (!s.warmup.enabled || s.warmup.warmExempt) return Math.min(s.bulk.dailyCap, stage);
   if (!ageOffset) return Math.min(s.bulk.dailyCap, warmupCap(l, s.warmup.schedule), stage);

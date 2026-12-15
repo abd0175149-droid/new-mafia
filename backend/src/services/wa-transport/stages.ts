@@ -13,7 +13,7 @@
 
 import { sql } from 'drizzle-orm';
 import { getDB } from '../../config/db.js';
-import { transportSettings, saveTransportSettings } from './settings.js';
+import { transportSettings, saveTransportSettings, stageFreeCap } from './settings.js';
 import { webLinesOrLegacy, loadLines, lineById, LEGACY_LINE_ID, type WaLine } from './lines.js';
 import { bindStageGuard, bindColdPicker, isLineReady, transitionActive } from './router.js';
 import { channelSuspendedReason } from './locks.js';
@@ -39,6 +39,8 @@ export interface LineStageInfo {
   bulkCap: number; failoverCap: number; coldCap: number;
   coldSentToday: number; failoverSentToday: number;
   nurse: boolean; hold: boolean;
+  /** 🔓 قيود المراحل مرفوعة عنه (قرار المالك 2026-12-15): سقف بثّه اليوميّ، وإلّا null */
+  free: number | null;
 }
 
 const info = new Map<number, LineStageInfo>();
@@ -88,7 +90,7 @@ export function __setStageForTest(lineId: number, partial: Partial<LineStageInfo
   info.set(lineId, {
     lineId, code: '', stage: st, ageDays: 0, inbound: 0, cleanDays: 0, next: null,
     bulkCap: stageBulkCapFor(st, partial.ageDays ?? 0), failoverCap: FAILOVER_CAP[st], coldCap: 0,
-    coldSentToday: 0, failoverSentToday: 0, nurse: false, hold: false, ...partial,
+    coldSentToday: 0, failoverSentToday: 0, nurse: false, hold: false, free: null, ...partial,
   });
 }
 
@@ -102,6 +104,9 @@ export function stageBlockReason(lane: Lane, lineId: number, opts: { recentInbou
   if (!x) return null;   // لم تُحسب بعد (الإقلاع) — لا نمنع على جهل
   const name = lineById(lineId)?.persona.name || 'الرقم';
   if (x.hold) return `${name} محجوزٌ يدويّاً عن غير الردود`;
+  // 🔓 قيود المراحل مرفوعة عنه (قرار المالك 2026-12-15): لا حضانة ولا «لا بثّ قبل الدفء» ولا «أيّام بلا حادثة».
+  //    يبقى: البثّ لمن راسله وحده، والفاصل والساعات وسقف اليوم، والقفل والحجز اليدويّ وأيّام الردود بعد ربطٍ جديد
+  if (stageFreeCap(lineById(lineId)?.code)) return null;
   // 💬 من راسل هذا الرقم خلال ٢٤ ساعة: فاتورته وتثبيت حجزه امتدادٌ للحديث لا مبادرة — يخرجان من الحضانة أيضاً
   //    (قرار المالك 2026-12-14: «شو الحساب» لعامر ذهبت إشعاراً لأنّ الرقمين في الحضانة). البثّ يبقى ممنوعاً.
   if (x.stage === 0 && opts.recentInbound && lane !== 'bulk') return null;
@@ -176,11 +181,12 @@ export async function refreshStages(): Promise<void> {
     const hold = !!(l.holdUntil && l.holdUntil.getTime() > Date.now());
     const inbound = Number(x.inbound || 0);
     const stage: Stage = nurse ? 0 : stageFor(ageDays, inbound, cleanDays);
+    const free = stageFreeCap(l.code);
     const prev = info.get(l.id);
     info.set(l.id, {
       lineId: l.id, code: l.code, stage, ageDays, inbound, cleanDays, next: nextNeed(stage, ageDays, inbound, cleanDays),
-      bulkCap: stageBulkCapFor(stage, ageDays), failoverCap: FAILOVER_CAP[stage], coldCap: coldCapFor(stage, ageDays, cleanDays),
-      coldSentToday: Number(x.cold_today || 0), failoverSentToday: Number(x.warm_today || 0), nurse, hold,
+      bulkCap: free ?? stageBulkCapFor(stage, ageDays), failoverCap: FAILOVER_CAP[stage], coldCap: coldCapFor(stage, ageDays, cleanDays),
+      coldSentToday: Number(x.cold_today || 0), failoverSentToday: Number(x.warm_today || 0), nurse, hold, free,
     });
     // 📣 صعود مرحلةٍ أو نزولها ⟵ تنبيه الإدارة (لا عند الإقلاع)
     if (prev && prev.stage !== stage) {

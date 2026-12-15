@@ -228,6 +228,7 @@ function LineCard({ l, all, apiFetch, reload }: { l: any; all: any[]; apiFetch: 
         {!l.enabled && <Badge tone="warn">معطّل</Badge>}
         {l.locked && <Badge tone="danger" title={l.locked}>مقفل</Badge>}
         {st && <Badge tone={st.stage >= 2 ? 'ok' : 'info'}>{st.name}</Badge>}
+        {st?.free && <Badge tone="ok">بلا قيود المراحل</Badge>}
         {nurse && <Badge tone="info">حضانة حتّى {nurse}</Badge>}
         {hold && <Badge tone="warn">ردود فقط حتّى {hold}</Badge>}
       </div>
@@ -262,6 +263,22 @@ function LineCard({ l, all, apiFetch, reload }: { l: any; all: any[]; apiFetch: 
             catch (e: any) { swalToast(e.message, 'error'); } finally { setBusy(false); }
           }} />
           <span style={SMALL}>{l.bulk.set ? (l.bulk.on ? 'مفتوح لهذا الرقم' : 'مطفأ لهذا الرقم') : `يتبع المفتاح العامّ (${l.bulk.on ? 'مفتوح' : 'مطفأ'})`}</span>
+        </div>
+      )}
+
+      {/* 🔓 رفع قيود المراحل عن هذا الرقم (قرار المالك 2026-12-15): يبثّ لمن راسله بسقف يومٍ ثابت، بلا انتظار العمر ولا الأيّام بلا حادثة */}
+      {web && st && !l.retired && (
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+          <Toggle on={!!st.free} label={`بلا قيود المراحل («${l.persona.name}»)`} onChange={async v => {
+            const q = v
+              ? `رفع قيود المراحل عن «${l.persona.name}»؟ يبثّ لمن راسله وحده، حتّى ١٠٠ محادثة في اليوم، بلا انتظار العمر ولا الأيّام بلا حادثة. الفاصل والساعات والقفل كما هي.`
+              : `إعادة «${l.persona.name}» إلى مراحله؟ يتوقّف بثّه حتّى يبلغ «الدفء».`;
+            if (!(await swalConfirm(q))) return;
+            setBusy(true);
+            try { await apiFetch('/api/whatsapp/channels', { method: 'PUT', body: JSON.stringify({ guard: { stageFree: { [l.code]: v ? 100 : 0 } } }) }); swalToast(v ? 'رُفعت قيود المراحل' : 'عاد إلى مراحله', 'success'); reload(); }
+            catch (e: any) { swalToast(e.message, 'error'); } finally { setBusy(false); }
+          }} />
+          <span style={SMALL}>{st.free ? `يبثّ لمن راسله حتّى ${st.free} في اليوم` : 'على مراحله'}</span>
         </div>
       )}
 

@@ -10,7 +10,7 @@ import { sql } from 'drizzle-orm';
 import { authenticate, adminOnly } from '../middleware/auth.js';
 import { getDB } from '../config/db.js';
 import { allLines, lineById, loadLines, lineConfigured, PERSONA_DON, type Persona, type WaLine } from '../services/wa-transport/lines.js';
-import { transportSettings } from '../services/wa-transport/settings.js';
+import { transportSettings, stageFreeCap } from '../services/wa-transport/settings.js';
 import { bulkOnFor } from '../services/wa-transport/router.js';
 import { channelSuspendedReason, suspendSending, resumeSending } from '../services/wa-transport/locks.js';
 
@@ -54,9 +54,12 @@ async function lineCounts(db: any): Promise<Map<number, any>> {
 async function lineView(l: WaLine, counts: Map<number, any>): Promise<any> {
   const { getWebHealth } = await import('../services/wa-transport/web.health.js');
   const { outboxStats } = await import('../services/wa-transport/web.transport.js');
-  const { lineStage, STAGE_NAMES } = await import('../services/wa-transport/stages.js');
+  const { lineStage, STAGE_NAMES, stageBulkCapFor } = await import('../services/wa-transport/stages.js');
   const web = l.kind === 'web';
-  const st = web ? lineStage(l.id) : null;
+  const st0 = web ? lineStage(l.id) : null;
+  // 🔓 رفع قيود المراحل يظهر فوراً (الحساب الدوريّ كلّ ١٠ دقائق) — من الإعداد نفسه الذي يحكم به الحارس
+  const free = web ? stageFreeCap(l.code) : null;
+  const st = st0 ? { ...st0, free, bulkCap: free ?? stageBulkCapFor(st0.stage, st0.ageDays) } : null;
   const keyEnvOk = web ? !!(l.apiKeyEnv && process.env[l.apiKeyEnv]) || (l.apiKeyEnv === 'OPENWA_API_KEY' && !!process.env.OPENWA_API_KEY) : !!process.env.WA_TOKEN;
   const secretEnvOk = web ? !!(l.webhookSecretEnv && process.env[l.webhookSecretEnv]) : !!process.env.WA_APP_SECRET;
   return {

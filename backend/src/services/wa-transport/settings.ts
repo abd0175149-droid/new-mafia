@@ -83,6 +83,10 @@ export function normalizeSettings(raw: any): TransportSettings {
       replyOnlyDays: num(r.guard?.replyOnlyDays, d.guard.replyOnlyDays, 0, 30),
       bulkLines: Object.fromEntries(Object.entries(r.guard?.bulkLines && typeof r.guard.bulkLines === 'object' ? r.guard.bulkLines : {})
         .filter(([k, v]) => /^[a-z0-9_-]{1,24}$/.test(k) && typeof v === 'boolean')) as Record<string, boolean>,
+      // 🔓 رقمٌ بلا قيود المراحل ⟵ سقف بثّه اليوميّ (٠ أو غير رقم = يعود إلى مراحله)
+      stageFree: Object.fromEntries(Object.entries(r.guard?.stageFree && typeof r.guard.stageFree === 'object' ? r.guard.stageFree : {})
+        .filter(([k, v]) => /^[a-z0-9_-]{1,24}$/.test(k) && Number(v) >= 1)
+        .map(([k, v]) => [k, num(v, 100, 1, 5000)])) as Record<string, number>,
     },
     family: {
       transition: ['auto', 'on', 'off'].includes(r.family?.transition) ? r.family.transition : d.family.transition,
@@ -105,6 +109,13 @@ export function normalizeSettings(raw: any): TransportSettings {
       },
     },
   };
+}
+
+/** 🔓 رقمٌ رُفعت عنه قيود المراحل (العيلة وحدها): سقف بثّه اليوميّ، أو null = على مراحله */
+export function stageFreeCap(code?: string | null): number | null {
+  if (!code || cached.mode !== 'family') return null;
+  const v = cached.guard.stageFree?.[code];
+  return typeof v === 'number' && v >= 1 ? v : null;
 }
 
 /** القيمة الحاليّة (متزامنة، من الذاكرة) */
@@ -136,7 +147,8 @@ export async function saveTransportSettings(patch: Partial<TransportSettings>): 
     longPause: { ...cached.longPause, ...(patch.longPause || {}) },
     cloudRedirect: { ...cached.cloudRedirect, ...(patch.cloudRedirect || {}) },
     outreach: { ...cached.outreach, ...(patch.outreach || {}) },
-    guard: { ...cached.guard, ...(patch.guard || {}), bulkLines: { ...(cached.guard.bulkLines || {}), ...((patch.guard as any)?.bulkLines || {}) } },
+    guard: { ...cached.guard, ...(patch.guard || {}), bulkLines: { ...(cached.guard.bulkLines || {}), ...((patch.guard as any)?.bulkLines || {}) },
+      stageFree: { ...(cached.guard.stageFree || {}), ...((patch.guard as any)?.stageFree || {}) } },
     family: {
       ...cached.family, ...(patch.family || {}),
       cold: { ...cached.family.cold, ...((patch.family as any)?.cold || {}) },
