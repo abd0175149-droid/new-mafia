@@ -36,6 +36,7 @@ import { pollMenusOn } from './wa-transport/web.transport.js';
 import { transportSettings } from './wa-transport/settings.js';
 import { rankVocative, enforceAddress, addressName, hasLatin, toWaMarkdown } from './wa-transport/address.js';
 import { claimsHandoff } from './wa-handoff-guard.js';
+import { claimsConfirmCard, cardSentInTurn, bookingArgsFromTrace, stripInternalCodes, dropPressHints, SEAT_OK_TTL_MS } from './wa-confirm-guard.js';
 import { withGeminiResilience } from './gemini-resilience.js';
 import { aiAliasFor, aliasContents, aliasDeep, geminiBlockReason } from './wa-ai-alias.js';
 import { emitStateSanitized } from '../sockets/broadcast.util.js';
@@ -861,7 +862,7 @@ function buildToolDeclarations(toolsConfig: any, opts?: { adminOnlyTools?: strin
   if (t.reservation) {
     decls.push({
       name: 'ask_confirmation',
-      description: 'إرسال أزرار تأكيد الحجز للعميل بعد اختياره فعالية وعدد أشخاص. لا تنشئ الحجز مباشرة أبداً — استدعِ هذه أولاً وانتظر ضغط العميل زر التأكيد.',
+      description: 'إرسال أزرار تأكيد الحجز للعميل بعد اختياره فعالية وعدد أشخاص. لا تنشئ الحجز مباشرة أبداً — استدعِ هذه أولاً وانتظر ضغط العميل زر التأكيد. ⛔ زرّ التأكيد لا يظهر للعميل إلّا بهذه الأداة: لا تكتب أبداً «اضغط زرّ التأكيد» أو أيّ رمز مثل res_confirm دون استدعائها في الدور نفسه.',
       parameters: {
         type: 'OBJECT',
         properties: {
@@ -1550,6 +1551,33 @@ async function guardHandoffPromise(conv: any, text: string, toolTrace: Array<{ n
   console.log(`🛡️ WA handoff-guard: conv ${conv.id} — وعدٌ بلا تحويل، حُوِّل آليّاً`);
 }
 
+/**
+ * 🎟️ وعدٌ بزرّ تأكيد لم يخرج ⟵ الخادم يرسل البطاقة بنفسه بما فحصه البوت (الدور نفسه، وإلّا آخر فحص
+ * مقاعد كافٍ خلال ربع ساعة). لا يعمل والبطاقة خرجت في الدور، ولا وبطاقةٌ حيّة من دورٍ سابق.
+ * 'sent' ⟵ خرجت بطاقة · 'no-args' ⟵ وعدٌ بلا فعاليّة معروفة (يُسجَّل للتشخيص) · null ⟵ لا شيء.
+ * (2026-12-22 — محادثةٌ حقيقيّة: «اضغطي زر التأكيد» ثلاث مرّات بلا بطاقة.)
+ */
+async function guardConfirmCard(conv: any, text: string, toolTrace: Array<{ name: string; args: any; result: any }>, settings: any): Promise<'sent' | 'no-args' | null> {
+  if (cardSentInTurn(toolTrace) || !claimsConfirmCard(text)) return null;
+  if (toolTrace.some(t => t.name === 'create_reservation' && t.result?.success)) return null;
+  if (await pendingResConfirm(conv.id)) return null;
+  let b = bookingArgsFromTrace(toolTrace);
+  if (!b) {
+    try {
+      const { getAux } = await import('../config/redis.js');
+      const s: any = await getAux(`seatok:${conv.id}`);
+      if (s && Number(s.activityId) > 0 && Date.now() - Number(s.at || 0) < SEAT_OK_TTL_MS) b = { activityId: Number(s.activityId), people: Math.max(1, Number(s.people) || 1) };
+    } catch { /* بلا ذاكرة ⟵ بلا بطاقة */ }
+  }
+  if (!b) { console.warn(`🛡️ WA confirm-guard: conv ${conv.id} — وعدٌ بزرّ تأكيد بلا فعاليّة معروفة`); return 'no-args'; }
+  const ctx: ToolCtx = { conv, dryRun: false, interactives: [], settings };
+  const r = await execTool('ask_confirmation', { activity_id: b.activityId, people_count: b.people }, ctx);
+  toolTrace.push({ name: '🛡️ confirm-guard', args: { activity_id: b.activityId, people_count: b.people }, result: r });
+  const sent = r?.sent === true || r?.capacityChoice === true;
+  console.log(`🛡️ WA confirm-guard: conv ${conv.id} — وعدٌ بزرّ تأكيد بلا بطاقة ⟵ ${sent ? 'أُرسلت البطاقة' : 'لم تُرسل'} (فعاليّة ${b.activityId}، ${b.people})`);
+  return sent ? 'sent' : null;
+}
+
 const IDENTITY_TOOLS = new Set([
   'request_password_reset', 'request_account_link', 'confirm_account_link', 'start_registration',
   'create_reservation', 'set_group_members', 'request_cancellation', 'request_change_people', 'get_player_stats',
@@ -1691,10 +1719,12 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
       if (!act) return { error: 'الفعالية غير موجودة — أعد عرض الفعاليات' };
       const av = await seatAvailability(db, activityId);
       if (av.remaining >= people) {
+        // 🎟️ يتذكّره حارس بطاقة التأكيد ربع ساعة — إن وعد النموذج بالزرّ في دورٍ لاحق بلا ask_confirmation
+        if (!dryRun) { try { const { setAux } = await import('../config/redis.js'); await setAux(`seatok:${conv.id}`, { activityId, people, at: Date.now() }); } catch { /* غير حرج */ } }
         return {
           enough: true,
           activity: act.name,
-          note: 'المقاعد كافية لعددهم ✅ — أخبره أن في متسعاً لهم بدون ذكر أي أرقام إطلاقاً، وادعُه لإتمام الحجز.',
+          note: 'المقاعد كافية لعددهم ✅ — بدون ذكر أي أرقام إطلاقاً. إن كان العميل اختار الفعاليّة والعدد ويريد الحجز ⟵ استدعِ ask_confirmation الآن في الدور نفسه (هي وحدها التي ترسل زرّ التأكيد). ⛔ لا تكتب «اضغط زرّ التأكيد» من دونها أبداً — لا زرّ يظهر للعميل إلّا بها.',
         };
       }
       if (av.remaining > 0) {
@@ -3984,6 +4014,9 @@ ${rows.length} حجزاً: ${dueBreakdown(rows)} = *${total2} د.أ*
       const wasHeld = transientHoldAt.has(convId);
       transientHoldAt.delete(convId);
       try { await guardHandoffPromise(conv, text || '', toolTrace, String(lastMsg.body || '')); } catch (e: any) { console.warn('⚠️ handoff-guard:', e?.message); }
+      // 🎟️ وعدٌ بزرّ تأكيد بلا بطاقة ⟵ البطاقة تخرج من الخادم (قبل نصّ الردّ)
+      let confirmGuard: 'sent' | 'no-args' | null = null;
+      try { confirmGuard = await guardConfirmCard(conv, text || '', toolTrace, settings); } catch (e: any) { console.warn('⚠️ confirm-guard:', e?.message); }
       // 📈 قياس الجودة: زمن الردّ من وصول رسالة العميل، الأدوات، وأعلام (سؤال بلا جواب / تحويل / تسريب / صوت)
       {
         const names = toolTrace.map(t => t.name);
@@ -3992,6 +4025,7 @@ ${rows.length} حجزاً: ${dueBreakdown(rows)} = *${total2} د.أ*
         if (/ما عندي معلومة|ما عندي معلومه|مش متأكد|ما بعرف بالضبط|لا أملك معلومة/.test(text || '')) { flags.unknown = true; flags.question = q; }
         const ho = toolTrace.find(t => t.name === 'handoff_to_human'); if (ho) { flags.handoff = String(ho.args?.reason || '').slice(0, 160); flags.question = q; if (ho.args?.auto) flags.handoffGuard = true; }
         if (names.includes('🛡️ leak-guard')) flags.leak = true;
+        if (confirmGuard) flags.confirmGuard = confirmGuard;
         // 🔁 صمود جوجل: محاولاتٌ إضافيّة / نموذجٌ احتياطيّ / إعادةٌ بعد «ثواني وبرجعلك»
         if (resilience.retries) flags.retries = resilience.retries;
         if (resilience.fallbackModel) flags.fallback = resilience.fallbackModel;
@@ -4014,7 +4048,9 @@ ${rows.length} حجزاً: ${dueBreakdown(rows)} = *${total2} د.أ*
         } catch { /* غير حرج */ }
         recordBotUsage(convId, 'live', settings.model || '', usage, { replyMs: Math.max(0, Date.now() - new Date(lastMsg.createdAt).getTime()), tools: names.filter(n => !n.startsWith('🛡️')), flags }).catch(() => {});
       }
-      let finalOut = enforceLinks(enforceAddress(toWaMarkdown((text || '').trim()), addressTitle));
+      let finalOut = stripInternalCodes(enforceLinks(enforceAddress(toWaMarkdown((text || '').trim()), addressTitle)));
+      // أقواس «اضغط على زرّ التأكيد…»: مع البطاقة لها شرحها، ومن دونها تعليمةٌ لزرٍّ غير موجود
+      if (confirmGuard) finalOut = dropPressHints(finalOut);
       // 🎟️ إعلانُ عروض الحجز: مرّةً واحدة لكلّ محادثة لكلّ عرض، **تُلحقه الشيفرة حرفيّاً** من لوحة
       //    العروض — لا يُترك للنموذج أن يتذكّر أو يعيد صياغة الشروط. لا يُلحق بردٍّ يحمل تأكيداً أو
       //    إجراءً (أزرار حجز، إلغاء، تحويل)، ولا في محادثات الأدمن، ولا في المتابعات الآليّة.

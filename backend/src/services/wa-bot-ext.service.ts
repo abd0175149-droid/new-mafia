@@ -1485,6 +1485,13 @@ function lowScoreAlert(h: any, conv: any, rowId: number, score: number): void {
   void alertAdminsWA(`survey-low:${rowId}`, `تقييم منخفض (${score}/5) من ${conv.displayName || conv.phone} — يستحقّ متابعة.`, { exceptConvId: conv.id });
 }
 
+/** نصّ السؤال الأوّل: يسمّي الأمسية دائماً — بالمتغيّر إن وُجد في النصّ، وإلّا سطرٌ قبله */
+export function surveyFirstText(text: string, activity?: string | null): string {
+  const name = String(activity || '').trim();
+  if (text.includes('{الفعاليّة}')) return text.replace('{الفعاليّة}', name || 'الأمسية');
+  return name ? `📝 عن أمسية «${name}»:\n${text}` : text;
+}
+
 async function surveyTick() {
   const db = getDB(); if (!db || !(env.WA_TOKEN || webConfigured())) return;
   const { getBotSettings } = await import('./whatsapp-bot.service.js');
@@ -1516,6 +1523,9 @@ async function surveyTick() {
        AND f.created_at > NOW() - (${cfg.validHours} || ' hours')::interval
        -- 🧪 موقع اختبار: لا استبيان على أمسيةٍ هناك (f.location_id يُلتقط عند إغلاق الغرفة)
        AND (f.location_id IS NULL OR f.location_id NOT IN (SELECT id FROM locations WHERE is_test_location IS TRUE))
+       -- 🗓️ غرفةٌ تُركت مفتوحة أيّاماً تُنشئ صفوفها يوم إغلاقها: لا استبيان بعد يومين من موعد الفعاليّة
+       --    (2026-12-22: أمسية ١٥ كانون الأوّل أُغلقت يوم ٢٠ فسُئلت عنها لاعبةٌ يوم ٢١، وظنّتها أمسية الأحد التي لم تحضرها)
+       AND (a.date IS NULL OR a.date > NOW() - INTERVAL '48 hours')
        AND c.id IS NOT NULL AND c.bot_enabled = true AND ${reachableSql('c', 'bulk', 30)}
        ${transportSettings().mode === 'cloud_only' ? sql`` : sql`AND c.web_last_inbound_at IS NOT NULL`}
      ORDER BY f.created_at DESC LIMIT 40`);
@@ -1533,7 +1543,7 @@ async function surveyTick() {
       // موضعُ اللاعب من الأسئلة — النمطُ نفسه المستعمَل في زرّ «أضيف ملاحظة»
       await setAux(`wa-survey-at:${Number(x.conv_id)}`, { rowId: Number(x.id), idx: 0, total: questions.length });
       const first = { ...questions[0] };
-      first.text = String(first.text).replace('{الفعاليّة}', x.activity || 'الأمسية');
+      first.text = surveyFirstText(String(first.text), x.activity);
       if (questions.length === 1 && !/[؟?]/.test(first.text)) first.text += ' 🎭';
       await sendSurveyQuestion(Number(x.conv_id), Number(x.id), first, 0, questions.length);
     } catch { /* نافذة أُغلقت */ }
