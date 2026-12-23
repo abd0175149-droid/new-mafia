@@ -36,7 +36,7 @@ import { pollMenusOn } from './wa-transport/web.transport.js';
 import { transportSettings } from './wa-transport/settings.js';
 import { rankVocative, enforceAddress, addressName, hasLatin, toWaMarkdown } from './wa-transport/address.js';
 import { claimsHandoff } from './wa-handoff-guard.js';
-import { claimsConfirmCard, cardSentInTurn, bookingArgsFromTrace, stripInternalCodes, dropPressHints, SEAT_OK_TTL_MS } from './wa-confirm-guard.js';
+import { claimsConfirmCard, cardSentInTurn, bookingArgsFromTrace, stripInternalCodes, dropPressHints, SEAT_OK_TTL_MS, autoBookingNote } from './wa-confirm-guard.js';
 import { withGeminiResilience } from './gemini-resilience.js';
 import { aiAliasFor, aliasContents, aliasDeep, geminiBlockReason } from './wa-ai-alias.js';
 import { emitStateSanitized } from '../sockets/broadcast.util.js';
@@ -3538,9 +3538,29 @@ export async function runAgent(opts: {
   const usageAcc = { calls: 0, promptTokens: 0, candidatesTokens: 0, thoughtsTokens: 0, totalTokens: 0, cachedTokens: 0 };
   const resilience = { retries: 0, fallbackModel: null as string | null };
 
+  // 🎟️ ضغطة «تأكيد الحجز» (أو كلمة موافقةٍ على بطاقةٍ حيّة) ⟵ الخادم ينشئ الحجز بنفسه قبل النموذج،
+  //    والنموذج يكتب الردّ من النتيجة فقط. كان الحجز معلّقاً على أن يستدعي النموذج create_reservation،
+  //    ومنذ تبديل النموذج (2026-12-16) صار يكتب «تمّ تثبيت حجزك» بلا حجز — ٥ ضغطات من ٥ بين 12-19 و12-23.
+  let callDecls = toolDecls;
+  if (!dryRun && toolNames.includes('create_reservation') && endsWithUserTurn(contents)) {
+    try {
+      const db = getDB();
+      const intent = db ? await confirmedReservationIntent(db, conv.id) : null;
+      if (intent) {
+        const args = { activity_id: intent.activityId, people_count: intent.people };
+        const result = await execTool('create_reservation', args, ctx);
+        toolTrace.push({ name: 'create_reservation', args: { ...args, auto: true }, result });
+        const last = contents[contents.length - 1];
+        contents[contents.length - 1] = { ...last, parts: [...(last.parts || []), { text: autoBookingNote(alias ? aliasDeep(result, alias) : result) }] };
+        callDecls = toolDecls.filter((d: any) => d.name !== 'create_reservation');
+        console.log(`🎟️ WA auto-booking: conv ${conv.id} — ${JSON.stringify(result).slice(0, 160)}`);
+      }
+    } catch (e: any) { console.warn('⚠️ WA auto-booking:', e?.message); }
+  }
+
   for (let loop = 0; loop <= (settings.maxToolLoops || 4); loop++) {
     let gen: Awaited<ReturnType<typeof geminiGenerate>>;
-    try { gen = await geminiGenerate(settings, systemText, contents, toolDecls); }
+    try { gen = await geminiGenerate(settings, systemText, contents, callDecls); }
     catch (e: any) {
       // كم أداةً نُفِّذت قبل الفشل؟ — إعادة الدور كلّه آمنةٌ فقط إن لم يقع شيء بعد (لا حجزٌ ولا بطاقة)
       e.toolsRan = toolTrace.filter(t => !t.name.startsWith('🛡️')).length;

@@ -1,5 +1,5 @@
 // 🎟️ حارس بطاقة التأكيد + اسم الأمسية في الاستبيان — npx tsx test-wa-confirm-guard.ts (بلا قاعدة)
-import { claimsConfirmCard, stripInternalCodes, dropPressHints, cardSentInTurn, bookingArgsFromTrace } from './src/services/wa-confirm-guard.js';
+import { claimsConfirmCard, stripInternalCodes, dropPressHints, cardSentInTurn, bookingArgsFromTrace, autoBookingNote } from './src/services/wa-confirm-guard.js';
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean) => { if (cond) pass++; else { fail++; console.log('❌', name); } };
@@ -46,6 +46,14 @@ ok('فحص غير كافٍ لا يُعتمد', bookingArgsFromTrace([{ name: 'ch
 ok('الأحدث أوّلاً', bookingArgsFromTrace([{ ...seat, args: { activity_id: 600, people_count: 1 } }, seat])?.activityId === 645);
 ok('عددٌ مفقود ⟵ ١', bookingArgsFromTrace([{ ...seat, args: { activity_id: 645 } }])?.people === 1);
 ok('بلا فحص ⟵ لا شيء', bookingArgsFromTrace([{ name: 'get_available_activities', args: {}, result: {} }]) === null);
+
+// ── ملاحظة الحجز الآليّ عند ضغطة التأكيد ──
+const nOk = autoBookingNote({ success: true, reservation: { id: 1, activity: 'The hub', people: 2 } });
+ok('مؤكّد ⟵ الحالة مؤكّد', nOk.includes('تمّ الحجز ومؤكّد') && nOk.includes('The hub'));
+ok('انتظار ⟵ ليس مؤكّداً', autoBookingNote({ success: true, waitlist: true }).includes('قائمة الانتظار') && !autoBookingNote({ success: true, waitlist: true }).includes('الحالة: تمّ'));
+ok('محجوز سلفاً', autoBookingNote({ alreadyBooked: true }).includes('محجوزٌ أصلاً'));
+ok('خطأ ⟵ لم يُنشأ', autoBookingNote({ error: 'x' }).includes('الحالة: لم يُنشأ حجز'));
+ok('بلا نتيجة لا ينهار', autoBookingNote(null).includes('لم يُنشأ حجز'));
 
 // ── الاستبيان يسمّي الأمسية ──
 (async () => {
