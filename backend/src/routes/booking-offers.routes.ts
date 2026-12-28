@@ -68,7 +68,7 @@ router.get('/', authenticate, adminOnly, async (_req: Request, res: Response) =>
     const offers = [];
     for (const r of rows) {
       const like: any = {
-        status: r.status, N: r.groupSize, K: r.payFor, repeat: r.repeat,
+        status: r.status, N: r.groupSize, K: r.payFor, repeat: r.repeat, split: r.split === true,
         bookFrom: new Date(r.bookFrom).getTime(), bookUntil: new Date(r.bookUntil).getTime(),
       };
       const acts = [];

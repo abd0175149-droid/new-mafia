@@ -704,7 +704,9 @@ async function inviteMember(playerId: number, token: string, ownerName: string, 
   const url = `/g/${token}`;
   try {
     const { sendPushToPlayer } = await import('./fcm.service.js');
-    await sendPushToPlayer(playerId, `👥 ${first} ضمّك لمجموعته`, pair ? `أكّد حجزك على «${act.name}» وبتصير دخوليّة كل واحد فيكم ${pair.half} بدل ${pair.base} د.أ` : `على «${act.name}» ${fmtWhen(act.date)} — اضغط لتأكّد أو «مش أنا»`, 'group_invite', { url });
+    await sendPushToPlayer(playerId, `👥 ${first} ضمّك لمجموعته`, pair ? `أكّد حجزك على «${act.name}» وبتصير دخوليّة كل واحد فيكم ${pair.half} بدل ${pair.base} د.أ` : `على «${act.name}» ${fmtWhen(act.date)} — اضغط لتأكّد أو «مش أنا»`, 'group_invite',
+      // التطبيق المثبَّت لا يعرف /g/… فيهبط على الرئيسيّة؛ صفحة الألعاب فيها زرّ التأكيد في كلّ النسخ والويب
+      { url: pair ? '/player/games' : url });
   } catch (e: any) { console.warn('⚠️ group invite push:', e?.message); }
   // واتساب: فقط إن كانت له نافذةٌ مفتوحة — لا نبدأ محادثة مع أحد
   try {

@@ -311,7 +311,7 @@ export async function pairTick(): Promise<void> {
     for (const m of late) {
       const half = arN(splitPrice(Number(m.base_price || 0), { N: Number(m.terms?.N) || 2, K: Number(m.terms?.K) || 1 })), base = arN(Number(m.base_price || 0));
       const first = (s: any) => String(s || '').trim().split(/\s+/)[0] || 'صاحبك';
-      if (m.player_id && m.status === 'booked') void sendPushToPlayer(Number(m.player_id), `${first(m.owner_name)} بستنّى تأكيدك`, `أكّد حجزك على «${m.act}» لتصير دخوليّة كل واحد فيكم ${half} بدل ${base}.`, 'group_invite', { url: m.invite_token ? `/g/${m.invite_token}` : '/player/games' }).catch(() => {});
+      if (m.player_id && m.status === 'booked') void sendPushToPlayer(Number(m.player_id), `${first(m.owner_name)} بستنّى تأكيدك`, `أكّد حجزك على «${m.act}» لتصير دخوليّة كل واحد فيكم ${half} بدل ${base}.`, 'group_invite', { url: '/player/games' }).catch(() => {});
       if (m.owner_player_id) void sendPushToPlayer(Number(m.owner_player_id), `${first(m.name)} لسا ما أكّد حجزه`, `ذكّره يأكّد قبل اللعبة لتنزل دخوليّة كل واحد فيكم لـ${half} بدل ${base}.`, 'pair_price', { url: '/player/games' }).catch(() => {});
     }
   }

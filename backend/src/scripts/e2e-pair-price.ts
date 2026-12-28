@@ -65,7 +65,7 @@ async function main() {
     const mk = async (ph: string, name: string, free = false) => (await q(sql`INSERT INTO players (phone, name, password_hash, is_free_account) VALUES (${ph}, ${`${name} ${TAG}`}, 'x', ${free}) RETURNING id, phone, name`))[0];
     const a = await mk(PH.a, 'سامر'), b = await mk(PH.b, 'ليث'), c = await mk(PH.c, 'رامي'), d = await mk(PH.d, 'نور'), f = await mk(PH.f, 'فري', true);
     const [off] = await q(sql`INSERT INTO booking_offers (name, status, group_size, pay_for, repeat, split, book_from, book_until, lead_hours, activity_ids, max_groups, per_customer, priority_hours, announce, notify_existing, created_by)
-      VALUES (${'سعر الاثنين ' + TAG}, 'live', 2, 1, true, true, NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 hour', 0, ${JSON.stringify([A, A2, A3])}::jsonb, 0, 1, 0, false, false, 'e2e') RETURNING id`);
+      VALUES (${'سعر الاثنين ' + TAG}, 'live', 2, 1, true, true, NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 hour', 0, ${JSON.stringify([A, A2, A3])}::jsonb, 0, 9, 0, false, false, 'e2e') RETURNING id`);
     const h = { sendMessage: async () => ({} as any), notifyAdmins: async () => {}, mirrorReservation: B.mirrorBotReservationToBookings as any };
     const conv = (p: any) => ({ id: 0, phone: p.phone, waPhone: '', playerId: p.id ? Number(p.id) : null, displayName: String(p.name).split(' ')[0] });
     const commit = (p: any, act: number, members: any[]) => S.commitGroup({ conv: conv(p), activityId: act, members, botTag: '🤖 بوت واتساب', contactMethod: 'بوت واتساب', h });
