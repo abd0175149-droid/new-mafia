@@ -1960,7 +1960,7 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
         members: plan.members.map(m => ({ name: m.name, ok: m.ok, ...(m.ok ? {} : { reason: m.reason }) })),
         groupSize: plan.people,
         offer: plan.best ? (plan.best.terms.split ? { name: plan.best.name, rule: ruleText(plan.best.terms) } : { name: plan.best.name, free: plan.best.free, pay: plan.best.pay }) : null,
-        note: okN ? 'أُرسلت بطاقة التأكيد بالأسماء والتكلفة — لا تكرّر تفاصيلها، اكتب جملة قصيرة أو لا شيء وانتظر ضغطته. لا تذكر أبداً إن كان لأيّ رقم حساب.' : 'كلّ الأرقام مرفوضة — البطاقة وضّحت السبب لكلّ رقم؛ اطلب تصحيحها.',
+        note: okN ? 'أُرسلت بطاقة التأكيد بالأسماء والتكلفة — لا تكرّر تفاصيلها، اكتب جملة قصيرة أو لا شيء وانتظر ضغطته. ⛔ لم يُسجَّل شيء بعد: لا تقل «تمّ تسجيلكم» ولا «حجزتلكم» — الحجز يثبت بضغطه «تأكيد المجموعة». لا تذكر أبداً إن كان لأيّ رقم حساب.' : 'كلّ الأرقام مرفوضة — البطاقة وضّحت السبب لكلّ رقم؛ اطلب تصحيحها.',
       };
     }
 

@@ -10,6 +10,7 @@ import '../order/order_widgets.dart' show kEmeraldText;
 import '../profile/profile_palette.dart';
 import 'location_menu_sheet.dart';
 import 'friends_picker.dart';
+import 'pair_offer.dart';
 
 
 // ══════════════════════════════════════════════════════
@@ -331,6 +332,7 @@ Future<BookingChoice?> showBookingConfirm(
   required Activity activity,
   int? homeCityId,
   String? homeCityName,
+  PairInvite? invitedBy,
 }) {
   return showModalBottomSheet<BookingChoice>(
     context: context,
@@ -343,6 +345,7 @@ Future<BookingChoice?> showBookingConfirm(
       maxHeight: MediaQuery.sizeOf(context).height * 0.80,
     ),
     builder: (_) => _ConfirmSheet(
+      invitedBy: invitedBy,
       activity: activity,
       homeCityId: homeCityId,
       homeCityName: homeCityName,
@@ -351,7 +354,8 @@ Future<BookingChoice?> showBookingConfirm(
 }
 
 class _ConfirmSheet extends StatefulWidget {
-  const _ConfirmSheet({required this.activity, this.homeCityId, this.homeCityName});
+  const _ConfirmSheet({required this.activity, this.homeCityId, this.homeCityName, this.invitedBy});
+  final PairInvite? invitedBy;
   final Activity activity;
   final int? homeCityId;
   final String? homeCityName;
@@ -378,8 +382,13 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
     return me.availableFreeVisit;
   }
 
+  /// 🤝 العرض قائمٌ ولم يسبقه صاحبه ⟵ السؤال إلزاميّ، ومع «معي صاحبي» اسمٌ واحد على الأقلّ
+  bool get _mustAsk => widget.activity.groupOffer?.pair != null && widget.invitedBy == null;
+  bool get _pairReady => !_mustAsk || _friends.companion == 'solo' || (_friends.companion == 'friend' && _friends.hasNamed);
+
   void _confirm() {
     final a = widget.activity;
+    if (!_pairReady) return;
     if (a.offers.isNotEmpty && _offer == null) {
       setState(() => _error = true);
       return;
@@ -387,7 +396,7 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
     Navigator.of(context).pop(BookingChoice(
       offerIndex: _offer,
       useLoyaltyReward: _freeVisit == null || _useFreeVisit,
-      friends: _friends.isEmpty ? null : _friends,
+      friends: _friends.isEmpty && _friends.companion == null ? null : _friends,
     ));
   }
 
@@ -432,12 +441,23 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
               const SizedBox(height: 8),
               LoyaltyVerdictBox(cutoffAt: a.loyaltyCutoffAt!),
             ],
-            if (_freeVisit != null) ...[
+            if (_freeVisit != null && _friends.companion != 'friend') ...[
               const SizedBox(height: 10),
               _freeVisitBox(_freeVisit!),
             ],
             // 👥 م٥ب: مين جاي معك؟ — والعرض يظهر بسعره من الخادم
-            FriendsPicker(activity: a, selection: _friends),
+            if (widget.invitedBy != null) PairExpectedNote(invite: widget.invitedBy!),
+            if (_mustAsk)
+              PairQuestion(
+                pair: a.groupOffer!.pair!,
+                value: _friends.companion,
+                onChanged: (v) => setState(() {
+                  _friends.companion = v;
+                  if (v == 'solo') { _friends.keys.clear(); _friends.newFriends.clear(); _friends.companions = 0; }
+                }),
+              ),
+            if (widget.invitedBy == null && (!_mustAsk || _friends.companion == 'friend'))
+              FriendsPicker(activity: a, selection: _friends, startOpen: _mustAsk, onChanged: () => setState(() {})),
             if (a.offers.isNotEmpty) _offerPicker(a),
             if (_error) ...[
               const SizedBox(height: 12),
@@ -497,14 +517,16 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(12),
-                      gradient: const LinearGradient(
+                      gradient: LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
-                        colors: [Color(0xFFFBBF24), Color(0xFFF59E0B)],
+                        colors: _pairReady
+                            ? const [Color(0xFFFBBF24), Color(0xFFF59E0B)]
+                            : const [Color(0x66FBBF24), Color(0x66F59E0B)],
                       ),
                     ),
                     child: Center(
-                      child: Text('✅ تأكيد الحجز',
+                      child: Text(_pairReady ? '✅ تأكيد الحجز' : (_friends.companion == null ? 'جاوب السؤال أوّل' : 'اختار صاحبك'),
                           style: ar(14, color: Colors.black, weight: FontWeight.w500)),
                     ),
                   ),

@@ -287,7 +287,11 @@ class ActivityCard extends StatelessWidget {
     this.homeCityId,
     this.homeCityName,
     this.onAddFriends,
+    this.pairLine,
   });
+
+  /// 🤝 سطر سعره مع صاحبه بدل نصّ العرض العامّ (للحجز القائم)
+  final String? pairLine;
 
   /// 👥 م٥ب: «أضف أصحاباً لحجزك» — يظهر على الفعاليّة المحجوزة
   final VoidCallback? onAddFriends;
@@ -381,7 +385,7 @@ class ActivityCard extends StatelessWidget {
                           color: const Color(0x14FBBF24),
                           border: Border.all(color: const Color(0x4DFBBF24)),
                         ),
-                        child: Text('${a.groupOffer!.tag} · «${a.groupOffer!.name}»: ${a.groupOffer!.rule}',
+                        child: Text(pairLine ?? '${a.groupOffer!.tag} · «${a.groupOffer!.name}»: ${a.groupOffer!.rule}',
                             style: ar(11, color: Tw.amber400)),
                       ),
                     ],

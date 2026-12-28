@@ -202,7 +202,7 @@ Future<void> showAddFriendsSheet(BuildContext context, Activity a) async {
             Center(child: Text('أضف أصحاباً لحجزك', style: ar(17, weight: FontWeight.bold))),
             const SizedBox(height: 4),
             Center(child: Text(a.name, style: ar(13, color: Tw.gray400))),
-            FriendsPicker(activity: a, selection: sel, onChanged: () => setS(() {})),
+            FriendsPicker(activity: a, selection: sel, onChanged: () => setS(() {}), startOpen: a.groupOffer?.pair != null),
             const SizedBox(height: 14),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: Tw.amber400, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 14)),

@@ -21,6 +21,9 @@ class FriendsSelection {
   final List<Map<String, String>> newFriends = [];
   int companions = 0;
   String payer = 'each';
+  /// 🤝 عرض «سعر الاثنين»: friend | solo — جواب «جاي معك صاحبك؟»
+  String? companion;
+  bool get hasNamed => keys.isNotEmpty || newFriends.isNotEmpty;
   bool get isEmpty => keys.isEmpty && newFriends.isEmpty && companions == 0;
   int get count => keys.length + newFriends.length + companions;
   Map<String, dynamic> toJson() => {
@@ -34,7 +37,8 @@ class FriendsSelection {
 String _ar(Object n) => n.toString().replaceAllMapped(RegExp(r'\d'), (m) => '٠١٢٣٤٥٦٧٨٩'[int.parse(m[0]!)]);
 
 class FriendsPicker extends StatefulWidget {
-  const FriendsPicker({super.key, required this.activity, required this.selection, this.onChanged});
+  const FriendsPicker({super.key, required this.activity, required this.selection, this.onChanged, this.startOpen = false});
+  final bool startOpen;
   final Activity activity;
   final FriendsSelection selection;
   final VoidCallback? onChanged;
@@ -52,6 +56,12 @@ class _FriendsPickerState extends State<FriendsPicker> {
   final _phone = TextEditingController();
 
   FriendsSelection get s => widget.selection;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.startOpen) { _open = true; _load(); }
+  }
 
   Future<void> _load() async {
     try {
@@ -122,7 +132,7 @@ class _FriendsPickerState extends State<FriendsPicker> {
             ]),
           ),
         ),
-        if (go != null)
+        if (go != null && !widget.startOpen)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
             child: Text('🎁 عرض «${go.name}»: ${go.rule} — أضف أصحابك لتأخذه', style: ar(11.5, color: Tw.amber400)),
@@ -194,7 +204,8 @@ class _FriendsPickerState extends State<FriendsPicker> {
                     const SizedBox(height: 4),
                     Text('يُحفظ في قائمتك وحدك ولا يُستعمل لأيّ رسالة تسويق.', style: ar(10.5, color: Tw.gray500)),
                     const SizedBox(height: 10),
-                    Row(children: [
+                    // 🤝 سعر الاثنين يحتاج اسماً يؤكّد — المرافق بلا اسم لا ينزّل السعر
+                    if (go?.pair == null) Row(children: [
                       Expanded(child: Text('مرافقون بلا اسم (يأخذون مقاعدهم برمز انضمام)', style: ar(12, color: Tw.gray300))),
                       IconButton(onPressed: () { if (s.companions > 0) { s.companions--; _changed(); } }, icon: const Icon(Icons.remove_circle_outline, color: Colors.white70)),
                       Text(_ar(s.companions), style: ar(14, color: Tw.amber400, weight: FontWeight.bold)),
@@ -234,7 +245,7 @@ class _FriendsPickerState extends State<FriendsPicker> {
     if (p['error'] != null) {
       return Padding(padding: const EdgeInsets.all(12), child: Text('${p['error']}', style: ar(12, color: const Color(0xFFFDA4AF))));
     }
-    final offer = p['offer'] as Map?; final nudge = p['nudge'] as Map?; final hint = p['nameHint'] as Map?;
+    final offer = p['offer'] as Map?; final nudge = p['nudge'] as Map?; final hint = p['nameHint'] as Map?; final pair = p['pair'] as Map?;
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       padding: const EdgeInsets.all(10),
@@ -242,8 +253,9 @@ class _FriendsPickerState extends State<FriendsPicker> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Expanded(child: Text('${_ar(p['people'] ?? 1)} أشخاص', style: ar(12, color: Tw.gray300))),
-          Text('${_ar(p['total'] ?? 0)} د.أ', style: ar(13, color: Tw.amber400, weight: FontWeight.bold)),
+          Text('${_ar(p['total'] ?? 0).replaceAll('.', '٫')} د.أ', style: ar(13, color: Tw.amber400, weight: FontWeight.bold)),
         ]),
+        if (pair != null) Text('${_ar(pair['half']).replaceAll('.', '٫')} د.أ لكل واحد بدل ${_ar(pair['base'])}، بعد ما ${pair['count'] == 2 ? 'صاحبك يأكّد' : 'الكل يأكّد'}', style: ar(11.5, color: kEmeraldTextLocal)),
         if (offer != null) Text('🎁 عرض «${offer['name']}»: ${_ar(offer['free'])} ببلاش — على الحضور الفعليّ', style: ar(11.5, color: kEmeraldTextLocal)),
         if (offer == null && nudge != null) Text('💡 أضف ${_ar(nudge['need'])} ويصير ${_ar(nudge['free'])} منكم ببلاش', style: ar(11.5, color: Tw.amber400)),
         if (hint != null) Text('💡 سمِّ مرافقيك ليأخذوا عرض «${hint['name']}»', style: ar(11.5, color: Tw.amber400)),

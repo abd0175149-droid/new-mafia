@@ -18,6 +18,7 @@ import 'activity_sheets.dart';
 import 'friends_picker.dart';
 import 'friends_screen.dart';
 import 'games_widgets.dart';
+import 'pair_offer.dart';
 import '../guide/guide_entries.dart';
 
 // ══════════════════════════════════════════════════════
@@ -43,6 +44,7 @@ class GamesScreenState extends State<GamesScreen> {
   List<Activity> _activities = const [];
   Set<int> _bookedIds = {};
   Map<int, List<ActiveRoom>> _rooms = {};
+  PairStatus _pair = const PairStatus();   // 🤝 دعواتٌ تنتظر تأكيده، وسعره مع صاحبه
   Map<int, List<FollowingBooker>> _bookers = {};
   List<MatchHistoryEntry> _matches = const [];
 
@@ -102,6 +104,7 @@ class GamesScreenState extends State<GamesScreen> {
     //    (زيارةٌ مجّانيّة جاهزة؟). لا تُنتظر: فشلها يعني غياب الصندوق لا
     //    تأخير القائمة.
     unawaited(LoyaltyApi.instance.refresh());
+    unawaited(PairStatus.load().then((p) { if (mounted) setState(() => _pair = p); }));
 
     // كل نداء يتدهور وحده: غياب الحجوزات لا يُخفي الأنشطة، وغياب الغرف
     // لا يمنع الحجز. تجميعها في نداءٍ واحد يجعل أضعفها يُسقط أقواها.
@@ -269,6 +272,7 @@ class GamesScreenState extends State<GamesScreen> {
       activity: a,
       homeCityId: _homeCityId,
       homeCityName: _homeCityName,
+      invitedBy: _pair.inviteFor(a.id),
     );
     if (choice == null || !mounted) return;
     await _book(a, choice.offerIndex, useLoyaltyReward: choice.useLoyaltyReward, friends: choice.friends);
@@ -282,6 +286,7 @@ class GamesScreenState extends State<GamesScreen> {
         if (offerId != null) 'offerId': offerId,
         // 🎟️ الخادم يطبّق الزيارة المجّانيّة افتراضاً — تُرسل عند الإطفاء فقط
         if (!useLoyaltyReward) 'useLoyaltyReward': false,
+        if (friends?.companion != null) 'companion': friends!.companion,
         if (friends != null && !friends.isEmpty) ...friends.toJson(),
       });
       if (!mounted) return;
@@ -559,6 +564,8 @@ class GamesScreenState extends State<GamesScreen> {
   Widget _activitiesList() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         // 🕴️ فعاليّة التدريب — لصاحب جولة «الليلة الأولى» وحده، وتختفي عند الختم
         if (_upcomingTab) const TrainingCard(),
+        for (final i in _pair.invites)
+          PairInviteCard(key: ValueKey(i.token), invite: i, onAnswered: _load),
         _activitiesListInner(),
       ]);
 
@@ -588,7 +595,8 @@ class GamesScreenState extends State<GamesScreen> {
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: ActivityCard(
-              onAddFriends: () => showAddFriendsSheet(context, a),
+              onAddFriends: () async { await showAddFriendsSheet(context, a); if (mounted) _load(); },
+              pairLine: _bookedIds.contains(a.id) ? _pair.lines[a.id] : null,
               activity: a,
               booked: _bookedIds.contains(a.id),
               busy: _booking == a.id,

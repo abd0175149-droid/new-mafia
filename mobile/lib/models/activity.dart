@@ -171,12 +171,25 @@ class Activity {
 
 /// 🎁 شارة عرض المجموعة كما يرسلها الخادم (`offerBadgesFor`).
 class GroupOfferBadge {
-  const GroupOfferBadge({required this.name, required this.rule, required this.tag});
+  const GroupOfferBadge({required this.name, required this.rule, required this.tag, this.pair});
   final String name, rule, tag;
+
+  /// 🤝 «سعر الاثنين»: كلّ واحد يدفع `half` بدل `base` إذا أكّد الاثنان — `null` في بقيّة العروض
+  final PairPrice? pair;
   factory GroupOfferBadge.fromJson(Map<String, dynamic> j) => GroupOfferBadge(
         name: (j['name'] ?? '').toString(),
         rule: (j['rule'] ?? '').toString(),
         tag: (j['tag'] ?? '🎁').toString(),
+        pair: j['split'] is Map ? PairPrice.fromJson(Map<String, dynamic>.from(j['split'] as Map)) : null,
+      );
+}
+
+class PairPrice {
+  const PairPrice({required this.half, required this.base});
+  final num half, base;
+  factory PairPrice.fromJson(Map<String, dynamic> j) => PairPrice(
+        half: num.tryParse('${j['half']}') ?? 0,
+        base: num.tryParse('${j['base']}') ?? 0,
       );
 }
 
