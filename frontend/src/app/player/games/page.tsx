@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { ROLE_NAMES } from '@/lib/constants';
 import { usePlayer } from '@/context/PlayerContext';
 import FriendsPicker, { emptyFriends, hasFriends, type FriendsValue } from '@/components/player/FriendsPicker';
+import { PairInviteBanner, PairQuestion, usePairStatus, arMoney } from '@/components/player/PairOffer';
 import { useSearchParams } from 'next/navigation';
 import { useModalScrollLock } from '@/hooks/useModalScrollLock';
 import { getCachedFix } from '@/hooks/useGeolocation';
@@ -55,6 +56,21 @@ function GamesContent() {
   const [friendsVal, setFriendsVal] = useState<FriendsValue>(emptyFriends());
   const [addFriendsFor, setAddFriendsFor] = useState<any>(null);
   const [friendsBusy, setFriendsBusy] = useState(false);
+  // 🤝 عرض «سعر الاثنين»: جواب «جاي معك صاحبك؟» إلزاميّ قبل التأكيد، ودعواتٌ تنتظر تأكيده
+  const [pairChoice, setPairChoice] = useState<'solo' | 'friend' | null>(null);
+  const { status: pairStatus, refresh: refreshPair } = usePairStatus(player?.token);
+  const splitOf = (a: any) => a?.groupOffer?.split || null;
+  const expectedBy = (a: any) => pairStatus.invites.find((e) => e.activityId === a?.id) || pairStatus.expected.find((e) => e.activityId === a?.id) || null;
+  const mustAnswerPair = (a: any) => !!splitOf(a) && !a?.isTestLocation && !expectedBy(a);
+  const hasNamed = (v: FriendsValue) => v.keys.length > 0 || v.newFriends.length > 0;
+  const refreshBookings = async () => {
+    if (!player) return;
+    try {
+      const d = await (await fetch(`/api/player-app/${player.playerId}/bookings`, { headers: { Authorization: `Bearer ${player.token}` } })).json();
+      if (d.success) setMyBookings(d.bookings || []);
+    } catch { /* تبقى آخر قائمة */ }
+  };
+  const openBooking = (a: any) => { setPairChoice(null); setFriendsVal(emptyFriends()); setConfirmBooking(a); };
   const [joinMsg, setJoinMsg] = useState<string | null>(null);
   // 🌹 ن١: بعد الحجز ⟵ «سلّم على العيلة» (تأكيد المقعد والتذكير منهم) — يظهر بعد رسالة رمز الانضمام إن وُجدت
   const [afterBook, setAfterBook] = useState(false);
@@ -262,7 +278,7 @@ function GamesContent() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${player.token}`,
         },
-        body: JSON.stringify({ activityId, offerId, useLoyaltyReward: useFreeVisit, ...(hasFriends(friendsVal) ? friendsVal : {}) }),
+        body: JSON.stringify({ activityId, offerId, useLoyaltyReward: useFreeVisit, ...(pairChoice ? { companion: pairChoice } : {}), ...(hasFriends(friendsVal) ? friendsVal : {}) }),
       });
       const data = await res.json();
 
@@ -274,6 +290,7 @@ function GamesContent() {
           else if (data.friends.text) setLoyaltyToast(String(data.friends.text).split('\n')[0]);
         }
         setFriendsVal(emptyFriends());
+        void refreshPair();
         setAfterBook(true);
         setMyBookings(prev => [...prev, data.booking]);
         // 🎮 الغرفة قد تكون مفتوحةً أصلاً: زرّ «دخول ←» يظهر فور الحجز بلا إعادة تحميل
@@ -313,6 +330,7 @@ function GamesContent() {
           a.id === activityId ? { ...a, bookedCount: Math.max(0, (a.bookedCount || 1) - 1) } : a
         ));
         setConfirmCancel(null);
+        void refreshPair();
       } else {
         alert(data.error || 'تعذّر إلغاء الحجز');
       }
@@ -502,6 +520,7 @@ function GamesContent() {
           <motion.div key="upcoming" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-3 pb-6">
             {/* 🕴️ فعاليّة التدريب — لصاحب جولة «الليلة الأولى» وحده، وتختفي عند الختم */}
             <TrainingCard />
+            <PairInviteBanner invites={pairStatus.invites} onAnswered={() => { void refreshPair(); void refreshRooms(); void refreshBookings(); }} />
             {filteredActivities.length === 0 && (
               <p className="text-gray-600 text-sm text-center py-8">
                 {selectedDate ? 'لا توجد أنشطة في هذا اليوم' : 'لا توجد أنشطة قادمة حالياً'}
@@ -604,7 +623,16 @@ function GamesContent() {
                     </div>
 
                     {/* 🎁 م٧: عرض المجموعة على هذه الفعاليّة — يراه اللاعب قبل الحجز */}
-                    {act.groupOffer && (
+                    {act.groupOffer?.split && (() => {
+                      const mine = booked ? pairStatus.mine.find((m) => m.activityId === act.id) : null;
+                      return (
+                        <div className="mt-2.5 px-3 py-2 rounded-lg text-[12px] leading-relaxed flex items-center justify-between gap-3" style={mine?.why === 'half' ? { background: 'rgba(52,211,153,0.08)', border: '1px solid rgba(52,211,153,0.35)', color: '#a7f3d0' } : { background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.3)', color: '#fcd34d' }}>
+                          <span>{mine?.text || `تعال إنت وصاحبك: ${arMoney(act.groupOffer.split.half)} د.أ لكل واحد بدل ${arMoney(act.groupOffer.split.base)}، إذا أكّدتوا الاثنين`}</span>
+                          {booked && (!mine || mine.why === 'odd') && <button type="button" onClick={() => { setFriendsVal(emptyFriends()); setAddFriendsFor(act); }} className="shrink-0 underline min-h-[32px]">أضف صاحبك</button>}
+                        </div>
+                      );
+                    })()}
+                    {act.groupOffer && !act.groupOffer.split && (
                       <div className="mt-2.5 px-2.5 py-1.5 rounded-lg text-[11px] flex items-center justify-between gap-2" style={{ background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.3)', color: '#fcd34d' }}>
                         <span>{act.groupOffer.tag} · «{act.groupOffer.name}»: {act.groupOffer.rule}</span>
                         {!booked ? <span className="opacity-80 shrink-0">احجز مع أصحابك</span> : (
@@ -651,7 +679,7 @@ function GamesContent() {
                         </button>
                       ) : (
                         <button
-                          onClick={() => setConfirmBooking(act)}
+                          onClick={() => openBooking(act)}
                           disabled={bookingLoading === act.id}
                           className="text-xs px-4 py-2 rounded-lg font-bold text-black disabled:opacity-50 shrink-0"
                           style={{ background: 'linear-gradient(135deg, #fbbf24, #f59e0b)' }}
@@ -1083,7 +1111,7 @@ function GamesContent() {
             <div className="w-full max-w-sm rounded-t-3xl sm:rounded-2xl p-6" style={{ background: 'linear-gradient(to bottom, #111827, #000)', borderTop: '1px solid rgba(255,255,255,0.1)' }} onClick={(e) => e.stopPropagation()}>
               <h3 className="text-white text-lg font-bold mb-1 text-center">أضف أصحاباً لحجزك</h3>
               <p className="text-gray-400 text-sm text-center mb-4">{addFriendsFor.name}</p>
-              <FriendsPicker activityId={addFriendsFor.id} token={player.token} value={friendsVal} onChange={setFriendsVal} groupOffer={addFriendsFor.groupOffer} />
+              <FriendsPicker activityId={addFriendsFor.id} token={player.token} value={friendsVal} onChange={setFriendsVal} groupOffer={addFriendsFor.groupOffer} startOpen={!!splitOf(addFriendsFor)} />
               <button type="button" disabled={friendsBusy || !hasFriends(friendsVal)} className="w-full py-3 rounded-xl font-bold text-black disabled:opacity-40" style={{ background: '#fbbf24' }}
                 onClick={async () => {
                   setFriendsBusy(true);
@@ -1093,7 +1121,7 @@ function GamesContent() {
                     if (!d.success) { alert(d.error || 'تعذّر'); return; }
                     if (d.joinCode) setJoinMsg(`🎭 حجزتلك مقعد معي في «${addFriendsFor.name}».\nلتثبّت مقعدك باسمك ابعت للدون على واتساب:\nانضمام ${d.joinCode}`);
                     else if (d.text) setLoyaltyToast(String(d.text).split('\n')[0]);
-                    setAddFriendsFor(null); setFriendsVal(emptyFriends()); void refreshRooms();
+                    setAddFriendsFor(null); setFriendsVal(emptyFriends()); void refreshRooms(); void refreshPair();
                   } catch { alert('تعذّر الاتصال'); } finally { setFriendsBusy(false); }
                 }}>
                 {friendsBusy ? '…' : 'أضفهم لحجزي'}
@@ -1172,7 +1200,7 @@ function GamesContent() {
                   </div>
                 );
               })()}
-              {freeVisitReward && !confirmBooking.isTestLocation && (
+              {freeVisitReward && !confirmBooking.isTestLocation && pairChoice !== 'friend' && (
                 <div className="mb-3 px-3 py-2.5 rounded-xl" style={{ background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.3)' }}>
                   <div className="flex items-center justify-between gap-2">
                     <b className="text-[13px] text-amber-400">🎟️ لديك زيارة مجّانيّة من بطاقة {periodNameAr(freeVisitReward.period)}</b>
@@ -1185,8 +1213,16 @@ function GamesContent() {
               )}
 
               {/* 👥 م٥ب: مين جاي معك؟ */}
-              {player && !confirmBooking.isTestLocation && (
-                <FriendsPicker activityId={confirmBooking.id} token={player.token} value={friendsVal} onChange={setFriendsVal} groupOffer={confirmBooking.groupOffer} />
+              {expectedBy(confirmBooking) && (
+                <p className="mb-3 px-3 py-2.5 rounded-xl text-[13px] leading-relaxed" style={{ background: 'rgba(251,191,36,0.09)', border: '1px solid rgba(251,191,36,0.35)', color: '#fcd34d' }}>
+                  {expectedBy(confirmBooking)!.ownerName} ضمّك معه. بتأكيد حجزك بتصير دخوليّة كل واحد فيكم {arMoney(expectedBy(confirmBooking)!.half)} د.أ بدل {arMoney(expectedBy(confirmBooking)!.base)}.
+                </p>
+              )}
+              {mustAnswerPair(confirmBooking) && (
+                <PairQuestion pair={splitOf(confirmBooking)} value={pairChoice} onChange={(v) => { setPairChoice(v); if (v === 'solo') setFriendsVal(emptyFriends()); }} />
+              )}
+              {player && !confirmBooking.isTestLocation && !expectedBy(confirmBooking) && (!mustAnswerPair(confirmBooking) || pairChoice === 'friend') && (
+                <FriendsPicker activityId={confirmBooking.id} token={player.token} value={friendsVal} onChange={setFriendsVal} groupOffer={confirmBooking.groupOffer} startOpen={mustAnswerPair(confirmBooking)} />
               )}
 
               {/* 🍽️ منيو المكان — يطّلع عليه قبل تأكيد الحجز */}
@@ -1265,11 +1301,11 @@ function GamesContent() {
                     setOfferError(false);
                     handleBook(confirmBooking.id, selectedOffer ?? undefined);
                   }}
-                  disabled={bookingLoading === confirmBooking.id}
+                  disabled={bookingLoading === confirmBooking.id || (mustAnswerPair(confirmBooking) && (!pairChoice || (pairChoice === 'friend' && !hasNamed(friendsVal))))}
                   className="flex-1 py-3 rounded-xl text-sm font-medium text-black disabled:opacity-50"
                   style={{ background: 'linear-gradient(135deg, #fbbf24, #f59e0b)' }}
                 >
-                  {bookingLoading === confirmBooking.id ? '⏳ جاري...' : '✅ تأكيد الحجز'}
+                  {bookingLoading === confirmBooking.id ? '⏳ جاري...' : !mustAnswerPair(confirmBooking) ? '✅ تأكيد الحجز' : !pairChoice ? 'جاوب السؤال أوّل' : pairChoice === 'friend' && !hasNamed(friendsVal) ? 'اختار صاحبك' : '✅ تأكيد الحجز'}
                 </button>
               </div>
             </motion.div>

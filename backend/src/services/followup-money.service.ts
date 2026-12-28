@@ -78,7 +78,7 @@ async function load(activityIds: number[], playerIds: number[]): Promise<Ctx | n
     acts.set(Number(a.id), { base: Number(a.base_price) || 0, date: new Date(a.date), locationId: a.location_id != null ? Number(a.location_id) : null, isTest: !!a.is_test });
   const bks = rowsOf(await db.execute(sql.raw(`
     SELECT b.id, b.activity_id, b.player_id, b.phone, COALESCE(b.count, 1) AS count, b.is_paid, b.is_free, b.paid_amount,
-           b.price_promo_id, b.loyalty_reward_id, COALESCE(b.offer_free, false) AS offer_free, b.created_at, b.created_by,
+           b.price_promo_id, b.pair_group_id, b.loyalty_reward_id, COALESCE(b.offer_free, false) AS offer_free, b.created_at, b.created_by,
            ${entryPriceSql('b', 'a')} AS price
       FROM bookings b JOIN activities a ON a.id = b.activity_id
      WHERE b.activity_id IN (${A}) AND b.deleted_at IS NULL ORDER BY b.id`)));
@@ -93,7 +93,7 @@ async function load(activityIds: number[], playerIds: number[]): Promise<Ctx | n
   }
   const groups = new Map<number, any>();
   for (const g of rowsOf(await db.execute(sql.raw(`
-    SELECT id, reservation_id, promised_free, settled_free, status, terms->>'name' AS name
+    SELECT id, reservation_id, promised_free, settled_free, status, terms->>'name' AS name, terms->>'split' = 'true' AS split
       FROM booking_groups WHERE activity_id IN (${A}) AND status <> 'void' AND reservation_id IS NOT NULL`))))
     groups.set(Number(g.reservation_id), g);
   const P = ids([...playerIds, ...bks.map((b) => Number(b.player_id))]);
@@ -162,7 +162,8 @@ export async function attachMoney(rows: any[]): Promise<void> {
     const g = ctx.groups.get(Number(r.id));
     if (g) {
       const settled = g.settled_free != null;
-      offers.push({ k: 'group', label: `${g.name || 'مجموعة'} · ${settled ? `حُسم ${g.settled_free}` : `${g.promised_free || 0} مجّانيّ موعود`}` });
+      if (g.split) offers.push({ k: 'group', label: `${g.name || 'سعر الاثنين'} · ${b?.pair_group_id != null ? `أكّدوا: ${ownerPrice} لكل واحد` : 'بانتظار التأكيد'}` });
+      else offers.push({ k: 'group', label: `${g.name || 'مجموعة'} · ${settled ? `حُسم ${g.settled_free}` : `${g.promised_free || 0} مجّانيّ موعود`}` });
     }
     if (fr === 'loyalty') offers.push({ k: 'loyalty', label: 'زيارة الولاء' });
     if (fr === 'freeacc') offers.push({ k: 'freeacc', label: 'حساب مجّانيّ' });
@@ -194,7 +195,7 @@ export async function activityMoney(activityId: number): Promise<ActivityMoney |
     if (fr) { free += n; freeReasons[fr] = (freeReasons[fr] || 0) + n; continue; }
     if (b.is_paid) collected += Number(b.paid_amount) || 0;
     else expected += n * (Number(b.price) || 0);
-    if (Number(b.price) !== A.base) earlySeats += n;
+    if (Number(b.price) !== A.base && b.pair_group_id == null) earlySeats += n;
   }
   // 🪑 م٥: المقاعد بلا صفّ مال من المقاعد نفسها (كان تقديراً يحسب أصحاب الحسابات مرّتين)
   const { dueWithoutRows } = await import('./seats.service.js');

@@ -36,6 +36,7 @@ import {
 } from '../schemas/admin.schema.js';
 import { players } from '../schemas/player.schema.js';
 import { normalizeLocalPhone } from '../utils/phone.util.js';
+import { splitPrice, trySyncPairs, pairGroups, pairGroup } from './pair-price.service.js';
 
 export const GROUP_BOOKING_TAG = '👥 مجموعة عبر الدون';
 const H = 3600e3;
@@ -65,7 +66,8 @@ export const pplAr = (n: number) => n === 1 ? 'شخص واحد' : n === 2 ? 'ش�
 // ══════════════════════════════════════════════════════
 // ⚙️ المحرّك — دوالّ نقيّة (يختبرها test-booking-offers.ts بلا قاعدة)
 // ══════════════════════════════════════════════════════
-export interface Terms { N: number; K: number; repeat: boolean }
+/** split = «سعر الاثنين»: بدل مجّانيٍّ لواحد ينزل سعر كلّ واحد لـK/N (pair-price.service يحسبه ويكتبه) */
+export interface Terms { N: number; K: number; repeat: boolean; split?: boolean }
 export interface OfferLike extends Terms {
   id: number; name: string; status: string; bookFrom: number; bookUntil: number; leadHours: number;
   maxGroups: number; perCustomer: number; priorityHours: number; notifiedAt: number | null;
@@ -86,6 +88,11 @@ export function blocksFor(t: Terms, n: number): number {
 export function freeFor(t: Terms, n: number): number { return blocksFor(t, n) * (t.N - t.K); }
 /** «٤ بيدفعوا والخامس مجاناً — ويتكرّر مع كلّ ٥» */
 export function ruleText(t: Terms): string {
+  if (t.split) {
+    const who = t.N === 2 ? 'تعال إنت وصاحبك' : `تعالوا ${t.N}`;
+    const cut = t.K * 2 === t.N ? 'نصّ الدخوليّة' : `${Math.round((t.K / t.N) * 100)}٪ من الدخوليّة`;
+    return `${who} وأكّدوا حجزكم ${t.N === 2 ? 'الاثنين' : 'كلّكم'}، وكل واحد بيدفع ${cut}`;
+  }
   let base: string;
   if (t.N - t.K === 1) base = `${t.K === 1 ? 'واحد بيدفع' : `${t.K} بيدفعوا`} و${ORD[t.N] || 'الأخير'} مجاناً`;
   else if (t.K === 1) base = `${t.N} أشخاص بسعر شخص واحد`;
@@ -148,7 +155,7 @@ export function evaluateOffer(o: OfferLike, people: number, c: EvalCtx): OfferEv
     reasons.push({ text: 'استفدت من هالعرض قبل', customer: true });
   }
   const ok = reasons.length === 0;
-  const t: Terms = { N: o.N, K: o.K, repeat: o.repeat };
+  const t: Terms = { N: o.N, K: o.K, repeat: o.repeat, ...(o.split ? { split: true } : {}) };
   const free = ok ? freeFor(t, people) : 0;
   let nudge: OfferEval['nudge'] = null;
   if (ok) {
@@ -188,7 +195,7 @@ export function settleCount(t: Terms, present: Array<{ paying: boolean }>): { si
 export function toLike(r: any): OfferLike {
   return {
     id: Number(r.id), name: String(r.name), status: String(r.status),
-    N: Number(r.groupSize ?? r.group_size), K: Number(r.payFor ?? r.pay_for), repeat: !!r.repeat,
+    N: Number(r.groupSize ?? r.group_size), K: Number(r.payFor ?? r.pay_for), repeat: !!r.repeat, split: r.split === true,
     bookFrom: new Date(r.bookFrom ?? r.book_from).getTime(), bookUntil: new Date(r.bookUntil ?? r.book_until).getTime(),
     leadHours: Number(r.leadHours ?? r.lead_hours ?? 0), maxGroups: Number(r.maxGroups ?? r.max_groups ?? 0),
     perCustomer: Number(r.perCustomer ?? r.per_customer ?? 1), priorityHours: Number(r.priorityHours ?? r.priority_hours ?? 0),
@@ -342,6 +349,8 @@ export interface MemberCheck {
   alreadyInGroup?: boolean;
   /** داخليّ — لا يُعاد للنموذج ولا يُعرض للعميل (قاعدة ٢) */
   playerId?: number | null; existingBookingId?: number | null; accountName?: string | null;
+  /** ثبّت حجزه بنفسه عبر الدون وهو بلا حساب (متابعةٌ مثبَّتة بلا صفّ حجز) — تأكيدٌ كغيره */
+  selfReserved?: boolean;
 }
 export async function checkMembers(activityId: number, ownerPhone: string, list: MemberInput[], ownGroupId?: number | null): Promise<MemberCheck[]> {
   const db = getDB(); if (!db) return [];
@@ -375,6 +384,12 @@ export async function checkMembers(activityId: number, ownerPhone: string, list:
           or(eq(bookings.phone, phone), pl?.id ? eq(bookings.playerId, pl.id) : sql`false`),
         )).limit(1);
         c.existingBookingId = bk?.id ?? null;
+        if (!bk) {
+          const [rs] = await db.select({ id: reservations.id }).from(reservations).where(and(
+            eq(reservations.activityId, activityId), isNull(reservations.deletedAt), eq(reservations.phone, phone), eq(reservations.status, 'confirmed'),
+          )).limit(1);
+          c.selfReserved = !!rs;
+        }
       }
     }
     out.push(c);
@@ -385,6 +400,9 @@ export async function checkMembers(activityId: number, ownerPhone: string, list:
 // ══════════════════════════════════════════════════════
 // 🧾 بطاقةُ تأكيد المجموعة — حتميّة، ولا تكشف الحسابات
 // ══════════════════════════════════════════════════════
+/** ما يُقال لكلّ من يحجز بعرض «سعر الاثنين» — واحدٌ في كلّ القنوات */
+export const SPLIT_RULES = (base: number) => `⚠️ السعر بينزل لحاله لما الكل يأكّد حجزه قبل اللعبة. إذا صاحبك ما أكّد أو ما حضر، كل واحد بيدفع عن حاله ${base} د.أ.`;
+export const SPLIT_HOW = '📱 احكي لصاحبك يأكّد: بيوصله إشعار عالتطبيق، أو بيحجز بنفس رقمه من التطبيق أو من هون عالواتساب.';
 export interface GroupPlan {
   activity: ActivityInfo; members: MemberCheck[]; okCount: number; people: number; declared: number;
   best: OfferEval | null; nudge: OfferEval | null; blocked: OfferEval[]; existingPeople: number | null; card: string;
@@ -434,6 +452,10 @@ export async function planGroup(p: { activityId: number; ownerPhone: string; own
   if (useEarly && early) {
     L.push(`💰 ${people} × ${early.price} = ${Math.round(people * early.price * 100) / 100} د.أ (سعر الدون المبكّر بدل ${act.price}${best ? `، أرخص من عرض «${best.name}»` : ''}) — الدفع بالمكان`);
     if (p.ownerPlayerId) L.push('ℹ️ بالسعر المبكّر ما بتنحسب هالزيارة ختم ولاء.');
+  } else if (best?.terms.split) {
+    const hp = splitPrice(act.price, best.terms); const inPair = blocksFor(best.terms, people) * best.terms.N;
+    L.push(`🎁 عرض «${best.name}»: ${hp} د.أ لكل واحد بدل ${act.price}${people > inPair ? ` (لـ${inPair} منكم)` : ''} — الدفع بالمكان.`);
+    L.push(SPLIT_RULES(act.price));
   } else if (best) {
     L.push(`💰 ${people} × ${act.price} = ${full} − ${best.free * act.price} (عرض «${best.name}») = ${best.pay * act.price} د.أ — الدفع بالمكان`);
     L.push(`🎁 العرض على الحضور الفعليّ: لازم تكونوا ${blocksFor(best.terms, people) * best.terms.N} على الباب.`);
@@ -441,10 +463,11 @@ export async function planGroup(p: { activityId: number; ownerPhone: string; own
   } else {
     L.push(`💰 ${people > 1 ? `${people} × ${act.price} = ${full}` : act.price} د.أ — الدفع بالمكان`);
     const nu = ev.nudge;
-    if (nu?.nudge) L.push(`💡 باقي ${nu.nudge.need === 1 ? 'صديق واحد' : `${nu.nudge.need} أصدقاء`} وبصير ${nu.nudge.free === 1 ? 'واحد منكم' : `${nu.nudge.free} منكم`} ببلاش (عرض «${nu.name}»).`);
+    if (nu?.nudge && nu.terms.split) L.push(`💡 ضيف ${nu.nudge.need === 1 ? 'صاحبك' : `${nu.nudge.need} أصحاب`} وبتصير دخوليّة كل واحد ${splitPrice(act.price, nu.terms)} بدل ${act.price} (عرض «${nu.name}»).`);
+    else if (nu?.nudge) L.push(`💡 باقي ${nu.nudge.need === 1 ? 'صديق واحد' : `${nu.nudge.need} أصدقاء`} وبصير ${nu.nudge.free === 1 ? 'واحد منكم' : `${nu.nudge.free} منكم`} ببلاش (عرض «${nu.name}»).`);
     const b0 = blocked[0]; if (b0) L.push(`ℹ️ عرض «${b0.name}» ما بينطبق: ${b0.reasons.find(r => r.customer)!.text}.`);
   }
-  if (okCount) L.push('📱 أصحابك بيوصلهم إشعار يأكّدوا فيه، واللي ما عنده حساب بيرتبط لحالو أوّل ما يحجز من التطبيق بنفس الرقم.');
+  if (okCount) L.push(best?.terms.split && !useEarly ? SPLIT_HOW : '📱 أصحابك بيوصلهم إشعار يأكّدوا فيه، واللي ما عنده حساب بيرتبط لحالو أوّل ما يحجز من التطبيق بنفس الرقم.');
   L.push('', okCount ? 'أثبّت المجموعة؟' : 'ما في رقم صالح — صحّحلي الأرقام وابعتها كمان مرّة.');
   if (!early && earlyStrike) L.splice(L.length - 1, 0, 'ℹ️ السعر المبكّر مش متاح بهالحجز لأنّك ما حضرت حجزك الأخير — بيرجعلك بالحجز اللي بعده.');
   return { activity: act, members, okCount, people, declared, best, nudge: ev.nudge, blocked, existingPeople: bk?.people ?? null, card: L.join('\n'), early, useEarly, earlyStrike };
@@ -464,6 +487,16 @@ export async function commitGroup(p: {
 }): Promise<{ ok: true; text: string; groupId: number } | { ok: false; text: string }> {
   const db = getDB(); if (!db) return { ok: false, text: 'صار خلل 🙏 جرّب بعد شوي.' };
   const ownerName = p.conv.displayName || p.conv.phone;
+  // 🤝 صاحبه سبقه وضمّه لمجموعته، والآن يسمّيه هو ⟵ هذا تأكيدُه لا مجموعةٌ ثانية
+  {
+    const { pendingPairInvites } = await import('./pair-price.service.js');
+    const inv = (await pendingPairInvites({ phone: p.conv.phone, playerId: p.conv.playerId, activityId: p.activityId }))
+      .find((i) => i.status === 'booked' && p.members.some((m) => normalizeLocalPhone(String(m.phone || '')) === i.ownerPhone));
+    if (inv) {
+      const [m] = await db.select().from(bookingGroupMembers).where(eq(bookingGroupMembers.id, inv.memberId)).limit(1);
+      if (m) { await acceptMember(m); return { ok: true, text: `تمّ ✓ أكّدت حجزك مع ${inv.ownerName} على «${inv.activityName}».${await pairLine(m.activityId, m.groupId)}`, groupId: m.groupId }; }
+    }
+  }
   const plan = await planGroup({ activityId: p.activityId, ownerPhone: p.conv.phone, ownerPlayerId: p.conv.playerId, ownerName, members: p.members });
   if ('error' in plan) return { ok: false, text: plan.error };
   if (!plan.okCount) return { ok: false, text: 'ما في رقم صالح بالقائمة 🙏 ابعتلي الأسماء والأرقام كمان مرّة.' };
@@ -471,6 +504,19 @@ export async function commitGroup(p: {
   const best = plan.best;
   const toBook = plan.members.filter(m => m.ok && !m.alreadyInGroup);
   if (!toBook.length && !plan.members.some(m => m.alreadyInGroup)) return { ok: false, text: 'ما في رقم صالح بالقائمة 🙏 ابعتلي الأسماء والأرقام كمان مرّة.' };
+
+  // 🤝 سعر الاثنين: الشخص في زوجٍ واحد. مدعوٌّ لم يؤكّد وجاب صاحباً غيره ⟵ يخرج من الأولى ويُبلَّغ صاحبها؛ مؤكِّدٌ ⟵ يبقى معها
+  if (best?.terms.split && !plan.useEarly) {
+    const [mine] = await db.select().from(bookingGroupMembers).where(and(eq(bookingGroupMembers.activityId, p.activityId), inArray(bookingGroupMembers.status, ['booked', 'joined']),
+      or(eq(bookingGroupMembers.phone, p.conv.phone), p.conv.playerId ? eq(bookingGroupMembers.playerId, p.conv.playerId) : sql`false`))).limit(1);
+    if (mine) {
+      const [og] = await db.select({ name: bookingGroups.ownerName }).from(bookingGroups).where(eq(bookingGroups.id, mine.groupId)).limit(1);
+      if (mine.status === 'joined') return { ok: false, text: `إنت مأكّد حجزك مع ${og?.name || 'صاحبك'} على هالفعاليّة، والعرض لكل اثنين سوا. إذا بدك تغيّر، كلّم الإدارة 🙏` };
+      await db.update(bookingGroupMembers).set({ status: 'removed', updatedAt: new Date() } as any).where(eq(bookingGroupMembers.id, mine.id));
+      if (mine.bookingId) await db.update(bookings).set({ createdBy: p.botTag, groupId: null } as any).where(eq(bookings.id, mine.bookingId));
+      await shrinkGroup(mine.groupId, `ℹ️ ${mine.name} جاي مع صاحب ثاني — طلع من مجموعتك.`);
+    }
+  }
 
   let result: any;
   try { result = await db.transaction(async (tx: any) => {
@@ -502,8 +548,8 @@ export async function commitGroup(p: {
       // اكتمل للتوّ بين البطاقة والضغطة؟ صاحبُ الأولويّة يأخذ من حصّته المحجوزة فلا يُردّ
       if (!already && !best!.priority && like.maxGroups > 0 && Number(u?.n || 0) >= like.maxGroups) offerId = null;
     }
-    const terms = best && offerId ? { N: best.terms.N, K: best.terms.K, repeat: best.terms.repeat, price: act.price, name: best.name, at: new Date().toISOString() } : {};
-    const promisedFree = offerId && best ? best.free : 0;
+    const terms = best && offerId ? { N: best.terms.N, K: best.terms.K, repeat: best.terms.repeat, ...(best.terms.split ? { split: true } : {}), price: act.price, name: best.name, at: new Date().toISOString() } : {};
+    const promisedFree = offerId && best && !best.terms.split ? best.free : 0;   // سعر الاثنين: لا مقعد مجّانيّ، السعر على الصفوف نفسها
 
     // ① حجزُ صاحب المجموعة في المتابعة
     const [ex] = await tx.select().from(reservations).where(and(
@@ -557,6 +603,8 @@ export async function commitGroup(p: {
         // حجز نفسه أصلاً ⟵ يُربط حجزه القائم ولا يُكرَّر
         status = 'joined'; bookingId = m.existingBookingId;
         await tx.update(bookings).set({ groupId } as any).where(eq(bookings.id, m.existingBookingId));
+      } else if (m.selfReserved && !m.playerId) {
+        status = 'joined';   // ثبّت حجزه بنفسه عبر الدون
       } else if (m.playerId) {
         // له حساب ⟵ حجزٌ مستقلّ باسم حسابه، بوسم المجموعة (لا يُحتسب ختماً حتّى يؤكّد هو)
         const [pl] = await tx.select({ isFree: players.isFreeAccount, name: players.name }).from(players).where(eq(players.id, m.playerId)).limit(1);
@@ -612,18 +660,26 @@ export async function commitGroup(p: {
     }
   } catch (e: any) { console.warn('⚠️ group early price:', e?.message); }
 
+  // ④″ 🤝 سعر الاثنين: صاحبٌ كان حاجزاً أصلاً ⟵ السعر نزل من الآن
+  if (result.offerId && best?.terms.split) await trySyncPairs(p.activityId);
+
   // ⑤ دعواتُ أصحاب الحسابات: إشعارٌ بـ«تمام · مش أنا» — ورسالةُ واتساب إن كانت نافذته مفتوحة
-  for (const inv of result.invites) void inviteMember(inv.playerId, inv.token, ownerName, act, p.h);
+  for (const inv of result.invites) void inviteMember(inv.playerId, inv.token, ownerName, act, p.h, result.offerId && best?.terms.split ? { half: splitPrice(act.price, best.terms), base: act.price } : null);
 
   const L: string[] = [`تمّ ✓ ثبّتت مجموعتك على «${act.name}» — ${fmtWhen(act.date)}.`];
   if (earlyLine) L.push(earlyLine);
+  else if (result.offerId && best?.terms.split) {
+    const on = (await pairLine(p.activityId, result.groupId)).trim();
+    L.push(on || `🎁 عرض «${best.name}»: أوّل ما يأكّد صاحبك بتنزل دخوليّة كل واحد لـ${splitPrice(act.price, best.terms)} د.أ بدل ${act.price}، وبنخبرك.`);
+    L.push(SPLIT_RULES(act.price));
+  }
   else if (result.offerId && best) {
     L.push(`🎁 عرض «${best.name}» محفوظ باسمك: ${best.pay} بتدفعوا و${best.free === 1 ? 'واحد' : best.free} ببلاش (${jod(best.pay * act.price)} بدل ${jod(plan.people * act.price)}).`);
     L.push('العرض بيتحسب على الحضور الفعليّ عند الباب.');
   } else if (best && !result.offerId && !plan.useEarly) {
     L.push('⚠️ العرض اكتمل للتوّ قبل التثبيت — مجموعتك مسجّلة بالسعر العاديّ.');
   }
-  L.push('📱 أصحابك بيوصلهم إشعار يأكّدوا فيه، واللي ما عنده حساب بيرتبط لحالو أوّل ما يحجز من التطبيق بنفس الرقم.');
+  L.push(result.offerId && best?.terms.split ? SPLIT_HOW : '📱 أصحابك بيوصلهم إشعار يأكّدوا فيه، واللي ما عنده حساب بيرتبط لحالو أوّل ما يحجز من التطبيق بنفس الرقم.');
   // 📋 رسالة التثبيت لصاحب المجموعة بعد هذا الردّ بثوانٍ (القرار ٧) — وكلّ صاحبٍ تصله لحظة قبوله
   try {
     const { scheduleReservationConfirm } = await import('./reservation-confirm.service.js');
@@ -633,14 +689,22 @@ export async function commitGroup(p: {
   return { ok: true, text: L.join('\n'), groupId: result.groupId };
 }
 
-async function inviteMember(playerId: number, token: string, ownerName: string, act: ActivityInfo, h: CommitHelpers) {
+/** «\n🎁 ثبت العرض…» إن نزل السعر فعلاً على المجموعة الآن — وإلّا لا شيء (لا وعدَ قبل وقته) */
+async function pairLine(activityId: number, groupId: number): Promise<string> {
+  try {
+    const g = await pairGroup(activityId, groupId);
+    return g?.active ? `\n🎁 ثبت العرض: ${g.half} د.أ لكل واحد فيكم بدل ${g.base}. لازم تحضروا ${g.N === 2 ? 'الاثنين' : 'كلّكم'}.` : '';
+  } catch { return ''; }
+}
+
+async function inviteMember(playerId: number, token: string, ownerName: string, act: ActivityInfo, h: CommitHelpers, pair: { half: number; base: number } | null = null) {
   if (String(act?.name || '').startsWith('🧪')) return;   // فعاليّات الفحص لا تُرسل لأحد
   const { kunyaFirst } = await import('./friends.service.js');
   const first = kunyaFirst(ownerName);   // «أبو لين» لا «أبو» (كان: الكلمة الأولى وحدها)
   const url = `/g/${token}`;
   try {
     const { sendPushToPlayer } = await import('./fcm.service.js');
-    await sendPushToPlayer(playerId, `👥 ${first} ضمّك لمجموعته`, `على «${act.name}» ${fmtWhen(act.date)} — اضغط لتأكّد أو «مش أنا»`, 'group_invite', { url });
+    await sendPushToPlayer(playerId, `👥 ${first} ضمّك لمجموعته`, pair ? `أكّد حجزك على «${act.name}» وبتصير دخوليّة كل واحد فيكم ${pair.half} بدل ${pair.base} د.أ` : `على «${act.name}» ${fmtWhen(act.date)} — اضغط لتأكّد أو «مش أنا»`, 'group_invite', { url });
   } catch (e: any) { console.warn('⚠️ group invite push:', e?.message); }
   // واتساب: فقط إن كانت له نافذةٌ مفتوحة — لا نبدأ محادثة مع أحد
   try {
@@ -651,7 +715,7 @@ async function inviteMember(playerId: number, token: string, ownerName: string, 
     if (!conv) return;
     await h.sendMessage({ kind: 'group_offer', conversationId: conv.id, source: 'system', lane: 'timely', interactive: {
       type: 'button',
-      body: { text: `👥 ${first} ضمّك لمجموعته على «${act.name}» (${fmtWhen(act.date)}).\nانحجزلك مقعد باسمك — أكّد إنك جاي، أو قلّي إذا مش إنت.` },
+      body: { text: `👥 ${first} ضمّك لمجموعته على «${act.name}» (${fmtWhen(act.date)}).\nانحجزلك مقعد باسمك — أكّد إنك جاي، أو قلّي إذا مش إنت.${pair ? `\n🎁 إذا أكّدت بتصير دخوليّة كل واحد فيكم ${pair.half} د.أ بدل ${pair.base}. بدون تأكيدك كل واحد بيدفع ${pair.base}.` : ''}` },
       action: { buttons: [
         { type: 'reply', reply: { id: `grpm_ok:${token}`, title: 'تمام ✓' } },
         { type: 'reply', reply: { id: `grpm_no:${token}`, title: 'مش أنا' } },
@@ -673,8 +737,28 @@ export async function linkOnAppBooking(p: { playerId: number | null; phone: stri
   await db.update(bookingGroupMembers).set({ status: 'joined', playerId: p.playerId, bookingId: p.bookingId, acceptedAt: new Date(), updatedAt: new Date() } as any)
     .where(eq(bookingGroupMembers.id, m.id));
   await db.update(bookings).set({ groupId: m.groupId } as any).where(eq(bookings.id, p.bookingId));
-  void tellOwner(m.groupId, `✅ ${m.name} ثبّت حجزه من التطبيق وصار ضمن مجموعتك.`);
+  await trySyncPairs(p.activityId);
+  void tellOwner(m.groupId, `✅ ${m.name} ثبّت حجزه من التطبيق وصار ضمن مجموعتك.${await pairLine(p.activityId, m.groupId)}`);
   return { linked: true, groupId: m.groupId };
+}
+/**
+ * صديقٌ مدعوّ ثبّت حجزه عبر الدون (لا التطبيق): بحسابٍ (صفّ مرآة) أو بلا حساب (متابعةٌ وحدها) —
+ * تأكيدٌ كغيره. كان الربط لحجز التطبيق وحده فيبقى «بانتظار» وهو مثبَّت.
+ */
+export async function linkOnBotReservation(p: { playerId: number | null; phone: string; activityId: number }): Promise<{ linked: boolean; line: string }> {
+  const db = getDB(); if (!db || !p.phone) return { linked: false, line: '' };
+  const [m] = await db.select().from(bookingGroupMembers).where(and(
+    eq(bookingGroupMembers.activityId, p.activityId), eq(bookingGroupMembers.phone, p.phone), eq(bookingGroupMembers.status, 'pending'),
+  )).limit(1);
+  if (!m) return { linked: false, line: '' };
+  const [bk] = await db.select({ id: bookings.id }).from(bookings).where(and(eq(bookings.activityId, p.activityId), isNull(bookings.deletedAt),
+    or(eq(bookings.phone, p.phone), p.playerId ? eq(bookings.playerId, p.playerId) : sql`false`))).limit(1);
+  await db.update(bookingGroupMembers).set({ status: 'joined', playerId: p.playerId, bookingId: bk?.id ?? null, acceptedAt: new Date(), updatedAt: new Date() } as any).where(eq(bookingGroupMembers.id, m.id));
+  if (bk) await db.update(bookings).set({ groupId: m.groupId } as any).where(eq(bookings.id, bk.id));
+  await trySyncPairs(p.activityId);
+  const line = await pairLine(p.activityId, m.groupId);
+  void tellOwner(m.groupId, `✅ ${m.name} ثبّت حجزه وصار ضمن مجموعتك.${line}`);
+  return { linked: true, line };
 }
 /**
  * صديقٌ له حساب حجزته المجموعة، ثمّ ضغط «احجز» في التطبيق: هذا **تأكيدٌ** لا تكرار.
@@ -697,7 +781,8 @@ async function acceptMember(m: any): Promise<void> {
   await db.update(bookingGroupMembers).set({ status: 'joined', acceptedAt: new Date(), updatedAt: new Date() } as any).where(eq(bookingGroupMembers.id, m.id));
   // 🎟️ أكّد بنفسه ⟵ يُحتسب ختماً كحجز التطبيق (loyalty.service يقرأ created_by عند العرض)
   if (m.bookingId) await db.update(bookings).set({ createdBy: 'player-app' } as any).where(and(eq(bookings.id, m.bookingId), eq(bookings.createdBy, GROUP_BOOKING_TAG)));
-  void tellOwner(m.groupId, `✅ ${m.name} أكّد إنّه جاي معك.`);
+  await trySyncPairs(m.activityId);
+  void tellOwner(m.groupId, `✅ ${m.name} أكّد إنّه جاي معك.${await pairLine(m.activityId, m.groupId)}`);
   // 📋 قبل الدعوة ⟵ رسالة التثبيت باسمه (القرار ٧)
   import('./reservation-confirm.service.js').then(x => x.scheduleMemberConfirm(Number(m.id))).catch(() => {});
 }
@@ -707,7 +792,9 @@ export async function inviteInfo(token: string): Promise<any | null> {
   if (!m) return null;
   const [g] = await db.select().from(bookingGroups).where(eq(bookingGroups.id, m.groupId)).limit(1);
   const act = await loadActivity(m.activityId);
+  const gt: any = g?.terms || {};
   return {
+    pair: gt.split && act ? { half: splitPrice(act.price, { N: Number(gt.N), K: Number(gt.K) }), base: act.price } : null,
     status: m.status, memberName: m.name,
     ownerFirstName: (await import('./friends.service.js')).kunyaFirst(String(g?.ownerName || '')),
     ownerPlayerId: g?.ownerPlayerId ?? null,
@@ -763,10 +850,11 @@ export async function refreshGroupOffer(groupId: number): Promise<{ offerId: num
   const best = ev.best;
   if (!best || (g.offerId != null && Number(g.offerId) !== best.offerId)) return { offerId: g.offerId ?? null, free: Number(g.promisedFree || 0) };
   const act = await loadActivity(g.activityId);
-  const terms = { N: best.terms.N, K: best.terms.K, repeat: best.terms.repeat, price: act?.price ?? 0, name: best.name, at: new Date().toISOString() };
-  await db.update(bookingGroups).set({ offerId: best.offerId, terms, promisedFree: best.free, declaredPeople: Math.max(Number(g.declaredPeople || 1), people), updatedAt: new Date() } as any)
+  const terms = { N: best.terms.N, K: best.terms.K, repeat: best.terms.repeat, ...(best.terms.split ? { split: true } : {}), price: act?.price ?? 0, name: best.name, at: new Date().toISOString() };
+  await db.update(bookingGroups).set({ offerId: best.offerId, terms, promisedFree: best.terms.split ? 0 : best.free, declaredPeople: Math.max(Number(g.declaredPeople || 1), people), updatedAt: new Date() } as any)
     .where(eq(bookingGroups.id, groupId));
-  return { offerId: best.offerId, free: best.free, name: best.name };
+  if (best.terms.split) await trySyncPairs(g.activityId);
+  return { offerId: best.offerId, free: best.terms.split ? 0 : best.free, name: best.name };
 }
 
 async function shrinkGroup(groupId: number, why: string): Promise<void> {
@@ -775,12 +863,18 @@ async function shrinkGroup(groupId: number, why: string): Promise<void> {
   if (!g || g.status === 'void') return;
   const declared = Math.max(1, Number(g.declaredPeople || 1) - 1);
   const t: any = g.terms || {};
-  const promised = t.N ? freeFor({ N: t.N, K: t.K, repeat: !!t.repeat }, declared) : 0;
+  const promised = t.N && !t.split ? freeFor({ N: t.N, K: t.K, repeat: !!t.repeat }, declared) : 0;
   await db.update(bookingGroups).set({ declaredPeople: declared, promisedFree: promised, updatedAt: new Date() } as any).where(eq(bookingGroups.id, groupId));
   if (g.reservationId) await db.update(reservations).set({ peopleCount: sql`GREATEST(COALESCE(${reservations.peopleCount}, 1) - 1, 1)`, updatedAt: new Date() } as any)
     .where(eq(reservations.id, g.reservationId));
   let msg = why;
-  if (t.N && promised < Number(g.promisedFree || 0)) {
+  if (t.split) {
+    await trySyncPairs(g.activityId);
+    const on = await pairLine(g.activityId, groupId);
+    const act = await loadActivity(g.activityId);
+    msg += on || `\nهلّق كل واحد بيدفع عن حاله ${act?.price ?? t.price} د.أ. ضيف صاحب ثاني وبيرجع العرض.`;
+  }
+  if (t.N && !t.split && promised < Number(g.promisedFree || 0)) {
     const need = t.N - (declared % t.N || t.N);
     msg += promised === 0
       ? `\nصرتوا ${declared} — عرض «${t.name}» بدّه ${t.N}. ضيف ${need === 0 ? t.N - declared : need} وبرجعلكم العرض.`
@@ -823,8 +917,10 @@ export async function onReservationDeleted(reservationId: number): Promise<void>
     for (const g of groups) {
       await db.update(bookingGroups).set({ status: 'void', updatedAt: new Date() } as any).where(eq(bookingGroups.id, g.id));
       await db.update(bookingGroupMembers).set({ status: 'removed', updatedAt: new Date() } as any)
-        .where(and(eq(bookingGroupMembers.groupId, g.id), eq(bookingGroupMembers.status, 'pending')));
+        // سعر الاثنين: كلّ الأعضاء يخرجون — وإلّا بقي رقمُ صاحبه «في مجموعة» مُلغاة فلا يُضاف لغيرها
+        .where(and(eq(bookingGroupMembers.groupId, g.id), (g.terms as any)?.split ? inArray(bookingGroupMembers.status, ['pending', 'booked', 'joined']) : eq(bookingGroupMembers.status, 'pending')));
       await db.update(bookings).set({ groupId: null } as any).where(eq(bookings.groupId, g.id));
+      if ((g.terms as any)?.split) await trySyncPairs(g.activityId);
     }
   } catch (e: any) { console.warn('⚠️ offers onReservationDeleted:', e?.message); }
 }
@@ -857,6 +953,7 @@ export async function groupsForActivity(activityId: number): Promise<any[]> {
   const db = getDB(); if (!db) return [];
   const gs = await db.select().from(bookingGroups).where(and(eq(bookingGroups.activityId, activityId), sql`${bookingGroups.status} <> 'void'`)).orderBy(bookingGroups.id);
   const out: any[] = [];
+  const pairs = gs.some((g: any) => g.terms?.split) ? new Map((await pairGroups(activityId)).map((x) => [x.groupId, x])) : new Map();
   for (const g of gs) {
     const members = await db.select().from(bookingGroupMembers).where(eq(bookingGroupMembers.groupId, g.id)).orderBy(bookingGroupMembers.id);
     const rows = await db.select({
@@ -869,7 +966,7 @@ export async function groupsForActivity(activityId: number): Promise<any[]> {
     out.push({
       id: g.id, ownerName: g.ownerName, ownerPhone: g.ownerPhone, status: g.status, source: g.source, priority: g.priority,
       declaredPeople: g.declaredPeople, promisedFree: g.promisedFree, settledFree: g.settledFree, settledAt: g.settledAt, settledBy: g.settledBy,
-      terms: t, offerId: g.offerId, createdAt: g.createdAt,
+      terms: t, offerId: g.offerId, createdAt: g.createdAt, pair: pairs.get(g.id) ?? null,
       members: members.map((m: any) => ({ id: m.id, name: m.name, phone: m.phone, status: m.status, bookingId: m.bookingId, hasAccount: !!m.playerId, acceptedAt: m.acceptedAt })),
       bookings: rows.map((r: any) => ({ ...r, paidAmount: Number(r.paidAmount || 0), freeAccount: !!r.isFree && !r.offerFree && !r.loyaltyRewardId, loyalty: !!r.loyaltyRewardId })),
       preview,
@@ -886,6 +983,7 @@ export async function settleGroup(groupId: number, present: number[], by: string
   const [g] = await db.select().from(bookingGroups).where(eq(bookingGroups.id, groupId)).limit(1);
   if (!g || g.status === 'void') return { ok: false, free: 0, freeIds: [], error: 'المجموعة غير موجودة' };
   const t: any = g.terms || {};
+  if (t.split) return { ok: false, free: 0, freeIds: [], error: 'هذا العرض يُحسب تلقائيّاً على سعر كلّ واحد — لا حسم يدويّ' };
   // ① تراجعٌ عن أيّ حسمٍ سابق
   await db.update(bookings).set({ offerFree: false, isFree: false, isPaid: false, paidAmount: '0' } as any)
     .where(and(eq(bookings.groupId, groupId), eq(bookings.offerFree, true), isNull(bookings.deletedAt)));
@@ -925,7 +1023,7 @@ async function reachable(conv: any): Promise<boolean> {
 }
 void H;
 export function notifyText(o: OfferLike & { name: string }, act: ActivityInfo, b: { name: string; people: number }): { text: string; qualifies: boolean; target: number } {
-  const t: Terms = { N: o.N, K: o.K, repeat: o.repeat };
+  const t: Terms = { N: o.N, K: o.K, repeat: o.repeat, ...(o.split ? { split: true } : {}) };
   const first = String(b.name || '').split(/\s+/)[0] || '';
   const qualifies = freeFor(t, b.people) > 0;
   const need = blocksFor(t, b.people) === 0 ? t.N - b.people : t.N - (b.people % t.N || t.N);
@@ -933,12 +1031,16 @@ export function notifyText(o: OfferLike & { name: string }, act: ActivityInfo, b
   const fr = freeFor(t, target);
   const [, pe] = priorityWindow(o);
   const L = [`أهلاً ${first} 🎭`, `حجزك على «${act.name}» (${fmtWhen(act.date)}) لـ${pplAr(b.people)}.`, '', `🎁 انطلق عرض «${o.name}»: ${ruleText(t)}.`];
-  if (qualifies) {
+  if (t.split) {
+    const hp = splitPrice(act.price, t);
+    L.push(qualifies ? `ابعتلي اسم ورقم صاحبك، وأوّل ما يأكّد حجزه بتصير دخوليّة كل واحد ${hp} د.أ بدل ${act.price}.` : `جاي معك صاحبك؟ ابعتلي اسمه ورقمه، وأوّل ما يأكّد حجزه بتصير دخوليّة كل واحد ${hp} د.أ بدل ${act.price}.`);
+    L.push(SPLIT_RULES(act.price));
+  } else if (qualifies) {
     L.push(`✅ عددكم بيستاهل العرض: ${fr === 1 ? 'واحد منكم' : `${fr} منكم`} ببلاش — بس ابعتلي اسم ورقم كل واحد من أصحابك لنثبّته باسمك.`);
   } else {
     L.push(`لو صرتوا ${target} بتدفعوا ${target - fr} بس — ${jod((target - fr) * act.price)} بدل ${jod(target * act.price)}.`);
   }
-  if (o.priorityHours > 0) L.push(`⭐ لأنك حاجز من قبل: العرض محفوظلك حتّى ${fmtWhen(pe)} حتّى لو اكتمل العدد.`);
+  if (o.priorityHours > 0 && !(t.split && !o.maxGroups)) L.push(`⭐ لأنك حاجز من قبل: العرض محفوظلك حتّى ${fmtWhen(pe)} حتّى لو اكتمل العدد.`);
   return { text: L.join('\n') + OPTOUT_FOOTER, qualifies, target };
 }
 export async function notifyPreview(offerId: number): Promise<any> {
@@ -1042,7 +1144,9 @@ export async function offerFactsLines(now = Date.now()): Promise<string[]> {
     const o = toLike(r);
     lines.push(`- 🎟️ عرض حجز «${r.name}» (offer ${r.id}): ${ruleText(o)} — على: ${acts.map(a => `${a.name} ${fmtWhen(a.date, false)} (activity ${a.id})`).join('، ')}`
       + ` — الحجز حتّى ${fmtWhen(o.bookUntil)} وقبل الفعاليّة بـ${o.leadHours} ساعات${o.maxGroups ? ` — لأوّل ${o.maxGroups} مجموعات` : ''}`
-      + ` — يُطلب اسمُ ورقمُ كلّ صديق ثمّ set_group_members، ويُحسب على الحضور الفعليّ.`);
+      + (o.split
+        ? ` — ${acts.map(a => `${splitPrice(a.price, o)} د.أ لكلّ واحد بدل ${a.price}`)[0]}. شرطه أن يؤكّد الصديق حجزه بنفسه قبل اللعبة ويحضر الاثنان؛ وإلّا كلّ واحد يدفع السعر العاديّ. لا أحد يدخل ببلاش. السعر ينزل تلقائيّاً. قبل أيّ حجز فرديّ على هذه الفعاليّة استدعِ ask_confirmation فوراً: بطاقتها هي التي تسأله إن كان صاحبه معه. إن أعطاك اسم صاحبه ورقمه: set_group_members.`
+        : ` — يُطلب اسمُ ورقمُ كلّ صديق ثمّ set_group_members، ويُحسب على الحضور الفعليّ.`));
   }
   return lines;
 }
@@ -1062,8 +1166,9 @@ export async function announcementFor(conv: any, explained: number[] = [], now =
     if (!r.announce || done[String(r.id)]) continue;
     const acts = await bookableActs(r, now, cityId);
     if (!acts.length) continue;
-    const o = toLike(r); const t: Terms = { N: o.N, K: o.K, repeat: o.repeat };
+    const o = toLike(r); const t: Terms = { N: o.N, K: o.K, repeat: o.repeat, ...(o.split ? { split: true } : {}) };
     ids.push(r.id);
+    if (explained.includes(r.id) && o.split) { parts.push(`📌 ${SPLIT_RULES(acts[0].price).replace(/^⚠️ /, '')}`); continue; }
     if (explained.includes(r.id)) {
       parts.push(`📌 شروط عرض «${r.name}»: الحجز حتّى ${fmtWhen(o.bookUntil)} وقبل الفعاليّة بـ${o.leadHours} ساعات${o.maxGroups ? `، لأوّل ${o.maxGroups} مجموعات` : ''} — ولتاخده ابعتلي اسم ورقم كل واحد من أصحابك. العرض على الحضور الفعليّ.`);
       continue;
@@ -1081,6 +1186,14 @@ export async function announcementFor(conv: any, explained: number[] = [], now =
       continue;
     }
     const custom = String(r.announceText || '').trim();
+    if (!custom && o.split) {
+      parts.push([
+        `🎁 عرض «${r.name}»: ${ruleText(t)} — ${splitPrice(acts[0].price, t)} د.أ بدل ${acts[0].price}.`,
+        `📅 على: ${acts.map(a => `${a.name} ${fmtWhen(a.date, false)}`).join('، ')}.`,
+        `📌 لتاخده ابعتلي اسم ورقم صاحبك. ${SPLIT_RULES(acts[0].price).replace(/^⚠️ /, '')}`,
+      ].join('\n'));
+      continue;
+    }
     parts.push(custom || [
       `🎁 عرض «${r.name}»: ${ruleText(t)}.`,
       `📅 على: ${acts.map(a => `${a.name} ${fmtWhen(a.date, false)}`).join('، ')}.`,
@@ -1095,11 +1208,30 @@ export async function markAnnounced(convId: number, offerIds: number[]): Promise
   await db.update(waConversations).set({ offersAnnounced: sql`COALESCE(${waConversations.offersAnnounced}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb` } as any)
     .where(eq(waConversations.id, convId));
 }
+/** عرض «سعر الاثنين» المتاح لهذا الشخص على الفعاليّة لو جاب صاحبه — أو null. يقرؤه الدون والتطبيق قبل التثبيت */
+export async function splitOfferFor(p: { activityId: number; phone: string; playerId?: number | null }): Promise<{ offerId: number; name: string; half: number; base: number; N: number } | null> {
+  try {
+    const rows = (await offersTargeting(p.activityId)).filter((r: any) => r.split === true && r.status === 'live');
+    if (!rows.length) return null;
+    const ev = await evaluateForCustomer({ activityId: p.activityId, people: Number(rows[0].groupSize), phone: p.phone, playerId: p.playerId ?? null });
+    const e = ev.evals.find((x) => x.ok && x.terms.split);
+    if (!e || !ev.activity || !(ev.activity.price > 0)) return null;
+    return { offerId: e.offerId, name: e.name, half: splitPrice(ev.activity.price, e.terms), base: ev.activity.price, N: e.terms.N };
+  } catch { return null; }
+}
 /** ملخّصٌ قصير للقائمة التفاعليّة وأداة الفعاليّات: «🎁 ٤+١» */
-export async function offerBadgesFor(activityIds: number[], now = Date.now()): Promise<Map<number, { id: number; name: string; rule: string; tag: string }>> {
-  const out = new Map<number, { id: number; name: string; rule: string; tag: string }>();
+export async function offerBadgesFor(activityIds: number[], now = Date.now()): Promise<Map<number, { id: number; name: string; rule: string; tag: string; split?: { half: number; base: number; N: number } }>> {
+  const out = new Map<number, { id: number; name: string; rule: string; tag: string; split?: { half: number; base: number; N: number } }>();
   for (const r of await liveOfferRows(now)) {
-    const o = toLike(r); const t: Terms = { N: o.N, K: o.K, repeat: o.repeat };
+    const o = toLike(r); const t: Terms = { N: o.N, K: o.K, repeat: o.repeat, ...(o.split ? { split: true } : {}) };
+    if (t.split) {
+      for (const id of actIdsOf(r)) if (activityIds.includes(id) && !out.has(id)) {
+        const a = await loadActivity(id); if (!a || a.isTest || new Date(a.date).getTime() <= now) continue;
+        const half = splitPrice(a.price, t);
+        out.set(id, { id: r.id, name: r.name, rule: ruleText(t), tag: `🎁 ${half} بدل ${a.price} د.أ`, split: { half, base: a.price, N: t.N } });
+      }
+      continue;
+    }
     const tag = t.N - t.K === 1 ? `🎁 ${t.K}+1` : `🎁 ${t.N} بسعر ${t.K}`;
     for (const id of actIdsOf(r)) if (activityIds.includes(id) && !out.has(id)) out.set(id, { id: r.id, name: r.name, rule: ruleText(t), tag });
   }
@@ -1170,6 +1302,8 @@ export interface OfferInput {
   announce: boolean; announceText?: string; notifyExisting: boolean; status?: string;
   /** ق٢٣: كلّ فعاليّات هذه الأيّام (٠ الأحد … ٦ السبت) بين بداية العرض ونهايته تُضاف تلقائيّاً */
   weekdays?: number[]; excludeIds?: number[];
+  /** «سعر الاثنين»: ينزل سعر كلّ واحد بدل أن يدخل واحدٌ مجّاناً */
+  split?: boolean;
 }
 const dayList = (v: any) => [...new Set((Array.isArray(v) ? v : []).map(Number).filter((d: number) => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
 export async function validateOffer(i: OfferInput): Promise<string | null> {
@@ -1193,7 +1327,7 @@ export async function validateOffer(i: OfferInput): Promise<string | null> {
 }
 export function offerValues(i: OfferInput) {
   return {
-    name: String(i.name).trim(), groupSize: Number(i.groupSize), payFor: Number(i.payFor), repeat: !!i.repeat,
+    split: i.split === true, name: String(i.name).trim(), groupSize: Number(i.groupSize), payFor: Number(i.payFor), repeat: !!i.repeat,
     bookFrom: new Date(i.bookFrom), bookUntil: new Date(i.bookUntil), leadHours: Number(i.leadHours),
     activityIds: [...new Set((i.activityIds || []).map(Number).filter(Number.isFinite))]
       .filter((id) => !(i.excludeIds || []).map(Number).includes(id)), maxGroups: Number(i.maxGroups),

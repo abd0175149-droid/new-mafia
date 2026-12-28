@@ -162,6 +162,17 @@ export async function previewFriendsBooking(owner: { playerId: number; phone: st
   const ev = await O.evaluateForCustomer({ activityId: i.activityId, people: named, phone: owner.phone, playerId: owner.playerId });
   const base = Number(act.price) || 0;
   const best = named > 1 ? ev.best : null;
+  // 🤝 سعر الاثنين: لا مجّانيّ — سعرُ كلّ واحد ينزل بعد تأكيد الجميع. `offer` فارغ كي لا يقول تطبيقٌ قديم «واحد ببلاش»
+  if (best?.terms.split) {
+    const { splitPrice } = await import('./pair-price.service.js');
+    const half = splitPrice(base, best.terms); const inPair = best.free * best.terms.N / (best.terms.N - best.terms.K);
+    return {
+      ok: true, activity: { id: act.id, name: act.name, price: base }, people, companions,
+      members: (plan?.members || []).map((m: any) => ({ name: m.name, ok: m.ok, reason: m.reason || null, already: !!m.existingBookingId || !!m.alreadyInGroup })),
+      total: Math.round((inPair * half + (named - inPair + companions) * base) * 100) / 100, full: Math.round(people * base * 100) / 100,
+      offer: null, nameHint: null, nudge: null, pair: { name: best.name, half, base, count: inPair },
+    };
+  }
   const nudgeEv = companions > 0 ? await O.evaluateForCustomer({ activityId: i.activityId, people, phone: owner.phone, playerId: owner.playerId }) : null;
   return {
     ok: true, activity: { id: act.id, name: act.name, price: base }, people, companions,
@@ -169,8 +180,8 @@ export async function previewFriendsBooking(owner: { playerId: number; phone: st
     total: Math.round(((best ? best.pay : named) + companions) * base * 100) / 100, full: Math.round(people * base * 100) / 100,
     offer: best ? { name: best.name, free: best.free, pay: best.pay } : null,
     // مرافقون كانوا سيأخذون العرض لو سُمّوا ⟵ تلميح «سمِّهم»
-    nameHint: nudgeEv?.best && (!best || nudgeEv.best.free > best.free) ? { name: nudgeEv.best.name, free: nudgeEv.best.free } : null,
-    nudge: !best && ev.nudge?.nudge ? { name: ev.nudge.name, need: ev.nudge.nudge.need, free: ev.nudge.nudge.free } : null,
+    nameHint: nudgeEv?.best && !nudgeEv.best.terms.split && (!best || nudgeEv.best.free > best.free) ? { name: nudgeEv.best.name, free: nudgeEv.best.free } : null,
+    nudge: !best && ev.nudge?.nudge && !ev.nudge.terms.split ? { name: ev.nudge.name, need: ev.nudge.nudge.need, free: ev.nudge.nudge.free } : null,
   };
 }
 

@@ -377,7 +377,11 @@ router.delete('/book/:activityId', authenticatePlayer, async (req: Request, res:
       ));
       const { onReservationCancelled } = await import('../services/early-price.service.js');
       for (const r of rs) {
-        if (Number(r.peopleCount || 1) <= 1) { await Cmd.cancelReservation(r.id, appWho, 'ألغاه اللاعب من التطبيق', { byCustomer: true }); continue; }
+        // 🤝 مرافقوه كلّهم أصحابٌ مسمَّون بحجوزاتهم المستقلّة ⟵ إلغاؤه إلغاءٌ كامل، ويُبلَّغون برجوع السعر
+        const [ng] = ((await db.execute(sql`SELECT COUNT(m.id)::int AS n FROM booking_groups g JOIN booking_group_members m ON m.group_id = g.id AND m.status IN ('booked', 'pending', 'joined')
+           WHERE g.reservation_id = ${r.id} AND g.status <> 'void' AND g.terms->>'split' = 'true'`)) as any).rows as any[];
+        const named = Number(ng?.n || 0);
+        if (Number(r.peopleCount || 1) - named <= 1) { await Cmd.cancelReservation(r.id, appWho, 'ألغاه اللاعب من التطبيق', { byCustomer: true }); continue; }
         // 💸 في آخر ٦ ساعات = غياب، وغيابٌ استهلكه حجزُه يعود قائماً
         await onReservationCancelled(r.id, { byCustomer: true });
         // 🔗 المرآة — نفس ما يفعله فكُّ التثبيت
@@ -451,6 +455,21 @@ router.post('/book/preview', authenticatePlayer, async (req: Request, res: Respo
     res.json({ success: true, ...r });
   } catch (err: any) { res.status(500).json({ error: err.message }); }
 });
+// 🤝 «سعر الاثنين»: دعواتٌ تنتظر تأكيده، وسعره الآن في حجوزاته مع أصحابه
+router.get('/pair-status', authenticatePlayer, async (req: Request, res: Response) => {
+  try {
+    const o = ownerOf(req);
+    const P = await import('../services/pair-price.service.js');
+    const { kunyaFirst } = await import('../services/friends.service.js');
+    const { fmtWhen } = await import('../services/booking-offers.service.js');
+    const [inv, mine] = await Promise.all([P.pendingPairInvites({ phone: o.phone, playerId: o.playerId }), P.pairStatusFor(o)]);
+    res.json({ success: true,
+      invites: inv.filter((i) => i.token && i.status === 'booked').map((i) => ({ token: i.token, activityId: i.activityId, activityName: i.activityName, when: fmtWhen(i.when), ownerName: kunyaFirst(i.ownerName), half: i.half, base: i.base })),
+      // ضمّه صاحبه برقمه قبل أن يحجز هو ⟵ حجزُه نفسه تأكيد، فلا يُسأل «معك صاحبك؟»
+      expected: inv.filter((i) => i.status === 'pending').map((i) => ({ activityId: i.activityId, ownerName: kunyaFirst(i.ownerName), half: i.half, base: i.base })),
+      mine });
+  } catch (err: any) { res.status(500).json({ error: err.message }); }
+});
 // أضف أصحاباً لحجزٍ قائم (أو مرافقين برمز انضمام)
 router.post('/book/:activityId/friends', authenticatePlayer, requireConsent, async (req: Request, res: Response) => {
   const activityId = parseInt(req.params.activityId);
@@ -464,7 +483,10 @@ router.post('/book/:activityId/friends', authenticatePlayer, requireConsent, asy
     const { bookingPolicyFresh } = await import('../services/booking-policy.service.js');
     const pol = await bookingPolicyFresh();
     const [act] = await db.select({ date: activities.date }).from(activities).where(eq(activities.id, activityId)).limit(1);
-    if (act?.date && new Date(act.date).getTime() - Date.now() < pol.changeHours * 3600e3) return res.status(409).json({ error: `بقي أقلّ من ${pol.changeHours} ساعات — التعديل عبر الإدارة` });
+    // 🤝 عرض «سعر الاثنين» مفتوح ⟵ إضافة صاحبه مسموحة حتّى بداية الفعاليّة
+    const { splitOfferFor } = await import('../services/booking-offers.service.js');
+    const so = await splitOfferFor({ activityId, phone: o.phone, playerId: o.playerId });
+    if (!so && act?.date && new Date(act.date).getTime() - Date.now() < pol.changeHours * 3600e3) return res.status(409).json({ error: `بقي أقلّ من ${pol.changeHours} ساعات — التعديل عبر الإدارة` });
     const F = await import('../services/friends.service.js');
     const r = await F.bookForFriends(o, { activityId, keys: req.body?.keys || [], newFriends: req.body?.newFriends || [], companions: Number(req.body?.companions) || 0, payer: req.body?.payer === 'owner' ? 'owner' : 'each' });
     if (!r.ok) return res.status(409).json({ error: r.error });
@@ -537,6 +559,26 @@ router.post('/book', authenticatePlayer, requireConsent, async (req: Request, re
       ))
       .limit(1);
 
+    // 🤝 عرض «سعر الاثنين»: لا حجز فرديّ قبل أن يُسأل «جاي معك صاحبك؟» ويعرف الشرط. التطبيق الجديد يرسل
+    //    جوابه (companion)، والقديم لا يعرف السؤال ⟵ يُردّ مرّةً بنصّ السؤال، وضغطتُه الثانية جوابٌ «لحالي».
+    if (!existingBooking.length && player.playerId && req.body?.companion !== 'solo'
+      && !(Array.isArray(req.body?.keys) && req.body.keys.length) && !(Array.isArray(req.body?.newFriends) && req.body.newFriends.length)) {
+      const { splitOfferFor } = await import('../services/booking-offers.service.js');
+      const { pendingPairInvites } = await import('../services/pair-price.service.js');
+      const so = await splitOfferFor({ activityId: Number(activityId), phone: player.phone, playerId: player.playerId });
+      if (so && !(await pendingPairInvites({ phone: player.phone, playerId: player.playerId, activityId: Number(activityId) })).length) {
+        const { getAux, setAux } = await import('../config/redis.js');
+        const key = `pairask:${player.playerId}:${activityId}`;
+        const asked: any = await getAux(key).catch(() => null);
+        if (!asked || Date.now() - Number(asked.at || 0) > 30 * 60e3 || req.body?.companion === 'friend') {
+          await setAux(key, { at: Date.now() }).catch(() => {});
+          const ar = (x: number) => String(x).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]).replace('.', '٫');
+          return res.status(409).json({ askCompanion: true, pair: so,
+            error: `جاي معك صاحبك؟ إذا أكّدتوا حجزكم الاثنين بتصير دخوليّة كل واحد ${ar(so.half)} د.أ بدل ${ar(so.base)}.\n\nمعك صاحبك: افتح «مين جاي معك؟» وضيفه، ولازم يأكّد حجزه هو كمان.\nلحالك: اضغط تأكيد الحجز كمان مرّة.` });
+        }
+      }
+    }
+
     if (existingBooking.length > 0) {
       // 👥 حجزٌ أنشأه صاحبٌ له ضمن مجموعة عرض ⟵ حجزُه من التطبيق = تأكيدُه بنفسه، لا «محجوز مسبقاً»
       try {
@@ -586,6 +628,11 @@ router.post('/book', authenticatePlayer, requireConsent, async (req: Request, re
 
     // التحقق من حالة الحساب المجاني
     let isFreeAccount = false;
+    // 🤝 حجز مع صاحبه على عرض «سعر الاثنين» ⟵ زيارة الولاء تبقى له: الدخول المجّانيّ يكسر الزوج فيدفع صاحبه كاملاً
+    if ((req.body?.keys?.length || req.body?.newFriends?.length) && req.body?.useLoyaltyReward !== false) {
+      const { splitOfferFor } = await import('../services/booking-offers.service.js');
+      if (await splitOfferFor({ activityId: Number(activityId), phone: player.phone, playerId: player.playerId ?? null })) req.body.useLoyaltyReward = false;
+    }
     if (player.playerId) {
       const pRow = await db.select({ isFreeAccount: players.isFreeAccount }).from(players).where(eq(players.id, player.playerId)).limit(1);
       isFreeAccount = pRow[0]?.isFreeAccount || false;
@@ -1342,7 +1389,16 @@ router.get('/:id/bookings', authenticatePlayer, async (req: Request, res: Respon
     //    اليتيم يُربط به. قائمةُ لاعبٍ آخر تبقى بالحساب وحده.
     const me = (req as any).playerAccount;
     const self = !!me?.playerId && me.playerId === playerId;
-    const playerBookings = await listPlayerBookings(playerId, self ? (me.phone ?? '') : null);
+    let playerBookings: any[] = await listPlayerBookings(playerId, self ? (me.phone ?? '') : null);
+    // 🤝 مقعدٌ حجزه له صاحبُه بعرض «سعر الاثنين» ولم يؤكّده ⟵ يبقى له زرّ «احجز» (وضغطُه تأكيد — acceptByAppBooking).
+    //    كان يظهر «✅ محجوز» بلا أيّ مكانٍ يؤكّد منه في النسخ المثبَّتة، فلا ينزل السعر لأحد.
+    if (self && playerBookings.length) {
+      try {
+        const { pendingPairInvites } = await import('../services/pair-price.service.js');
+        const wait = new Set((await pendingPairInvites({ phone: me.phone, playerId })).filter((i) => i.status === 'booked').map((i) => i.activityId));
+        if (wait.size) playerBookings = playerBookings.filter((b: any) => !wait.has(Number(b.activityId)));
+      } catch { /* القائمة كما هي */ }
+    }
 
     res.json({ success: true, bookings: playerBookings });
   } catch (err: any) {

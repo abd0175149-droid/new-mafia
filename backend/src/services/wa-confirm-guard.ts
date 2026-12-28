@@ -10,7 +10,7 @@ export interface TraceItem { name: string; args: any; result: any }
 export interface BookingArgs { activityId: number; people: number }
 
 // رمز زرّ التأكيد بأيّ شكلٍ يكتبه النموذج: res_confirm:645:2 · [res_confirm_645_2] · [اختيار:res_confirm:645:2:s]
-const CODE_SRC = String.raw`\[\s*(?:اختيار\s*:\s*)?res_confirm[:_][\w:]*\s*\]|res_confirm[:_][\w:]*`;
+const CODE_SRC = String.raw`\[\s*(?:اختيار\s*:\s*)?(?:res_confirm|pair_solo)[:_][\w:]*\s*\]|(?:res_confirm|pair_solo)[:_][\w:]*`;
 const CODE_ANY = new RegExp(CODE_SRC, 'i');          // للفحص (بلا g: لا lastIndex يتسرّب بين النداءات)
 const CODE_ALL = new RegExp(CODE_SRC, 'gi');         // للحذف
 

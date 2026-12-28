@@ -68,7 +68,7 @@ const DAYS_AR = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأرب
 function blankForm() {
   const now = Date.now();
   return {
-    id: null as number | null, name: '', groupSize: 5, payFor: 4, repeat: true,
+    split: false, id: null as number | null, name: '', groupSize: 5, payFor: 4, repeat: true,
     bookFrom: toInput(now), bookUntil: toInput(now + 3 * 24 * H), leadHours: 3,
     activityIds: [] as number[], maxGroups: 0, perCustomer: 1, priorityHours: 24,
     announce: true, announceText: '', notifyExisting: true,
@@ -178,7 +178,7 @@ export default function BookingOffersTab({ apiFetch }: { apiFetch: Fetcher }) {
   function edit(o: any) {
     setNotify(null);
     setForm({
-      id: o.id, name: o.name, groupSize: o.groupSize, payFor: o.payFor, repeat: !!o.repeat,
+      split: !!o.split, id: o.id, name: o.name, groupSize: o.groupSize, payFor: o.payFor, repeat: !!o.repeat,
       bookFrom: toInput(o.bookFrom), bookUntil: toInput(o.bookUntil), leadHours: o.leadHours,
       activityIds: (o.activityIds || []).map(Number), maxGroups: o.maxGroups, perCustomer: o.perCustomer,
       priorityHours: o.priorityHours, announce: !!o.announce, announceText: o.announceText || '', notifyExisting: !!o.notifyExisting,
@@ -253,6 +253,12 @@ export default function BookingOffersTab({ apiFetch }: { apiFetch: Fetcher }) {
                 </Setting>
               </div>
 
+              <div className="col-span-2 lg:col-span-4">
+                <Setting title="السعر ينزل عن الكل بدل واحد ببلاش"
+                  hint={form.split ? 'كلّ واحد يدفع حصّته من السعر المخفّض، بعد أن يؤكّد الجميع حجوزاتهم. يُحسب ويظهر على الفاتورة تلقائيّاً، والبوت والتطبيق يسألان «جاي معك صاحبك؟» قبل التثبيت' : 'واحد من المجموعة يدخل ببلاش، ويُحسم عند الباب من صفحة الفعاليّة'}>
+                  <Toggle on={form.split} onChange={v => patch('split', v)} label="السعر ينزل عن الكل" />
+                </Setting>
+              </div>
               <div className="col-span-2">
                 <Field label="الحجز يبدأ (عمّان)" htmlFor="bo-from">
                   <input id="bo-from" type="datetime-local" dir="ltr" className="wa-input ltr" value={form.bookFrom} onChange={e => patch('bookFrom', e.target.value)} />
@@ -338,8 +344,9 @@ export default function BookingOffersTab({ apiFetch }: { apiFetch: Fetcher }) {
             {/* ── ما سيقرؤه العميل ── */}
             {example && (
               <Banner tone="ok" icon={<Gift />}>
-                <b>{ruleText(form.groupSize, form.payFor, form.repeat)}</b>
-                <span style={{ display: 'block' }}>
+                {form.split && <b>كل {L(form.groupSize)} يأكّدوا سوا: كل واحد بيدفع {example.price ? <>{L(Math.round((example.price * form.payFor / form.groupSize) * 100) / 100)} د.أ بدل {L(example.price)}</> : <>{L(form.payFor)} من {L(form.groupSize)} من السعر</>}</b>}
+                {!form.split && <b>{ruleText(form.groupSize, form.payFor, form.repeat)}</b>}
+                <span style={{ display: form.split ? 'none' : 'block' }}>
                   {L(example.size)} أشخاص ⟵ {L(example.free)} ببلاش{example.price ? <> — يدفعون {L(Math.round((example.size - example.free) * example.price * 100) / 100)} د.أ بدل {L(Math.round(example.size * example.price * 100) / 100)}</> : ''}
                   {form.repeat && <> · {L(example.size2)} ⟵ {L(example.free2)} ببلاش</>}
                   {' · '}{L(example.size - 1)} ⟵ لا عرض (البوت يقترح إضافة واحد)

@@ -19,12 +19,13 @@ const chip = (on: boolean) => ({
   color: on ? '#fcd34d' : '#d1d5db',
 });
 
-export default function FriendsPicker({ activityId, token, value, onChange, groupOffer }: {
+export default function FriendsPicker({ activityId, token, value, onChange, groupOffer, startOpen }: {
   activityId: number; token: string; value: FriendsValue; onChange: (v: FriendsValue) => void;
-  groupOffer?: { name: string; rule: string; tag: string } | null;
+  groupOffer?: { name: string; rule: string; tag: string; split?: { half: number; base: number; N: number } } | null;
+  startOpen?: boolean;
 }) {
   const [data, setData] = useState<{ friends: any[]; suggestions: any[]; groups: any[] } | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!startOpen);
   const [nf, setNf] = useState({ name: '', phone: '' });
   const [preview, setPreview] = useState<any>(null);
   const timer = useRef<any>(null);
@@ -64,7 +65,7 @@ export default function FriendsPicker({ activityId, token, value, onChange, grou
         <span className="text-[13px] font-bold text-gray-100">👥 مين جاي معك؟{count ? <span className="text-amber-400"> · {ar(count)}</span> : null}</span>
         <span className="text-[11px] text-gray-400">{open ? 'إخفاء' : count ? 'تعديل' : 'أضف أصحابك'}</span>
       </button>
-      {groupOffer && (
+      {groupOffer && !startOpen && (
         <p className="px-3 pb-2 text-[11.5px] leading-snug" style={{ color: '#fcd34d' }}>🎁 عرض «{groupOffer.name}»: {groupOffer.rule} — أضف أصحابك لتأخذه</p>
       )}
       {open && (
@@ -111,14 +112,15 @@ export default function FriendsPicker({ activityId, token, value, onChange, grou
                 </div>
                 <p className="text-[10.5px] text-gray-500 mt-1">يُحفظ في قائمتك وحدك، ولا يُستعمل لأيّ رسالة تسويق. يصله تأكيد «تمام · مش أنا» إن كان له حساب.</p>
               </div>
-              <div className="flex items-center justify-between">
+              {/* 🤝 سعر الاثنين يحتاج اسماً يؤكّد — المرافق بلا اسم لا ينزّل السعر */}
+              {!groupOffer?.split && <div className="flex items-center justify-between">
                 <span className="text-[12px] text-gray-300">مرافقون بلا اسم <span className="text-gray-500">(يأخذون مقاعدهم برمز انضمام)</span></span>
                 <span className="flex items-center gap-2">
                   <button type="button" onClick={() => onChange({ ...value, companions: Math.max(0, value.companions - 1) })} className="w-7 h-7 rounded-full text-white" style={{ background: 'rgba(255,255,255,0.08)' }}>−</button>
                   <b className="text-amber-400 tabular-nums w-4 text-center">{ar(value.companions)}</b>
                   <button type="button" onClick={() => onChange({ ...value, companions: Math.min(10, value.companions + 1) })} className="w-7 h-7 rounded-full text-white" style={{ background: 'rgba(255,255,255,0.08)' }}>+</button>
                 </span>
-              </div>
+              </div>}
               {count > 0 && (
                 <div className="flex gap-1.5">
                   {(['each', 'owner'] as const).map((p) => (
@@ -136,12 +138,13 @@ export default function FriendsPicker({ activityId, token, value, onChange, grou
         <div className="mx-3 mb-3 px-3 py-2 rounded-lg text-[12px]" style={{ background: 'rgba(251,191,36,0.07)', border: '1px solid rgba(251,191,36,0.25)' }}>
           {preview.error ? <span className="text-rose-300">{preview.error}</span> : (
             <>
-              <div className="flex justify-between"><span className="text-gray-300">{ar(preview.people)} أشخاص</span><b className="text-amber-300">{ar(preview.total)} د.أ{preview.offer ? <span className="text-gray-500 line-through font-normal"> {ar(preview.full)}</span> : null}</b></div>
+              <div className="flex justify-between"><span className="text-gray-300">{ar(preview.people)} أشخاص</span><b className="text-amber-300">{ar(preview.total).replace('.', '٫')} د.أ{preview.offer || preview.pair ? <span className="text-gray-500 line-through font-normal"> {ar(preview.full)}</span> : null}</b></div>
+              {preview.pair && <p className="text-emerald-300 mt-1">{ar(preview.pair.half).replace('.', '٫')} د.أ لكل واحد بدل {ar(preview.pair.base)}، بعد ما {preview.pair.count === 2 ? 'صاحبك يأكّد' : 'الكل يأكّد'}</p>}
               {preview.offer && <p className="text-emerald-300 mt-1">🎁 عرض «{preview.offer.name}»: {ar(preview.offer.free)} ببلاش — على الحضور الفعليّ عند الباب</p>}
               {!preview.offer && preview.nudge && <p className="text-amber-200/80 mt-1">💡 أضف {ar(preview.nudge.need)} ويصير {ar(preview.nudge.free)} منكم ببلاش (عرض «{preview.nudge.name}»)</p>}
               {preview.nameHint && <p className="text-amber-200/80 mt-1">💡 سمِّ مرافقيك (اسم ورقم) ليأخذوا عرض «{preview.nameHint.name}» — {ar(preview.nameHint.free)} ببلاش</p>}
               {(preview.members || []).filter((m: any) => !m.ok || m.already).map((m: any, i: number) => (
-                <p key={i} className="text-gray-400 mt-0.5">• {m.name}: {m.already ? 'محجوزٌ أصلاً — يُربط بحجزك' : m.reason}</p>
+                <p key={i} className="text-gray-400 mt-0.5">• {m.name}: {m.already ? 'حاجز أصلاً، بينربط بحجزك' : m.reason}</p>
               ))}
             </>
           )}

@@ -1043,6 +1043,10 @@ async function main() {
       await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_bgm_group ON booking_group_members (group_id)`);
       await db.execute(sql`ALTER TABLE bookings ADD COLUMN IF NOT EXISTS group_id INTEGER`);
       await db.execute(sql`ALTER TABLE bookings ADD COLUMN IF NOT EXISTS offer_free BOOLEAN DEFAULT false`);
+      // 🤝 «سعر الاثنين» (pair-price.service): نوع العرض، ووسمُ السعر الذي كتبه المُصالِح، وتذكيرٌ واحد لمن لم يؤكّد
+      await db.execute(sql`ALTER TABLE booking_offers ADD COLUMN IF NOT EXISTS split BOOLEAN DEFAULT false NOT NULL`);
+      await db.execute(sql`ALTER TABLE bookings ADD COLUMN IF NOT EXISTS pair_group_id INTEGER`);
+      await db.execute(sql`ALTER TABLE booking_group_members ADD COLUMN IF NOT EXISTS reminded_at TIMESTAMP`);
       await db.execute(sql`ALTER TABLE wa_conversations ADD COLUMN IF NOT EXISTS offers_announced JSONB DEFAULT '{}'::jsonb`);
       // ── 💸 سعر الدون المبكّر (early-price.service) ──
       await db.execute(sql`CREATE TABLE IF NOT EXISTS early_price_promos (
@@ -2912,6 +2916,7 @@ async function main() {
   //    يترك نقاطاً مُنحت ولا يراها صاحبها — وهذا ما يُعيد إظهارها.
   try { const { startRewardScheduler } = await import('./services/wa-reward.service.js'); startRewardScheduler(); } catch (e: any) { console.warn('⚠️ WA reward scheduler init:', e.message); }
   try { const { startBookingOfferJobs } = await import('./services/booking-offers.service.js'); startBookingOfferJobs(); } catch (e: any) { console.warn('⚠️ booking offers jobs init:', e.message); }
+  try { const { startPairPriceJobs } = await import('./services/pair-price.service.js'); startPairPriceJobs(); } catch (e: any) { console.warn('⚠️ pair price jobs init:', e.message); }
   try { const { startEarlyPriceJobs } = await import('./services/early-price.service.js'); startEarlyPriceJobs(); } catch (e: any) { console.warn('⚠️ early price jobs init:', e.message); }
   try { const { startAbsenceJobs } = await import('./services/absence-penalty.service.js'); startAbsenceJobs(); } catch (e: any) { console.warn('⚠️ absence jobs init:', e.message); }
   // ── ⏱️ متابعةُ من راسلنا ولم يحجز — ماسحٌ يقرأ القاعدة، فلا تُضيّع إعادةُ التشغيل متابعةً ولا تُكرّرها ──

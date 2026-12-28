@@ -19,7 +19,9 @@ type Invite = {
   status: 'booked' | 'joined' | 'pending' | 'declined' | 'removed';
   memberName: string; ownerFirstName: string; past: boolean;
   activity: { name: string; when: string; location: string } | null;
+  pair?: { half: number; base: number } | null;
 };
+const arM = (n: number) => String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]).replace('.', '٫');
 
 export default function GroupInvitePage() {
   const { token } = useParams<{ token: string }>();
@@ -75,7 +77,7 @@ export default function GroupInvitePage() {
               </>
             ) : <div className="text-sm text-gray-400">الفعاليّة لم تعد متاحة</div>}
             <div className="mt-4 pt-4 text-[13px] text-gray-300 leading-relaxed" style={{ borderTop: '1px solid rgba(255,255,255,.08)' }}>
-              انحجزلك مقعد باسم <b className="text-white">{inv.memberName}</b> ضمن مجموعة {owner}. العرض بيتحسب على الحضور الفعليّ عند الباب.
+              انحجزلك مقعد باسم <b className="text-white">{inv.memberName}</b> ضمن مجموعة {owner}. {inv.pair ? <>بتأكيدك بتصير دخوليّة كل واحد فيكم <b className="text-amber-300">{arM(inv.pair.half)} د.أ</b> بدل {arM(inv.pair.base)}. إذا ما أكّدت أو ما حضر واحد منكم، كل واحد بيدفع {arM(inv.pair.base)}.</> : 'العرض بيتحسب على الحضور الفعليّ عند الباب.'}
             </div>
           </div>
         )}

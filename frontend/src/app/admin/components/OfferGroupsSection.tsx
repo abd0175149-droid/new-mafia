@@ -41,6 +41,45 @@ const MEMBER: Record<string, { label: string; cls: string }> = {
   removed: { label: '— خرج', cls: 'text-gray-500' },
 };
 
+/** 🤝 «سعر الاثنين»: السعر محسوبٌ ومكتوبٌ على حجز كلّ واحد — لا زرّ حسم هنا */
+const arM = (n: number) => String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]).replace('.', '٫');
+const PAIR_WHY: Record<string, { label: string; cls: string }> = {
+  half: { label: 'أكّد — نصّ السعر', cls: 'text-emerald-300' },
+  waiting: { label: 'أكّد — ينتظر صاحبه', cls: 'text-amber-300' },
+  unconfirmed: { label: 'لم يؤكّد بعد', cls: 'text-rose-300' },
+  absent: { label: 'لم يحضر', cls: 'text-gray-500' },
+  partner_absent: { label: 'حضر وصاحبه لم يحضر', cls: 'text-amber-300' },
+  odd: { label: 'زائد عن الزوج', cls: 'text-gray-300' },
+  ineligible: { label: 'دخول مجّانيّ أو سعر خاصّ', cls: 'text-violet-300' },
+};
+function PairGroupCard({ g, onRemove }: { g: any; onRemove: (g: any, m: any) => void }) {
+  const p = g.pair;
+  return (
+    <div className={`rounded-xl border p-3 ${p.active ? 'border-emerald-500/25 bg-emerald-500/[0.03]' : 'border-gray-700/60 bg-gray-900/40'}`}>
+      <div className="flex items-start justify-between gap-2 flex-wrap">
+        <div className="text-sm font-bold text-white">{g.ownerName} <span className="text-[11px] font-normal text-gray-500 font-mono" dir="ltr">{g.ownerPhone}</span></div>
+        <span className={`text-[11px] font-bold ${p.active ? 'text-emerald-300' : 'text-amber-300'}`}>{p.active ? `العرض ثابت: ${arM(p.half)} د.أ لكل واحد` : `بالسعر الكامل ${arM(p.base)} د.أ`}</span>
+      </div>
+      <div className="mt-2 flex flex-col gap-1">
+        {p.seats.map((s: any) => {
+          const m = s.memberId ? g.members.find((x: any) => x.id === s.memberId) : null;
+          const w = PAIR_WHY[s.why] || PAIR_WHY.waiting;
+          return (
+            <div key={s.key} className="flex items-center gap-2 text-xs rounded-lg px-2 py-1.5 bg-gray-800/50">
+              <span className="text-gray-200 font-bold">{s.name}</span>
+              <span className={`text-[11px] ${w.cls}`}>{w.label}</span>
+              {s.paid && <span className="text-[11px] text-gray-400">دفع</span>}
+              <b className="mr-auto tabular-nums text-amber-200">{s.why === 'ineligible' || s.why === 'absent' ? '—' : `${arM(s.price)} د.أ`}</b>
+              {m && <button type="button" onClick={() => onRemove(g, m)} className="text-[10px] text-gray-500 hover:text-rose-300">إخراج</button>}
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-[11px] text-gray-500 mt-2">السعر مكتوب على حجز كلّ واحد وبيطلع عالفاتورة لحاله. بعد بداية أوّل لعبة بنصّ ساعة، اللي صاحبه ما حضر بيرجع سعره كامل.</p>
+    </div>
+  );
+}
+
 export default function OfferGroupsSection({ activityId, onChanged }: { activityId: number; onChanged?: () => void }) {
   const [groups, setGroups] = useState<any[] | null>(null);
   const [open, setOpen] = useState(true);
@@ -123,6 +162,7 @@ export default function OfferGroupsSection({ activityId, onChanged }: { activity
             const paying = g.bookings.filter((b: any) => ids.has(b.id) && (b.offerFree || (!b.freeAccount && !b.loyalty)));
             const free = freeFor(g.terms, paying.length);
             const pendingMembers = g.members.filter((m: any) => m.status === 'pending');
+            if (g.pair) return <PairGroupCard key={g.id} g={g} onRemove={removeMember} />;
             const bookedMembers = new Map<number, any>(g.members.filter((m: any) => m.bookingId).map((m: any) => [m.bookingId, m]));
             return (
               <div key={g.id} className={`rounded-xl border p-3 ${g.status === 'settled' ? 'border-emerald-500/25 bg-emerald-500/[0.03]' : 'border-gray-700/60 bg-gray-900/40'}`}>

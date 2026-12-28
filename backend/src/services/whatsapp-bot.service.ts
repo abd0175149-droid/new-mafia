@@ -16,7 +16,10 @@ import { notTestActivity, isTestActivity, testActivityIds, TEST_ACTIVITY_RESULT 
 import {
   planGroup, commitGroup, evaluateForCustomer, ruleText, offerBadgesFor, offerFactsLines, announcementFor, markAnnounced,
   loadActivity as loadOfferActivity, inviteInfo, acceptInvite, declineInvite, onReservationDeleted,
+  splitOfferFor, linkOnBotReservation, SPLIT_RULES,
 } from './booking-offers.service.js';
+import { pendingPairInvites } from './pair-price.service.js';
+import { normalizeLocalPhone } from '../utils/phone.util.js';
 import {
   earlyQuote, earlyBadgesFor, applyOnNewReservation, onReservationMoved, onReservationCancelled,
   earlyFactsLines, earlyAnnouncementFor, markEarlyAnnounced, activeStrikes, reservationTotal,
@@ -1426,6 +1429,14 @@ async function handleOfferButton(conv: any, btnId: string): Promise<boolean> {
     const { setAux } = await import('../config/redis.js');
     await setAux(`grp-ctx:${conv.id}`, { activityId: Number(m[1]), expiresAt: Date.now() + 60 * 60e3 });
     const act = await loadOfferActivity(Number(m[1]));
+    const so = await splitOfferFor({ activityId: Number(m[1]), phone: conv.phone, playerId: conv.playerId ?? null });
+    if (so) {
+      // السؤال يبقى حيّاً: «لحالي» بعد هذه الرسالة تثبّت الحجز الفرديّ
+      const booked = await existingBookingFor(getDB(), conv, Number(m[1]));
+      if (!booked) await setAux(`resconf:${conv.id}`, { activityId: Number(m[1]), people: 1, mode: 'pair', at: Date.now() });
+      await say(`تمام 👌 ابعتلي اسم صاحبك ورقمه، مثلاً:\nعمر 0791234567\n\nأوّل ما يأكّد حجزه بتصير دخوليّة كل واحد فيكم ${so.half} د.أ بدل ${so.base}.${booked ? '' : '\nإذا رقمه مش معك هلّق اكتب «لحالي» وبثبّتلك حجزك، وبتضيفه بعدين.'}`);
+      return true;
+    }
     await say(`تمام 👌 ابعتلي اسم ورقم كل واحد من أصحابك${act ? ` لـ«${act.name}»` : ''} — كل واحد بسطر، مثلاً:\nعمر 0791234567\nفادي 0781234567`);
     return true;
   }
@@ -1439,7 +1450,7 @@ async function handleOfferButton(conv: any, btnId: string): Promise<boolean> {
     if (!info || !ownPhone || ownPhone !== conv.phone) { await say('ما لقيت الدعوة 🙏'); return true; }
     if (m[1] === 'ok') {
       const r = await acceptInvite(m[2]);
-      await say(r.ok ? `تمام ✓ ثبّتت إنك جاي مع ${info.ownerFirstName || 'صاحبك'} على «${info.activity?.name || ''}» 🎭` : 'ما قدرت أثبّت 🙏 ممكن الحجز انلغى.');
+      await say(r.ok ? `تمام ✓ ثبّتت إنك جاي مع ${info.ownerFirstName || 'صاحبك'} على «${info.activity?.name || ''}» 🎭${info.pair ? `\n🎁 دخوليّة كل واحد فيكم صارت ${info.pair.half} د.أ بدل ${info.pair.base} — لازم تحضروا الاثنين.` : ''}` : 'ما قدرت أثبّت 🙏 ممكن الحجز انلغى.');
     } else {
       await declineInvite(m[2]);
       await say('تمام 👍 شلتك من المجموعة، وما في حجز باسمك.');
@@ -1474,12 +1485,12 @@ async function lastInboundButtonId(db: any, convId: number): Promise<string | nu
  *  • آخر واردٍ كلمةُ موافقةٍ وبطاقةُ التأكيد أُرسلت قبل أقلّ من ١٠ دقائق ⟵ ما حُفظ مع البطاقة.
  */
 const RESCONF_TTL_MS = 10 * 60e3;
-async function pendingResConfirm(convId: number): Promise<{ activityId: number; people: number; choice?: boolean } | null> {
+async function pendingResConfirm(convId: number): Promise<{ activityId: number; people: number; choice?: boolean; pair?: boolean } | null> {
   try {
     const { getAux } = await import('../config/redis.js');
     const p: any = await getAux(`resconf:${convId}`);
     if (!p || !p.activityId || Date.now() - Number(p.at || 0) > RESCONF_TTL_MS) return null;
-    return { activityId: Number(p.activityId), people: Math.max(1, Number(p.people) || 1), choice: p.mode === 'choice' };
+    return { activityId: Number(p.activityId), people: Math.max(1, Number(p.people) || 1), choice: p.mode === 'choice' || p.mode === 'pair', pair: p.mode === 'pair' };
   } catch { return null; }
 }
 type ResMode = 'normal' | 'split' | 'wait';
@@ -1492,7 +1503,7 @@ export function capSplit(room: number, asked: number, mode: ResMode): number {
 }
 /** معرّف زرّ التأكيد ⟵ الفعاليّة والعدد والوضع */
 export function parseResConfirm(id: string): { activityId: number; people: number; mode: ResMode } | null {
-  const mm = /^res_confirm:(\d+):(\d+)(?::([sw]))?$/.exec(String(id || ''));
+  const mm = /^(?:res_confirm|pair_solo):(\d+):(\d+)(?::([sw]))?$/.exec(String(id || ''));
   if (!mm) return null;
   return { activityId: parseInt(mm[1]), people: Math.max(1, parseInt(mm[2]) || 1), mode: mm[3] === 's' ? 'split' : mm[3] === 'w' ? 'wait' : 'normal' };
 }
@@ -1505,9 +1516,11 @@ async function confirmedReservationIntent(db: any, convId: number): Promise<{ ac
   const pr = parseResConfirm(bid);
   if (pr) return { ...pr, via: 'button' };
   if (bid || m?.msgType !== 'text') return null;
-  const { isConfirmWord } = await import('./wa-transport/menu-emulation.js');
-  if (!isConfirmWord(String(m?.body || ''))) return null;
+  const { isConfirmWord, isSoloWord } = await import('./wa-transport/menu-emulation.js');
   const pend = await pendingResConfirm(convId);
+  // 🤝 «جاي معك صاحبك؟» ⟵ «لحالي / لا» تثبّت حجزه وحده؛ «نعم» هنا تعني صاحبه معه لا «ثبّت»
+  if (pend?.pair) return isSoloWord(String(m?.body || '')) ? { activityId: pend.activityId, people: pend.people, via: 'word', mode: 'normal' } : null;
+  if (!isConfirmWord(String(m?.body || ''))) return null;
   if (pend?.choice) return null;   // بطاقة خيارات السقف: الكلمة لا تكفي — يضغط خياراً (أو يكتب رقمه)
   return pend ? { activityId: pend.activityId, people: pend.people, via: 'word', mode: 'normal' } : null;
 }
@@ -1587,6 +1600,23 @@ const IDENTITY_TOOLS = new Set([
   'set_arrival_eta', 'decline_attendance', 'flag_arrival_reply',
 ]);
 
+/** 🤝 «خالد ضمّك لمجموعته» بزرّي التأكيد والرفض — لمن حُجز له ولم يؤكّد */
+async function sendPairInvite(ctx: ToolCtx, inv: { token: string | null; ownerName: string; activityName: string; when: number; half: number; base: number }): Promise<any> {
+  const text = `👥 ${inv.ownerName} حجزلك مقعد معه على «${inv.activityName}» (${fmtJo(new Date(inv.when))}).\n🎁 إذا أكّدت بتصير دخوليّة كل واحد فيكم ${inv.half} د.أ بدل ${inv.base}. بدون تأكيدك كل واحد بيدفع ${inv.base}.\n\nجاي؟`;
+  if (ctx.dryRun) ctx.interactives.push({ kind: 'buttons', preview: text });
+  else await sendMessage({ conversationId: ctx.conv.id, source: 'bot', interactive: { type: 'button', body: { text }, action: { buttons: [
+    { type: 'reply', reply: { id: `grpm_ok:${inv.token}`, title: 'تمام ✓' } },
+    { type: 'reply', reply: { id: `grpm_no:${inv.token}`, title: 'مش أنا' } },
+  ] } } });
+  return { sent: true, pairInvite: true, note: 'له مقعدٌ حجزه صاحبه وينتظر تأكيده — أُرسلت بطاقة التأكيد. ⛔ لا تكتب بعدها شيئاً ولا تقل إنّ حجزه تأكّد.' };
+}
+
+/** 🧪 للفحص وحده: أداةٌ واحدة بلا نموذجٍ ولا إرسال (dryRun دائماً) — ما كان سيُعرض على العميل ونتيجة الأداة */
+export async function dryTool(name: string, args: any, conv: any): Promise<{ result: any; shown: string[] }> {
+  const ctx: ToolCtx = { conv, dryRun: true, interactives: [], settings: {} };
+  const result = await execTool(name, args, ctx);
+  return { result, shown: ctx.interactives.map((i: any) => String(i.preview || '')) };
+}
 async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
   if (CARD_TOOLS.test(name)) ctx.cardShown = true;
   const db = getDB();
@@ -1656,6 +1686,16 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
       // 🎟️ عروض الحجز الجماعيّ — المحرّك الواحد (booking-offers.service). حلّ محلّ باقات
       //    locations.offers المجمَّدة منذ توحيد المنيو (فارغة في كلّ الأماكن).
       const ev = await evaluateForCustomer({ activityId, people, phone: conv.phone, playerId: conv.playerId ?? null }).catch(() => null);
+      const splitO = await splitOfferFor({ activityId, phone: conv.phone, playerId: conv.playerId ?? null });
+      if (splitO) {
+        const inv = (await pendingPairInvites({ phone: conv.phone, playerId: conv.playerId ?? null, activityId }))[0];
+        return {
+          activity: act.name, dateText: fmtJo(act.date), unitPriceJOD: unit, peopleCount: people, currency: 'دينار أردني (د.أ)',
+          pairOffer: { id: splitO.offerId, name: splitO.name, perPersonJOD: splitO.half, insteadOfJOD: splitO.base },
+          groupOffer: { id: splitO.offerId },
+          note: `اذكر بدقّة: الدخوليّة ${splitO.base} د.أ للشخص، وإذا جاب صاحبه وأكّد الاثنان حجزهما قبل اللعبة تصير ${splitO.half} د.أ لكلّ واحد. صاحبه لازم يؤكّد بنفسه، وإذا ما أكّد أو ما حضر فكلّ واحد يدفع ${splitO.base}. لا أحد يدخل ببلاش — لا تقل «ببلاش» ولا «مجّاناً». الدفع بالمكان.${inv ? ` ${inv.ownerName} ضمّه لمجموعته وينتظر تأكيده: استدعِ ask_confirmation.` : ' للحجز: ask_confirmation (بطاقتها تسأله عن صاحبه)، أو set_group_members إن أعطاك اسم صاحبه ورقمه.'}`,
+        };
+      }
       const bestO = ev?.best || null, nudgeO = ev?.nudge || null;
       const blockedO = (ev?.evals || []).filter(e => e.state === 'live' && !e.ok)
         .map(e => ({ name: e.name, reason: e.reasons.find(r => r.customer)?.text })).filter(x => x.reason);
@@ -1785,6 +1825,9 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
       { const nb = await notBookable(db, activityId); if (nb) return nb; }
       const people = Math.max(1, parseInt(args.people_count) || 1);
       // 🚫 مانع التكرار: محجوز أصلاً بأي قناة ⟵ لا أزرار ولا حجز جديد
+      // 🤝 صاحبه ضمّه لمجموعته وينتظر تأكيده: «محجوز أصلاً» كانت تسدّ عليه الطريق الوحيد للتأكيد
+      const inv = (await pendingPairInvites({ phone: conv.phone, playerId: conv.playerId ?? null, activityId }))[0] || null;
+      if (inv?.token && inv.status === 'booked') return sendPairInvite(ctx, inv);
       const dup = await existingBookingFor(db, conv, activityId);
       if (dup) {
         return {
@@ -1835,6 +1878,27 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
       } catch { /* بلا عرض */ }
       const useEarly = !!ec && (groupPay == null || ec.price * people < groupPay);
       const pU = useEarly ? ec!.price : unitP;
+      // 🤝 عرض «سعر الاثنين»: السؤال من الشيفرة لا من النموذج — لا حجز فرديّ قبل أن يُسأل عن صاحبه ويعرف الشرط
+      const so = inv || useEarly ? null : await splitOfferFor({ activityId, phone: conv.phone, playerId: conv.playerId ?? null });
+      if (so) {
+        const head = String(args.summary || '').trim();
+        const text = (people === 1
+          ? `📋 ${head}\n\n👥 جاي معك صاحبك؟\n🎁 إذا أكّدتوا حجزكم الاثنين بتصير دخوليّة كل واحد ${so.half} د.أ بدل ${so.base}.`
+          : `📋 ${head}\n\n🎁 عشان تصير دخوليّة كل واحد ${so.half} د.أ بدل ${so.base}، ابعتلي اسم ورقم ${people === 2 ? 'صاحبك' : 'أصحابك'} ليأكّد كل واحد حجزه.`)
+          + `\n${SPLIT_RULES(so.base)}`;
+        const interactive = { type: 'button', body: { text: text.slice(0, 1024) }, action: { buttons: [
+          { type: 'reply', reply: { id: `grp_add:${activityId}`, title: people === 1 ? 'معي صاحبي 👥' : 'أبعت الأرقام 👥' } },
+          { type: 'reply', reply: { id: `pair_solo:${activityId}:${people}`, title: people === 1 ? 'لحالي — ثبّت ✓' : 'ثبّت بدون عرض' } },
+          { type: 'reply', reply: { id: 'res_cancel', title: 'إلغاء' } },
+        ] } };
+        if (dryRun) ctx.interactives.push({ kind: 'buttons', preview: text });
+        else {
+          await sendMessage({ conversationId: conv.id, interactive, source: 'bot' });
+          try { const { setAux } = await import('../config/redis.js'); await setAux(`resconf:${conv.id}`, { activityId, people, mode: 'pair', at: Date.now() }); } catch { /* الزرّ يكفي */ }
+        }
+        return { sent: true, askedCompanion: true, note: 'أُرسلت بطاقة تسأله إن كان صاحبه جاي معه وفيها شرط العرض. ⛔ لا تكتب بعدها شيئاً، ولا تقل إنّ الحجز تمّ.' };
+      }
+      if (inv) offerLine = `\n🎁 ${inv.ownerName} ضمّك لمجموعته: بس تثبّت حجزك بتصير دخوليّة كل واحد فيكم ${inv.half} د.أ بدل ${inv.base}.`;
       const costLine = unitP > 0
         ? `\n💰 التكلفة: ${people > 1 ? `${people} × ${pU} = ${Math.round(pU * people * 100) / 100}` : pU} د.أ${useEarly ? ` (سعر الدون المبكّر بدل ${unitP})` : ''} — الدفع بالمكان`
           + (useEarly && conv.playerId ? '\nℹ️ بالسعر المبكّر ما بتنحسب هالزيارة ختم ولاء.' : '')
@@ -1866,6 +1930,11 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
       { const nb = await notBookable(db, activityId); if (nb) return nb; }
       const list = Array.isArray(args.members) ? args.members : [];
       if (!list.length) return { error: 'ما في أسماء وأرقام — اطلب من العميل اسم ورقم كلّ صديق، كلّ واحد بسطر' };
+      {
+        const inv = (await pendingPairInvites({ phone: conv.phone, playerId: conv.playerId ?? null, activityId }))
+          .find((i) => i.token && i.status === 'booked' && list.some((x: any) => normalizeLocalPhone(String(x?.phone || '')) === i.ownerPhone));
+        if (inv) return sendPairInvite(ctx, inv);
+      }
       const plan = await planGroup({ activityId, ownerPhone: conv.phone, ownerPlayerId: conv.playerId ?? null, ownerName: conv.displayName || conv.phone, members: list });
       if ('error' in plan) return { error: plan.error };
       const okN = plan.members.filter(m => m.ok).length;
@@ -1879,6 +1948,8 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
           // الحمولةُ الخامّ تُحفظ ١٠ دقائق؛ التثبيت يعيد الفحص كاملاً لحظة الضغط (سباق السقف والأرقام)
           const { setAux } = await import('../config/redis.js');
           await setAux(`grp:${conv.id}`, { activityId, members: list.slice(0, 11), expiresAt: Date.now() + 10 * 60e3 });
+          // 🤝 أجاب «معي صاحبي» — السؤال انتهى، وإلّا قُرئت «اه» على البطاقة جواباً عليه
+          { const { deleteAux } = await import('../config/redis.js'); await deleteAux(`resconf:${conv.id}`).catch(() => {}); }
           await sendMessage({ conversationId: conv.id, interactive, source: 'bot' });
         }
       } else if (dryRun) ctx.interactives.push({ kind: 'text', preview: plan.card });
@@ -1888,7 +1959,7 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
         sent: true,
         members: plan.members.map(m => ({ name: m.name, ok: m.ok, ...(m.ok ? {} : { reason: m.reason }) })),
         groupSize: plan.people,
-        offer: plan.best ? { name: plan.best.name, free: plan.best.free, pay: plan.best.pay } : null,
+        offer: plan.best ? (plan.best.terms.split ? { name: plan.best.name, rule: ruleText(plan.best.terms) } : { name: plan.best.name, free: plan.best.free, pay: plan.best.pay }) : null,
         note: okN ? 'أُرسلت بطاقة التأكيد بالأسماء والتكلفة — لا تكرّر تفاصيلها، اكتب جملة قصيرة أو لا شيء وانتظر ضغطته. لا تذكر أبداً إن كان لأيّ رقم حساب.' : 'كلّ الأرقام مرفوضة — البطاقة وضّحت السبب لكلّ رقم؛ اطلب تصحيحها.',
       };
     }
@@ -1906,7 +1977,9 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
           const pend = await pendingResConfirm(conv.id);
           return {
             needsConfirmation: true,
-            note: pend?.choice
+            note: pend?.pair
+              ? 'لم يجب بعد إن كان صاحبه جاي معه — لا تثبّت شيئاً. إن أعطاك اسم صاحبه ورقمه فاستدعِ set_group_members، وإن قال إنّه لحاله فاستدعِ ask_confirmation من جديد ليضغط. وإلّا اسأله بجملة قصيرة: «جاي معك صاحبك ولا لحالك؟».'
+              : pend?.choice
               ? `لم يختر العميل بعد — بطاقة خيارات المقاعد ما زالت قائمة: اطلب منه بجملة قصيرة أن يضغط أحد الخيارين (أو يكتب رقمه). لا تثبّت شيئاً.`
               : pend
               ? `لم يؤكّد العميل بعد — بطاقة التأكيد (الفعاليّة ${pend.activityId}، ${pend.people} أشخاص) ما زالت قائمة: اطلب منه بجملة قصيرة أن يكتب الرقم 1 أو كلمة «تأكيد». لا تقل إنّ الفعاليّة انتهت ولا تعرض فعاليّات أخرى.`
@@ -1971,6 +2044,13 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
       if (!isWaitlist) {
         await mirrorBotReservationToBookings(db, saved as any, `🤖 ${BOT_RESERVATION_TAG}`).catch((e: any) =>
           console.warn('⚠️ bot booking mirror:', e?.message));
+      }
+      // 🤝 صديقٌ مدعوّ ثبّت حجزه من هنا ⟵ يرتبط بصاحبه وينزل سعر الاثنين
+      const pairLink = isWaitlist ? { linked: false, line: '' } : await linkOnBotReservation({ playerId: conv.playerId ?? null, phone: conv.phone, activityId }).catch(() => ({ linked: false, line: '' }));
+      if (pairLink.line) {
+        const [mb] = await db.select({ p: bookings.unitPrice }).from(bookings).where(and(eq(bookings.activityId, activityId), isNull(bookings.deletedAt), or(eq(bookings.phone, conv.phone), conv.playerId ? eq(bookings.playerId, conv.playerId) : sql`false`))).limit(1);
+        const h = mb?.p != null ? Number(mb.p) : (await splitOfferFor({ activityId, phone: conv.phone, playerId: conv.playerId ?? null }))?.half;
+        if (h != null) { unitCost = h; totalCost = Math.round(h * people * 100) / 100; }
       }
       // 💸 سعر الدون المبكّر يُقفل لحظة الحجز (وقائمة الانتظار أيضاً) — أو يُستهلك غيابٌ سابق
       const ep = await applyOnNewReservation(saved.id);
@@ -2067,7 +2147,8 @@ async function execTool(name: string, args: any, ctx: ToolCtx): Promise<any> {
       //    فالردّ قصير لا يكرّرها (قرار المالك 2026-10-30). المفتاح مطفأ ⟵ الردّ الكامل كما كان.
       const { scheduleReservationConfirm } = await import('./reservation-confirm.service.js');
       const tplFollows = (await scheduleReservationConfirm(saved.id, 'bot')).scheduled;
-      const costPart = totalCost > 0 ? ` واذكر التكلفة إلزامياً: ${totalCost} د.أ${people > 1 ? ` (${people} × ${unitCost})` : ''}` : '';
+      const pairPart = pairLink.line ? ` ${pairLink.line.trim()} (أخبره بهذا حرفيّاً)` : '';
+      const costPart = pairPart + (totalCost > 0 ? ` واذكر التكلفة إلزامياً: ${totalCost} د.أ${people > 1 ? ` (${people} × ${unitCost})` : ''}` : '');
       return {
         success: true,
         reservation: { id: saved.id, activity: act.name, dateText: fmtJo(act.date), people, unitPriceJOD: unitCost, totalJOD: totalCost },
@@ -3355,6 +3436,11 @@ async function buildCustomerCard(db: any, conv: any): Promise<string> {
     if (g && g.expiresAt > Date.now()) lines.push(`👥 ضغط «أضيف أصحابي» — ينتظر الدون أسماء وأرقام أصحابه لمجموعة على activity ${g.activityId}؛ حين يرسلها استدعِ set_group_members.`);
   } catch { /* غير حرج */ }
   try {
+    for (const i of await pendingPairInvites({ phone: conv.phone, playerId: conv.playerId ?? null })) {
+      lines.push(`🤝 ${i.ownerName} ضمّه لمجموعته على «${i.activityName}» (activity ${i.activityId}) ولم يؤكّد حجزه بعد. إن قال إنّه جاي أو سأل عن حجزه أو عن العرض: استدعِ ask_confirmation لهذه الفعاليّة فوراً (بعدد 1) — تأكيده ينزّل دخوليّة كلّ واحد منهما إلى ${i.half} بدل ${i.base}.`);
+    }
+  } catch { /* غير حرج */ }
+  try {
     const st = await activeStrikes(conv.phone, conv.playerId ?? null);
     if (st.length) lines.push(`⛔ عليه ${st.length === 1 ? 'غياب' : `${st.length} غيابات`} لم يُستهلك (آخرها «${st[st.length - 1].activity_name || ''}») — حجزه القادم عبرك بالسعر العاديّ لا المبكّر. إن قال إنّه حضر: handoff_to_human بسبب «اعتراض على غياب».`);
   } catch { /* غير حرج */ }
@@ -3698,6 +3784,12 @@ async function processConversation(convId: number) {
         if (await handleCityButton(conv, btnId)) return;
       }
       if (btnId && await handleOfferButton(conv, btnId)) return;   // 🎟️ مجموعاتُ العرض — حتميّة
+      // 🤝 «جاي معك صاحبك؟» ⟵ «اه» مكتوبةً = زرّ «معي صاحبي»
+      if (!btnId && lastMsg.msgType === 'text') {
+        const { isYesWord } = await import('./wa-transport/menu-emulation.js');
+        const pend = isYesWord(String(lastMsg.body || '')) ? await pendingResConfirm(convId) : null;
+        if (pend?.pair && await handleOfferButton(conv, `grp_add:${pend.activityId}`)) return;
+      }
       if (btnId && await handleExtButton(conv, btnId, extHelpers())) return;
       // 🕘 تأكيد الاعتذار عن الحضور («أكّد: ما رح أحضر» / «لا، جاي») — حتميّ، والكتابة عند الضغط فقط
       if (btnId && /^arr(no|yes):\d+$/.test(btnId)) {

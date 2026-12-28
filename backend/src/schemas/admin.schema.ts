@@ -829,6 +829,7 @@ export const bookingOffers = pgTable('booking_offers', {
   announce: boolean('announce').default(true).notNull(),
   announceText: text('announce_text').default(''),
   notifyExisting: boolean('notify_existing').default(true).notNull(),
+  split: boolean('split').default(false).notNull(),                      // 🤝 سعر الاثنين: كلّ واحد يدفع K/N بدل مجّانيٍّ لواحد (pair-price.service)
   notifiedAt: timestamp('notified_at'),
   createdBy: varchar('created_by', { length: 100 }).default(''),
   createdAt: timestamp('created_at').defaultNow().notNull(),

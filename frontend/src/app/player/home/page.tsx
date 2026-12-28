@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { usePlayer } from '@/context/PlayerContext';
+import { PairInviteBanner, usePairStatus } from '@/components/player/PairOffer';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { RANK_NAMES_AR, RANK_BADGES } from '@/lib/ranks';
@@ -45,6 +46,7 @@ const DIFFICULTY_LABELS: Record<string, { label: string; color: string; icon: st
 
 export default function HomePage() {
   const { player, staffInfo } = usePlayer();
+  const { status: pairStatus, refresh: refreshPair } = usePairStatus(player?.token);
   const router = useRouter();
   const [waGroup, setWaGroup] = useState(WHATSAPP_GROUP_FALLBACK);
   // 💬 رابط بوت الدون من الخادم (رقم ميتا أو رقم الأعمال بحسب وضع القنوات) — الثابت احتياطٌ قبل الردّ
@@ -193,6 +195,8 @@ export default function HomePage() {
 
   return (
     <div className="max-w-lg mx-auto px-4 pt-6 space-y-5 pb-6">
+      {/* 🤝 صاحبه حجزله معه وينتظر تأكيده — تأكيده ينزّل سعر الاثنين */}
+      <PairInviteBanner invites={pairStatus.invites} onAnswered={refreshPair} />
       {/* 💬 تنبيه الانضمام لمجموعة الواتساب — يظهر مرة واحدة عند أول دخول */}
       <AnimatePresence>
         {waGroupPrompt && (

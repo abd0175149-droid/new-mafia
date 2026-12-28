@@ -292,7 +292,7 @@ export async function setReservationPrice(resId: number, price: number | null, w
   const v = price == null ? null : String(Math.round(price * 100) / 100);
   await asActor(who, async (tx) => {
     await tx.update(reservations).set({ unitPrice: v, pricePromoId: null, promoSeats: price == null ? null : Math.max(1, Number(r.peopleCount || 1)), updatedAt: new Date() } as any).where(eq(reservations.id, r.id));
-    if (bk) await tx.execute(sql`UPDATE bookings SET unit_price = ${v}, price_promo_id = NULL WHERE id = ${bk.id}`);
+    if (bk) await tx.execute(sql`UPDATE bookings SET unit_price = ${v}, price_promo_id = NULL, pair_group_id = NULL WHERE id = ${bk.id}`);
   });
   await db.execute(sql`INSERT INTO booking_events (reservation_id, activity_id, channel, actor, kind, detail, reason)
     VALUES (${r.id}, ${r.activityId}, ${who.channel}, ${who.actor.slice(0, 120)}, 'price_manual', ${JSON.stringify({ price })}::jsonb, ${why})`).catch(() => {});

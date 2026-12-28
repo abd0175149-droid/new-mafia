@@ -17,7 +17,7 @@ export interface MenuState { kind: 'button' | 'list'; items: MenuItem[]; msgId: 
 
 const MENU_TTL_MS = 24 * 3600e3;                 // القائمة العاديّة تبقى يوماً (مثل aux)
 const SENSITIVE_TTL_MS = 10 * 60e3;              // عمر خبيئة الأدمن adm-* نفسه
-const SENSITIVE = /^(res_confirm|pwd_confirm|reg_ok|cancelc|adm|grp_ok|wl_take|admin)/;
+const SENSITIVE = /^(res_confirm|pair_solo|pwd_confirm|reg_ok|cancelc|adm|grp_ok|wl_take|admin)/;
 
 const KEYCAPS = ['0️⃣', '1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
 const num = (n: number) => (n <= 10 ? KEYCAPS[n] : `${n}.`);
@@ -278,6 +278,11 @@ export function isConfirmWord(text: string): boolean {
 /** «لا» وأخواتها — تُقبل على قائمةٍ من خيارين: نعم/لا (خطّة التوحيد م١ج) */
 const NO_WORDS = new Set(['لا', 'لأ', 'لاء', 'لا شكرا', 'لا شكرًا', 'لا شكراً', 'مش هلق', 'مش هلأ', 'بلاش', 'الغاء', 'لا بدي', 'no']);
 export function isNoWord(text: string): boolean { return NO_WORDS.has(normTitle(text.replace(/[\u200E\u200F\u061C]/g, ''))); }
+/** 🤝 جواب «جاي معك صاحبك؟»: لحاله… أو معه — غير «ثبّت/تأكيد» التي لا تجيب السؤال */
+const SOLO_RE = /(^| )(لحالي|لوحدي|بحالي|لحالو|وحدي|بدون عرض|بلا عرض|بدون صاحبي|انا بس|بس انا)( |$)/;
+export function isSoloWord(text: string): boolean { const t = normTitle(text.replace(/[\u200E\u200F\u061C]/g, '')); return NO_WORDS.has(t) ? !/^(الغاء|بلاش)$/.test(t) : t.length <= 40 && SOLO_RE.test(t) && !/(مش|مو|ما) (لحالي|لوحدي|وحدي|بحالي)/.test(t); }
+const YES_WORDS = new Set(['نعم', 'اه', 'اها', 'ايوه', 'ايوا', 'اكيد', 'طبعا', 'بالتاكيد', 'yes', 'معي صاحبي', 'معي', 'اه معي', 'اه جاي', 'جاي معي', 'اه معي صاحبي', 'اه جاي معي', 'معي واحد', 'معي حدا']);
+export function isYesWord(text: string): boolean { return YES_WORDS.has(normTitle(text.replace(/[\u200E\u200F\u061C]/g, ''))); }
 const YES_TITLE = /^(نعم|اه|ايوه|تمام|ثبت|اكد|تاكيد|موافق|اكيد|ذكرني|احجز|بدي|اقبل)/;
 const NO_TITLE = /^(لا|الغاء|مش|بلاش|شكرا|رجوع)/;
 
@@ -303,6 +308,11 @@ export async function applyMenuReply(phoneOrKey: string, msg: any): Promise<any>
   }
   // ✅ «تأكيد» / «نعم» على بطاقة تأكيد الحجز = خيارها الأوّل (العمر يفحصه شرط الحسّاس أدناه)
   if (!item && isConfirmWord(raw)) item = st.items.find(x => /^res_confirm:/.test(x.id));
+  // 🤝 «جاي معك صاحبك؟»: «اه» ⟵ معي صاحبي، «لا / لحالي» ⟵ ثبّتني لحالي
+  if (!item && st.items.some(x => /^pair_solo:/.test(x.id))) {
+    if (isYesWord(raw)) item = st.items.find(x => /^grp_add:/.test(x.id));
+    else if (isSoloWord(raw)) item = st.items.find(x => /^pair_solo:/.test(x.id));
+  }
   // ✅/✖ «اه» و«لا» على أيّ قائمةٍ من خيارين نعم/لا (التذكير، عرض المقعد…) — لا على بطاقة الحجز وحدها
   if (!item && st.items.length === 2) {
     if (isConfirmWord(raw)) item = st.items.find(x => YES_TITLE.test(normTitle(x.title)));
